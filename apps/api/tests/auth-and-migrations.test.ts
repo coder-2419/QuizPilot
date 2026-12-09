@@ -326,9 +326,9 @@ describe('Milestone 1: D1 Schema, StorageAdapter, Auth, RBAC & Rate Limit', () =
           env
         )
       ).status
-    ).toBe(501);
+    ).toBe(404);
 
-    // Creator -> passes creator RBAC (501 stub on /banks, 200 on /ai/config), 403 on /admin
+    // Creator -> passes creator RBAC (200 on /banks and /ai/config), 403 on /admin
     const creatorLogin = await app.request(
       'http://localhost/api/auth/local-dev',
       {
@@ -348,7 +348,7 @@ describe('Milestone 1: D1 Schema, StorageAdapter, Auth, RBAC & Rate Limit', () =
           env
         )
       ).status
-    ).toBe(501);
+    ).toBe(200);
     expect(
       (
         await app.request(
@@ -388,7 +388,7 @@ describe('Milestone 1: D1 Schema, StorageAdapter, Auth, RBAC & Rate Limit', () =
           env
         )
       ).status
-    ).toBe(501);
+    ).toBe(200);
   });
 
   it('handles guest join for open, passcode, and roster-verified quizzes', async () => {
@@ -453,16 +453,16 @@ describe('Milestone 1: D1 Schema, StorageAdapter, Auth, RBAC & Rate Limit', () =
       ).status
     ).toBe(403);
 
-    // Guest can access attempt/live actor-scoped endpoints
+    // Guest can access attempt/live actor-scoped endpoints (passes RBAC, 404 for unknown code)
     expect(
       (
         await app.request(
-          'http://localhost/api/live/status',
+          'http://localhost/api/live/UNKNOWN/state',
           { headers: { Cookie: `qp_guest=${guestCookie}` } },
           env
         )
       ).status
-    ).toBe(501);
+    ).toBe(404);
 
     // Open guest quiz
     await db

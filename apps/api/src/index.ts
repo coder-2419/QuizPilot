@@ -33,7 +33,11 @@ export function createApp(): Hono<AppEnv> {
     const corsMiddleware = cors({
       origin: (origin) => {
         if (!origin) return allowedOrigin;
-        if (c.env.ENVIRONMENT === 'local' && origin.startsWith('http://localhost:')) {
+        if (
+          c.env.ENVIRONMENT === 'local' &&
+          (origin.startsWith('http://localhost:') ||
+            origin.startsWith('http://127.0.0.1:'))
+        ) {
           return origin;
         }
         return origin === allowedOrigin ? origin : allowedOrigin;
