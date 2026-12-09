@@ -31,6 +31,7 @@ export default defineConfig({
       workbox: {
         navigateFallbackDenylist: [/^\/api\//, /^\/ws\//],
         globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
+        maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
       },
     }),
   ],

@@ -9,6 +9,26 @@
     ".": {
       "types": "./src/index.ts",
       "default": "./src/index.ts"
+    },
+    "./grading": {
+      "types": "./src/grading.ts",
+      "default": "./src/grading.ts"
+    },
+    "./pools": {
+      "types": "./src/pools.ts",
+      "default": "./src/pools.ts"
+    },
+    "./duplicates": {
+      "types": "./src/duplicates.ts",
+      "default": "./src/duplicates.ts"
+    },
+    "./parser": {
+      "types": "./src/parser.ts",
+      "default": "./src/parser.ts"
+    },
+    "./ai-prompts": {
+      "types": "./src/aiPrompts.ts",
+      "default": "./src/aiPrompts.ts"
     }
   },
   "scripts": {

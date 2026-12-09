@@ -12,10 +12,13 @@
     "dev:api": "npm run dev --workspace=apps/api",
     "typecheck": "npm run typecheck --workspace=packages/shared && npm run typecheck --workspace=apps/api && npm run typecheck --workspace=apps/web",
     "build": "npm run build --workspace=apps/web && npm run build --workspace=apps/api",
-    "test": "npm run test --workspace=apps/api",
+    "test": "npm run test --workspace=packages/shared -- --passWithNoTests && npm run test --workspace=apps/api",
+    "test:shared": "npm run test --workspace=packages/shared",
+    "test:api": "npm run test --workspace=apps/api",
     "db:migrate:local": "npm run db:migrate:local --workspace=apps/api"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.2",
     "concurrently": "^9.1.2",
     "typescript": "^7.0.2",
     "vitest": "^4.1.4"
