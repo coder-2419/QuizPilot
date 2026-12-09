@@ -1,0 +1,33 @@
+name = "quizpilot"
+main = "src/index.ts"
+compatibility_date = "2025-11-01"
+
+[vars]
+ENVIRONMENT = "local"
+APP_ORIGIN = "http://localhost:5173"
+
+[assets]
+directory = "../web/dist"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = ["/api/*", "/ws/*"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "quizpilot-db"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"
+
+[[durable_objects.bindings]]
+name = "LIVE_QUIZ_ROOM"
+class_name = "LiveQuizRoom"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["LiveQuizRoom"]
+
+# Optional R2 bucket for larger cropped diagrams / raw upload storage.
+# When omitted, StorageAdapter uses the D1 `asset_blobs` table automatically.
+# [[r2_buckets]]
+# binding = "ASSETS_BUCKET"
+# bucket_name = "quizpilot-assets"
