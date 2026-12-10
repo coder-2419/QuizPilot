@@ -18,6 +18,7 @@
       "*.bak",
       "package*.json",
       "_site/**",
+      "workers/**",
       "tests/**",
       "node_modules/**",
       "README.md",

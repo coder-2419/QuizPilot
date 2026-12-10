@@ -185,6 +185,26 @@ test('Form and XSS sanitizers block script tags, control chars, and unsafe image
   assert.equal(E.sanitizeImageDataUrl('data:image/png;base64,iVBORw0KGgo='), 'data:image/png;base64,iVBORw0KGgo=');
 });
 
+test('Difficulty classifier and requirement-based local fetcher handle Easy/Medium/Hard & gap reports', () => {
+  assert.equal(E.classifyQuestionDifficulty({ type: 'true_false', stemMd: 'Water boils at 100C.' }).difficulty, 'easy');
+  assert.equal(E.classifyQuestionDifficulty({ type: 'single_mcq', stemMd: 'Evaluate $$\\int_0^1 x^2 dx$$ and explain.' }).difficulty, 'hard');
+
+  const pool = [
+    { id: 'q1', type: 'true_false', difficulty: 'easy', topic: 'Kinematics', stemMd: 'Define velocity.' },
+    { id: 'q2', type: 'single_mcq', difficulty: 'medium', topic: 'Kinematics', stemMd: 'Calculate displacement for uniform acceleration.' },
+    { id: 'q3', type: 'single_mcq', difficulty: 'hard', topic: 'Optics', stemMd: 'Derive thin lens formula.' }
+  ];
+  const res = E.fetchQuestionsByRequirementsLocal({
+    candidates: pool,
+    requirement: 'Kinematics',
+    easyCount: 1,
+    mediumCount: 1,
+    hardCount: 2
+  });
+  assert.equal(res.selected.length, 3);
+  assert.match(res.gapReport, /hard: found 1\/2/i);
+});
+
 test('Full 7-script browser boot executes cleanly and initializes app shell without ReferenceError', () => {
   const noop = () => {};
   const elMock = () => ({

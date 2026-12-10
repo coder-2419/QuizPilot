@@ -14,8 +14,10 @@
 
   const AI_CONFIG_KEY = 'quizpilot_ai_provider_v2';
   const AI_CONSENT_KEY = 'quizpilot_ai_consent_v2';
+  const AI_DIFF_CACHE_KEY = 'quizpilot_ai_diff_cache_v1';
   const SOUND_PREF_KEY = 'quizpilot_sound_enabled';
   const DEFAULT_OLLAMA_URL = 'http://localhost:11434';
+  const DEFAULT_PLATFORM_PROXY_URL = '';
 
   // ========================================================================
   // 1. Web Audio Arcade Sound Synthesizer (Zero external assets!)
@@ -133,14 +135,15 @@
       const pers = JSON.parse(localStorage.getItem(AI_CONFIG_KEY) || 'null');
       const base = sess || pers || {};
       return {
-        provider: base.provider || 'none', // 'none' | 'gemini' | 'openai' | 'groq' | 'openrouter' | 'ollama'
+        provider: base.provider || 'none', // 'none' | 'platform' | 'gemini' | 'openai' | 'groq' | 'openrouter' | 'ollama'
         model: base.model || '',
         apiKey: (sess?.apiKey || pers?.apiKey || ''),
         ollamaUrl: base.ollamaUrl || DEFAULT_OLLAMA_URL,
+        platformUrl: base.platformUrl || DEFAULT_PLATFORM_PROXY_URL,
         rememberKey: Boolean(pers?.apiKey)
       };
     } catch {
-      return { provider: 'none', model: '', apiKey: '', ollamaUrl: DEFAULT_OLLAMA_URL, rememberKey: false };
+      return { provider: 'none', model: '', apiKey: '', ollamaUrl: DEFAULT_OLLAMA_URL, platformUrl: DEFAULT_PLATFORM_PROXY_URL, rememberKey: false };
     }
   }
 
@@ -152,7 +155,8 @@
       provider: cfg.provider,
       model: String(cfg.model || '').trim(),
       apiKey: String(cfg.apiKey || '').trim(),
-      ollamaUrl: String(cfg.ollamaUrl || DEFAULT_OLLAMA_URL).trim()
+      ollamaUrl: String(cfg.ollamaUrl || DEFAULT_OLLAMA_URL).trim(),
+      platformUrl: String(cfg.platformUrl || DEFAULT_PLATFORM_PROXY_URL).trim().replace(/\/+$/, '')
     };
     if (cfg.rememberKey) {
       localStorage.setItem(AI_CONFIG_KEY, JSON.stringify(payload));
@@ -213,9 +217,54 @@
     return JSON.parse(cleaned);
   }
 
+  async function getFirebaseIdTokenSafe() {
+    try {
+      const u = typeof firebase !== 'undefined' ? firebase.auth?.()?.currentUser : null;
+      if (!u || u.isAnonymous) return '';
+      return await u.getIdToken();
+    } catch {
+      return '';
+    }
+  }
+
+  async function testPlatformProxy(baseUrl) {
+    const clean = String(baseUrl || '').trim().replace(/\/+$/, '');
+    if (!clean) return { ok: false, error: 'Enter your Cloudflare Worker proxy URL.' };
+    try {
+      const res = await fetch(`${clean}/health`, { signal: AbortSignal.timeout(5000) });
+      if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
+      const json = await res.json();
+      return { ok: Boolean(json.ok), providers: json.providers || {} };
+    } catch (err) {
+      return { ok: false, error: err?.message || 'Cannot reach platform AI proxy.' };
+    }
+  }
+
+  async function callPlatformEndpoint(path, body, cfg = loadAiConfig()) {
+    const base = String(cfg.platformUrl || '').trim().replace(/\/+$/, '');
+    if (!base) throw new Error('Platform AI proxy URL is not configured.');
+    const token = await getFirebaseIdTokenSafe();
+    if (!token) throw new Error('Sign in with a Creator account to use Platform AI.');
+    const res = await fetch(`${base}${path}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`
+      },
+      body: JSON.stringify(body)
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `Platform AI error (${res.status})`);
+    return data;
+  }
+
   async function callAiProvider(promptSystem, promptUser, cfg = loadAiConfig()) {
     if (!cfg || cfg.provider === 'none') {
-      throw new Error('No AI provider connected. Configure Gemini/OpenAI/Ollama or continue using QuizPilot manually.');
+      throw new Error('No AI provider connected. Configure Platform AI, BYOK, or Ollama.');
+    }
+
+    if (cfg.provider === 'platform') {
+      return await callPlatformEndpoint('/ai/assist', { systemPrompt: promptSystem, userPrompt: promptUser }, cfg);
     }
 
     if (cfg.provider === 'ollama') {
@@ -347,6 +396,124 @@
     return await callAiProvider(sys, JSON.stringify(summaryPayload));
   }
 
+  function readDiffCache() {
+    try { return JSON.parse(localStorage.getItem(AI_DIFF_CACHE_KEY) || '{}'); } catch { return {}; }
+  }
+  function writeDiffCache(map) {
+    try { localStorage.setItem(AI_DIFF_CACHE_KEY, JSON.stringify(map)); } catch {}
+  }
+
+  async function classifyQuestionsBatch(questions = []) {
+    const list = Array.isArray(questions) ? questions : [];
+    if (!list.length) return { results: {}, source: 'none' };
+
+    const cfg = loadAiConfig();
+    const cache = readDiffCache();
+    const results = {};
+    const uncached = [];
+    const E = typeof globalThis !== 'undefined' ? globalThis.QuizPilotEngine : null;
+
+    for (const q of list) {
+      const id = String(q.id || q.tempId || '');
+      const hash = String(q.contentHash || '').trim();
+      if (hash && cache[hash]) {
+        results[id] = { id, ...cache[hash], cached: true };
+      } else {
+        uncached.push({
+          id,
+          contentHash: hash,
+          type: q.type || 'single_mcq',
+          stemMd: String(q.stemMd || '').slice(0, 600),
+          options: q.options || []
+        });
+      }
+    }
+
+    if (uncached.length && cfg.provider !== 'none') {
+      try {
+        for (let i = 0; i < uncached.length; i += 20) {
+          const slice = uncached.slice(i, i + 20);
+          let out;
+          if (cfg.provider === 'platform') {
+            out = await callPlatformEndpoint('/ai/classify', { items: slice }, cfg);
+          } else {
+            const sys = `Classify each question into difficulty ("easy"|"medium"|"hard"), normalized "topic", "cognitiveLevel" ("recall"|"application"|"analysis"), and short "difficultyReason". Return ONLY JSON: { "classifications": [ { "id": string, "difficulty": "easy"|"medium"|"hard", "topic": string, "cognitiveLevel": string, "difficultyReason": string } ] }.`;
+            out = await callAiProvider(sys, JSON.stringify(slice), cfg);
+          }
+          for (const row of (out?.classifications || [])) {
+            const clean = {
+              difficulty: ['easy', 'medium', 'hard'].includes(row.difficulty) ? row.difficulty : 'medium',
+              topic: String(row.topic || 'General').slice(0, 60),
+              cognitiveLevel: row.cognitiveLevel || 'application',
+              difficultyReason: String(row.difficultyReason || '').slice(0, 140)
+            };
+            results[String(row.id)] = { id: String(row.id), ...clean };
+            const orig = slice.find(u => u.id === String(row.id));
+            if (orig?.contentHash) cache[orig.contentHash] = clean;
+          }
+        }
+        writeDiffCache(cache);
+        return { results, source: cfg.provider };
+      } catch (_err) {
+        // Graceful zero-cost fallback when offline or rate-limited
+      }
+    }
+
+    for (const q of uncached) {
+      if (!results[q.id] && E?.classifyQuestionDifficulty) {
+        results[q.id] = { id: q.id, ...E.classifyQuestionDifficulty(q), topic: q.topic || 'General' };
+      }
+    }
+    return { results, source: 'local' };
+  }
+
+  async function fetchQuestionsByRequirements({ requirement = '', easyCount = 0, mediumCount = 0, hardCount = 0, types = [], topic = '', candidates = [] }) {
+    const cfg = loadAiConfig();
+    const E = typeof globalThis !== 'undefined' ? globalThis.QuizPilotEngine : null;
+    if (!candidates.length) {
+      return { selected: [], selectedIds: [], matchReasons: {}, gapReport: 'No uploaded or bank questions available.', source: 'none' };
+    }
+
+    if (cfg.provider !== 'none') {
+      try {
+        const constraints = { easy: Number(easyCount) || 0, medium: Number(mediumCount) || 0, hard: Number(hardCount) || 0, types, topic };
+        let res;
+        if (cfg.provider === 'platform') {
+          res = await callPlatformEndpoint('/ai/fetch', { requirement, constraints, candidates: candidates.slice(0, 80) }, cfg);
+        } else {
+          const compact = candidates.slice(0, 80).map(c => ({
+            id: c.id || c.tempId,
+            type: c.type,
+            difficulty: c.difficulty || 'medium',
+            topic: c.topic || 'General',
+            stem: String(c.stemMd || '').slice(0, 220)
+          }));
+          const sys = `Select existing candidate IDs matching user requirements without inventing questions. Return JSON: { "selectedIds": [string], "matchReasons": { "<id>": string }, "gapReport": string }.`;
+          res = await callAiProvider(sys, JSON.stringify({ requirement, constraints, candidates: compact }), cfg);
+        }
+        const idSet = new Set((res?.selectedIds || []).map(String));
+        const selected = candidates.filter(c => idSet.has(String(c.id || c.tempId)));
+        if (selected.length || res?.gapReport) {
+          return {
+            selected,
+            selectedIds: Array.from(idSet),
+            matchReasons: res?.matchReasons || {},
+            gapReport: res?.gapReport || `Selected ${selected.length} matching questions.`,
+            source: cfg.provider
+          };
+        }
+      } catch (_err) {
+        // Fall through to deterministic local matcher
+      }
+    }
+
+    if (E?.fetchQuestionsByRequirementsLocal) {
+      const localRes = E.fetchQuestionsByRequirementsLocal({ candidates, requirement, easyCount, mediumCount, hardCount, types, topic });
+      return { ...localRes, source: 'local' };
+    }
+    return { selected: [], selectedIds: [], matchReasons: {}, gapReport: 'Matcher unavailable.', source: 'none' };
+  }
+
   return {
     isSoundEnabled,
     setSoundEnabled,
@@ -359,6 +526,9 @@
     grantExternalConsent,
     getOllamaCorsInstructions,
     testOllamaConnection,
+    testPlatformProxy,
+    classifyQuestionsBatch,
+    fetchQuestionsByRequirements,
     generateQuestionsWithAI,
     suggestExplanationsAndAuditsWithAI,
     analyzePerformanceWithAI

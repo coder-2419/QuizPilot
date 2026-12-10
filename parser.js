@@ -1225,7 +1225,7 @@
         answerKey: parsed.answerKey,
         shortAnswerRules: parsed.shortAnswerRules,
         explanationMd,
-        difficulty: rawStem.length > 320 || /\\int|\\sum|\\begin\{matrix\}/.test(rawStem) ? 'hard' : 'medium',
+        difficulty: classifyQuestionDifficulty({ type, stemMd: rawStem }).difficulty,
         subject: input.defaultSubject || 'General',
         topic: input.defaultTopic || 'General',
         marks: b.marks ?? 1,
@@ -1781,6 +1781,89 @@
     };
   }
 
+  function classifyQuestionDifficulty(q) {
+    const stem = String(q?.stemMd || '');
+    const lower = stem.toLowerCase();
+    const len = stem.length;
+    const isComplexMath = /\\int|\\sum|\\prod|\\lim|\\begin\{matrix\}|\\partial|\\nabla|\$\$/.test(stem);
+    const isHardVerb = /\b(derive|prove|evaluate|optimize|synthesize|compare and contrast|except|which of the following is not|all of the above)\b/i.test(lower);
+    const isEasyVerb = /\b(what is|define|name the|which unit|si unit|true or false|who discovered|symbol for|capital of|stands for)\b/i.test(lower);
+
+    if (isComplexMath || isHardVerb || len > 240 || q?.type === 'multi_mcq') {
+      return {
+        difficulty: 'hard',
+        cognitiveLevel: 'analysis',
+        difficultyReason: isComplexMath ? 'Multi-step mathematical notation' : q?.type === 'multi_mcq' ? 'Multi-select reasoning' : 'Complex analytical prompt'
+      };
+    }
+    if ((isEasyVerb && len < 140) || q?.type === 'true_false' || len < 75) {
+      return {
+        difficulty: 'easy',
+        cognitiveLevel: 'recall',
+        difficultyReason: 'Direct concept recall or concise prompt'
+      };
+    }
+    return {
+      difficulty: 'medium',
+      cognitiveLevel: 'application',
+      difficultyReason: 'Standard conceptual or applied question'
+    };
+  }
+
+  function fetchQuestionsByRequirementsLocal({ candidates = [], requirement = '', easyCount = 0, mediumCount = 0, hardCount = 0, types = [], topic = '' }) {
+    const allowedTypes = Array.isArray(types) && types.length ? new Set(types) : null;
+    const topicNeedle = String(topic || '').trim().toLowerCase();
+    const terms = String(requirement || '').toLowerCase().split(/\s+/).filter(w => w.length >= 3 && !['easy', 'medium', 'hard', 'questions', 'from', 'with', 'need', 'give', 'fetch', 'only', 'about'].includes(w));
+
+    const scored = (candidates || []).map(q => {
+      if (allowedTypes && !allowedTypes.has(q.type)) return null;
+      const hay = `${q.stemMd || ''} ${q.topic || ''} ${q.subject || ''} ${q.sourceFilename || ''}`.toLowerCase();
+      if (topicNeedle && !hay.includes(topicNeedle)) return null;
+      let score = 1;
+      for (const t of terms) {
+        if (hay.includes(t)) score += 3;
+      }
+      const diff = ['easy', 'medium', 'hard'].includes(q.difficulty) ? q.difficulty : classifyQuestionDifficulty(q).difficulty;
+      return { q, diff, score };
+    }).filter(Boolean).sort((a, b) => b.score - a.score);
+
+    const targets = {
+      easy: Math.max(0, Number(easyCount) || 0),
+      medium: Math.max(0, Number(mediumCount) || 0),
+      hard: Math.max(0, Number(hardCount) || 0)
+    };
+    const hasExplicitCounts = targets.easy + targets.medium + targets.hard > 0;
+    const selected = [];
+    const matchReasons = {};
+    const gaps = [];
+
+    if (hasExplicitCounts) {
+      for (const d of ['easy', 'medium', 'hard']) {
+        const want = targets[d];
+        if (!want) continue;
+        const pool = scored.filter(x => x.diff === d);
+        const picked = pool.slice(0, want);
+        picked.forEach(x => {
+          selected.push(x.q);
+          matchReasons[x.q.id || x.q.tempId] = `Matched ${d} difficulty${terms.length ? ' & topic keywords' : ''}`;
+        });
+        if (picked.length < want) gaps.push(`${d}: found ${picked.length}/${want}`);
+      }
+    } else {
+      scored.slice(0, 20).forEach(x => {
+        selected.push(x.q);
+        matchReasons[x.q.id || x.q.tempId] = `Matched ${x.diff} relevance`;
+      });
+    }
+
+    return {
+      selected,
+      selectedIds: selected.map(q => q.id || q.tempId),
+      matchReasons,
+      gapReport: gaps.length ? `Shortfall — ${gaps.join(', ')}` : (selected.length ? 'All requested criteria matched.' : 'No matching questions found in uploaded files.')
+    };
+  }
+
   return {
     escapeHtml,
     escapeAttr,
@@ -1788,6 +1871,8 @@
     sanitizeInput,
     sanitizeImageDataUrl,
     renderMathHtml,
+    classifyQuestionDifficulty,
+    fetchQuestionsByRequirementsLocal,
     validateImportFile,
     detectMimeFromMagicBytes,
     computeContentHashSync,

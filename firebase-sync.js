@@ -633,10 +633,29 @@
       joinedAt: serverTs(),
       answers: {},
       tabSwitches: 0,
+      cheatFlags: [],
       lastSeenAt: serverTs()
     };
     await ref.set(docData);
     return docData;
+  }
+
+  async function reportLiveProctorEvent(code, uid, flagObj, nextTabSwitches) {
+    if (!db || !code || !uid || uid.startsWith('local_')) return;
+    const ref = db.collection('liveSessions').doc(code).collection('participants').doc(uid);
+    const snap = await ref.get().catch(() => null);
+    const existingFlags = Array.isArray(snap?.data()?.cheatFlags) ? snap.data().cheatFlags : [];
+    const nextFlags = [...existingFlags, flagObj].slice(-50);
+    await ref.update({
+      tabSwitches: Math.max(Number(nextTabSwitches) || 1, Number(snap?.data()?.tabSwitches) || 0),
+      cheatFlags: nextFlags,
+      lastSeenAt: serverTs()
+    });
+  }
+
+  async function kickLiveParticipant(code, uid) {
+    if (!db || !code || !uid) return;
+    await db.collection('liveSessions').doc(code).collection('participants').doc(uid).delete();
   }
 
   async function updateLiveParticipantState(code, uid, patch = {}) {
@@ -783,6 +802,8 @@
     writeLiveGradeForParticipant,
     joinLiveSessionAsParticipant,
     updateLiveParticipantState,
+    reportLiveProctorEvent,
+    kickLiveParticipant,
     submitLiveAnswerAsParticipant,
     saveAttempt,
     updateAttemptManualRegrade,

@@ -1,0 +1,10 @@
+name = "quizpilot-ai-proxy"
+main = "src/index.js"
+compatibility_date = "2025-01-01"
+
+[vars]
+FIREBASE_PROJECT_ID = "quizpilot-2419"
+ALLOWED_ORIGINS = "https://quizpilot-2419.web.app,https://coder-2419.github.io,http://localhost:5000,http://127.0.0.1:5000,http://localhost:3000,http://127.0.0.1:3000"
+# Set secrets via:
+#   npx wrangler secret put GEMINI_API_KEY
+#   npx wrangler secret put GROQ_API_KEY

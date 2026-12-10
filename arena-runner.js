@@ -87,7 +87,103 @@
             </div>
           </div>
         `).join('')}
+      </div>
+
+      <div class="game-card" style="border-color:${roster.some(p => (p.tabSwitches || 0) > 0) ? 'var(--crimson)' : 'rgba(255,255,255,0.1)'};">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
+          <div>
+            <h3 style="font-size:1.25rem;">🛡️ LIVE ANTI-CHEAT &amp; INTEGRITY MONITOR</h3>
+            <p style="font-size:0.84rem; color:var(--text-sub);">Real-time tab switches, window blurs, fullscreen exits, copy/paste, and DevTools attempts during this live test.</p>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+            <span class="game-pill ${roster.some(p => (p.tabSwitches || 0) >= 3) ? 'pill-live' : roster.some(p => (p.tabSwitches || 0) > 0) ? 'pill-warn' : 'pill-practice'}">
+              ${roster.filter(p => (p.tabSwitches || 0) > 0).length} FLAGGED
+            </span>
+            <button class="btn-aaa btn-aaa-emerald btn-sm-aaa" onclick="exportLiveCheatLogCsv()">⬇ Export Cheat Log (CSV)</button>
+            <button class="btn-aaa btn-aaa-ghost btn-sm-aaa" onclick="exportLiveCheatLogXlsx()">📗 Excel</button>
+          </div>
+        </div>
+        ${(() => {
+          const flagged = roster
+            .filter(p => !p.isBot && ((p.tabSwitches || 0) > 0 || (p.cheatFlags || []).length > 0))
+            .sort((a, b) => (b.tabSwitches || 0) - (a.tabSwitches || 0));
+          if (!flagged.length) {
+            return '<p style="color:var(--text-sub); font-size:0.88rem;">No integrity flags detected in this live session yet.</p>';
+          }
+          return `<div class="aaa-leaderboard-table">${flagged.map(p => {
+            const count = Math.max(Number(p.tabSwitches) || 0, (p.cheatFlags || []).length);
+            const sev = count >= 3 ? 'HIGH' : count === 2 ? 'MED' : 'LOW';
+            const sevCls = count >= 3 ? 'pill-live' : count === 2 ? 'pill-warn' : 'pill-neutral';
+            const flags = Array.isArray(p.cheatFlags) ? p.cheatFlags : [];
+            const summary = Object.entries(flags.reduce((acc, f) => { acc[f.type || 'flag'] = (acc[f.type || 'flag'] || 0) + 1; return acc; }, {}))
+              .map(([k, v]) => `${v}× ${k}`).join(' · ') || `${count}× focus_loss`;
+            const lastAt = flags.length ? new Date(flags[flags.length - 1].at).toLocaleTimeString() : 'Active';
+            return `
+              <div class="aaa-lb-row" style="grid-template-columns:1.3fr 90px 1.6fr 95px 84px;">
+                <div><strong>${E.escapeHtml(p.displayName || 'Player')}</strong><div style="font-size:0.74rem; color:var(--text-sub);">${count} violation(s)</div></div>
+                <span class="game-pill ${sevCls}">${sev}</span>
+                <span class="aaa-lb-col-hide-sm" style="font-size:0.82rem; color:var(--text-sub);">${E.escapeHtml(summary)}</span>
+                <span class="aaa-lb-col-hide-sm" style="font-size:0.78rem; color:var(--text-sub);">${E.escapeHtml(lastAt)}</span>
+                <button class="btn-aaa btn-aaa-crimson btn-sm-aaa" onclick="kickLivePlayer('${E.escapeAttr(p.uid)}')">Kick</button>
+              </div>`;
+          }).join('')}</div>`;
+        })()}
       </div>`;
+  }
+
+  async function kickLivePlayer(uid) {
+    const H = S.liveHost;
+    if (!H || !uid) return;
+    await FB.kickLiveParticipant(H.code, uid).catch(() => {});
+    delete H.participants[uid];
+    renderLiveHostConsole();
+    root.showToast('Participant removed from live session.');
+  }
+
+  function buildLiveCheatExportRows() {
+    const H = S.liveHost;
+    if (!H) return [];
+    const roster = Object.values(H.participants || {});
+    return roster
+      .filter(p => (p.tabSwitches || 0) > 0 || (p.cheatFlags || []).length > 0)
+      .sort((a, b) => (b.tabSwitches || 0) - (a.tabSwitches || 0))
+      .map(p => {
+        const flags = Array.isArray(p.cheatFlags) ? p.cheatFlags : [];
+        const total = Math.max(Number(p.tabSwitches) || 0, flags.length);
+        const sev = total >= 3 ? 'HIGH' : total === 2 ? 'MED' : 'LOW';
+        const timeline = flags.map(f => `${f.type}@Q${(f.qIndex ?? 0) + 1}(${f.at})`).join(' | ') || `tab_hidden x${total}`;
+        return {
+          Participant: p.displayName || 'Player',
+          UID: p.uid || '',
+          RoomCode: H.code,
+          Quiz: H.session?.title || '',
+          TotalFlags: total,
+          Severity: sev,
+          Timeline: timeline,
+          ExportedAt: new Date().toISOString()
+        };
+      });
+  }
+
+  function exportLiveCheatLogCsv() {
+    const rows = buildLiveCheatExportRows();
+    if (!rows.length) return root.showToast('No flagged participants to export yet.');
+    const headers = ['Participant', 'UID', 'RoomCode', 'Quiz', 'TotalFlags', 'Severity', 'Timeline', 'ExportedAt'];
+    const csvRows = rows.map(r => headers.map(h => E.escapeCsvCell(r[h])).join(','));
+    root.downloadBlob('\uFEFF' + [headers.join(','), ...csvRows].join('\r\n'), `cheat_log_${S.liveHost?.code || 'live'}.csv`, 'text/csv;charset=utf-8');
+  }
+
+  function exportLiveCheatLogXlsx() {
+    const rows = buildLiveCheatExportRows();
+    if (!rows.length) return root.showToast('No flagged participants to export yet.');
+    if (typeof XLSX !== 'undefined' && XLSX.utils) {
+      const ws = XLSX.utils.json_to_sheet(rows);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'LiveCheatLog');
+      XLSX.writeFile(wb, `cheat_log_${S.liveHost?.code || 'live'}.xlsx`);
+      return;
+    }
+    exportLiveCheatLogCsv();
   }
 
   async function openQuizBuilderModal() {
@@ -524,7 +620,103 @@
               <span class="aaa-ready-tag ${ready ? 'is-ready' : 'is-preparing'}">${ready ? '● READY' : '◌ PREPARING...'}</span>
             </div>`;
         }).join('')}
+      </div>
+
+      <div class="game-card" style="border-color:${roster.some(p => (p.tabSwitches || 0) > 0) ? 'var(--crimson)' : 'rgba(255,255,255,0.1)'};">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
+          <div>
+            <h3 style="font-size:1.25rem;">🛡️ LIVE ANTI-CHEAT &amp; INTEGRITY MONITOR</h3>
+            <p style="font-size:0.84rem; color:var(--text-sub);">Real-time tab switches, window blurs, fullscreen exits, copy/paste, and DevTools attempts during this live test.</p>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+            <span class="game-pill ${roster.some(p => (p.tabSwitches || 0) >= 3) ? 'pill-live' : roster.some(p => (p.tabSwitches || 0) > 0) ? 'pill-warn' : 'pill-practice'}">
+              ${roster.filter(p => (p.tabSwitches || 0) > 0).length} FLAGGED
+            </span>
+            <button class="btn-aaa btn-aaa-emerald btn-sm-aaa" onclick="exportLiveCheatLogCsv()">⬇ Export Cheat Log (CSV)</button>
+            <button class="btn-aaa btn-aaa-ghost btn-sm-aaa" onclick="exportLiveCheatLogXlsx()">📗 Excel</button>
+          </div>
+        </div>
+        ${(() => {
+          const flagged = roster
+            .filter(p => !p.isBot && ((p.tabSwitches || 0) > 0 || (p.cheatFlags || []).length > 0))
+            .sort((a, b) => (b.tabSwitches || 0) - (a.tabSwitches || 0));
+          if (!flagged.length) {
+            return '<p style="color:var(--text-sub); font-size:0.88rem;">No integrity flags detected in this live session yet.</p>';
+          }
+          return `<div class="aaa-leaderboard-table">${flagged.map(p => {
+            const count = Math.max(Number(p.tabSwitches) || 0, (p.cheatFlags || []).length);
+            const sev = count >= 3 ? 'HIGH' : count === 2 ? 'MED' : 'LOW';
+            const sevCls = count >= 3 ? 'pill-live' : count === 2 ? 'pill-warn' : 'pill-neutral';
+            const flags = Array.isArray(p.cheatFlags) ? p.cheatFlags : [];
+            const summary = Object.entries(flags.reduce((acc, f) => { acc[f.type || 'flag'] = (acc[f.type || 'flag'] || 0) + 1; return acc; }, {}))
+              .map(([k, v]) => `${v}× ${k}`).join(' · ') || `${count}× focus_loss`;
+            const lastAt = flags.length ? new Date(flags[flags.length - 1].at).toLocaleTimeString() : 'Active';
+            return `
+              <div class="aaa-lb-row" style="grid-template-columns:1.3fr 90px 1.6fr 95px 84px;">
+                <div><strong>${E.escapeHtml(p.displayName || 'Player')}</strong><div style="font-size:0.74rem; color:var(--text-sub);">${count} violation(s)</div></div>
+                <span class="game-pill ${sevCls}">${sev}</span>
+                <span class="aaa-lb-col-hide-sm" style="font-size:0.82rem; color:var(--text-sub);">${E.escapeHtml(summary)}</span>
+                <span class="aaa-lb-col-hide-sm" style="font-size:0.78rem; color:var(--text-sub);">${E.escapeHtml(lastAt)}</span>
+                <button class="btn-aaa btn-aaa-crimson btn-sm-aaa" onclick="kickLivePlayer('${E.escapeAttr(p.uid)}')">Kick</button>
+              </div>`;
+          }).join('')}</div>`;
+        })()}
       </div>`;
+  }
+
+  async function kickLivePlayer(uid) {
+    const H = S.liveHost;
+    if (!H || !uid) return;
+    await FB.kickLiveParticipant(H.code, uid).catch(() => {});
+    delete H.participants[uid];
+    renderLiveHostConsole();
+    root.showToast('Participant removed from live session.');
+  }
+
+  function buildLiveCheatExportRows() {
+    const H = S.liveHost;
+    if (!H) return [];
+    const roster = Object.values(H.participants || {});
+    return roster
+      .filter(p => (p.tabSwitches || 0) > 0 || (p.cheatFlags || []).length > 0)
+      .sort((a, b) => (b.tabSwitches || 0) - (a.tabSwitches || 0))
+      .map(p => {
+        const flags = Array.isArray(p.cheatFlags) ? p.cheatFlags : [];
+        const total = Math.max(Number(p.tabSwitches) || 0, flags.length);
+        const sev = total >= 3 ? 'HIGH' : total === 2 ? 'MED' : 'LOW';
+        const timeline = flags.map(f => `${f.type}@Q${(f.qIndex ?? 0) + 1}(${f.at})`).join(' | ') || `tab_hidden x${total}`;
+        return {
+          Participant: p.displayName || 'Player',
+          UID: p.uid || '',
+          RoomCode: H.code,
+          Quiz: H.session?.title || '',
+          TotalFlags: total,
+          Severity: sev,
+          Timeline: timeline,
+          ExportedAt: new Date().toISOString()
+        };
+      });
+  }
+
+  function exportLiveCheatLogCsv() {
+    const rows = buildLiveCheatExportRows();
+    if (!rows.length) return root.showToast('No flagged participants to export yet.');
+    const headers = ['Participant', 'UID', 'RoomCode', 'Quiz', 'TotalFlags', 'Severity', 'Timeline', 'ExportedAt'];
+    const csvRows = rows.map(r => headers.map(h => E.escapeCsvCell(r[h])).join(','));
+    root.downloadBlob('\uFEFF' + [headers.join(','), ...csvRows].join('\r\n'), `cheat_log_${S.liveHost?.code || 'live'}.csv`, 'text/csv;charset=utf-8');
+  }
+
+  function exportLiveCheatLogXlsx() {
+    const rows = buildLiveCheatExportRows();
+    if (!rows.length) return root.showToast('No flagged participants to export yet.');
+    if (typeof XLSX !== 'undefined' && XLSX.utils) {
+      const ws = XLSX.utils.json_to_sheet(rows);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'LiveCheatLog');
+      XLSX.writeFile(wb, `cheat_log_${S.liveHost?.code || 'live'}.xlsx`);
+      return;
+    }
+    exportLiveCheatLogCsv();
   }
 
   function renderLiveHostConsole() {
@@ -609,7 +801,103 @@
             `).join('') || '<p style="color:var(--text-sub); font-size:0.88rem;">Waiting for players or round submissions.</p>'}
           </div>
         </div>
+      </div>
+
+      <div class="game-card" style="border-color:${roster.some(p => (p.tabSwitches || 0) > 0) ? 'var(--crimson)' : 'rgba(255,255,255,0.1)'};">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
+          <div>
+            <h3 style="font-size:1.25rem;">🛡️ LIVE ANTI-CHEAT &amp; INTEGRITY MONITOR</h3>
+            <p style="font-size:0.84rem; color:var(--text-sub);">Real-time tab switches, window blurs, fullscreen exits, copy/paste, and DevTools attempts during this live test.</p>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+            <span class="game-pill ${roster.some(p => (p.tabSwitches || 0) >= 3) ? 'pill-live' : roster.some(p => (p.tabSwitches || 0) > 0) ? 'pill-warn' : 'pill-practice'}">
+              ${roster.filter(p => (p.tabSwitches || 0) > 0).length} FLAGGED
+            </span>
+            <button class="btn-aaa btn-aaa-emerald btn-sm-aaa" onclick="exportLiveCheatLogCsv()">⬇ Export Cheat Log (CSV)</button>
+            <button class="btn-aaa btn-aaa-ghost btn-sm-aaa" onclick="exportLiveCheatLogXlsx()">📗 Excel</button>
+          </div>
+        </div>
+        ${(() => {
+          const flagged = roster
+            .filter(p => !p.isBot && ((p.tabSwitches || 0) > 0 || (p.cheatFlags || []).length > 0))
+            .sort((a, b) => (b.tabSwitches || 0) - (a.tabSwitches || 0));
+          if (!flagged.length) {
+            return '<p style="color:var(--text-sub); font-size:0.88rem;">No integrity flags detected in this live session yet.</p>';
+          }
+          return `<div class="aaa-leaderboard-table">${flagged.map(p => {
+            const count = Math.max(Number(p.tabSwitches) || 0, (p.cheatFlags || []).length);
+            const sev = count >= 3 ? 'HIGH' : count === 2 ? 'MED' : 'LOW';
+            const sevCls = count >= 3 ? 'pill-live' : count === 2 ? 'pill-warn' : 'pill-neutral';
+            const flags = Array.isArray(p.cheatFlags) ? p.cheatFlags : [];
+            const summary = Object.entries(flags.reduce((acc, f) => { acc[f.type || 'flag'] = (acc[f.type || 'flag'] || 0) + 1; return acc; }, {}))
+              .map(([k, v]) => `${v}× ${k}`).join(' · ') || `${count}× focus_loss`;
+            const lastAt = flags.length ? new Date(flags[flags.length - 1].at).toLocaleTimeString() : 'Active';
+            return `
+              <div class="aaa-lb-row" style="grid-template-columns:1.3fr 90px 1.6fr 95px 84px;">
+                <div><strong>${E.escapeHtml(p.displayName || 'Player')}</strong><div style="font-size:0.74rem; color:var(--text-sub);">${count} violation(s)</div></div>
+                <span class="game-pill ${sevCls}">${sev}</span>
+                <span class="aaa-lb-col-hide-sm" style="font-size:0.82rem; color:var(--text-sub);">${E.escapeHtml(summary)}</span>
+                <span class="aaa-lb-col-hide-sm" style="font-size:0.78rem; color:var(--text-sub);">${E.escapeHtml(lastAt)}</span>
+                <button class="btn-aaa btn-aaa-crimson btn-sm-aaa" onclick="kickLivePlayer('${E.escapeAttr(p.uid)}')">Kick</button>
+              </div>`;
+          }).join('')}</div>`;
+        })()}
       </div>`;
+  }
+
+  async function kickLivePlayer(uid) {
+    const H = S.liveHost;
+    if (!H || !uid) return;
+    await FB.kickLiveParticipant(H.code, uid).catch(() => {});
+    delete H.participants[uid];
+    renderLiveHostConsole();
+    root.showToast('Participant removed from live session.');
+  }
+
+  function buildLiveCheatExportRows() {
+    const H = S.liveHost;
+    if (!H) return [];
+    const roster = Object.values(H.participants || {});
+    return roster
+      .filter(p => (p.tabSwitches || 0) > 0 || (p.cheatFlags || []).length > 0)
+      .sort((a, b) => (b.tabSwitches || 0) - (a.tabSwitches || 0))
+      .map(p => {
+        const flags = Array.isArray(p.cheatFlags) ? p.cheatFlags : [];
+        const total = Math.max(Number(p.tabSwitches) || 0, flags.length);
+        const sev = total >= 3 ? 'HIGH' : total === 2 ? 'MED' : 'LOW';
+        const timeline = flags.map(f => `${f.type}@Q${(f.qIndex ?? 0) + 1}(${f.at})`).join(' | ') || `tab_hidden x${total}`;
+        return {
+          Participant: p.displayName || 'Player',
+          UID: p.uid || '',
+          RoomCode: H.code,
+          Quiz: H.session?.title || '',
+          TotalFlags: total,
+          Severity: sev,
+          Timeline: timeline,
+          ExportedAt: new Date().toISOString()
+        };
+      });
+  }
+
+  function exportLiveCheatLogCsv() {
+    const rows = buildLiveCheatExportRows();
+    if (!rows.length) return root.showToast('No flagged participants to export yet.');
+    const headers = ['Participant', 'UID', 'RoomCode', 'Quiz', 'TotalFlags', 'Severity', 'Timeline', 'ExportedAt'];
+    const csvRows = rows.map(r => headers.map(h => E.escapeCsvCell(r[h])).join(','));
+    root.downloadBlob('\uFEFF' + [headers.join(','), ...csvRows].join('\r\n'), `cheat_log_${S.liveHost?.code || 'live'}.csv`, 'text/csv;charset=utf-8');
+  }
+
+  function exportLiveCheatLogXlsx() {
+    const rows = buildLiveCheatExportRows();
+    if (!rows.length) return root.showToast('No flagged participants to export yet.');
+    if (typeof XLSX !== 'undefined' && XLSX.utils) {
+      const ws = XLSX.utils.json_to_sheet(rows);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'LiveCheatLog');
+      XLSX.writeFile(wb, `cheat_log_${S.liveHost?.code || 'live'}.xlsx`);
+      return;
+    }
+    exportLiveCheatLogCsv();
   }
 
   // ========================================================================
@@ -627,6 +915,12 @@
   function onArenaKeyDown(e) {
     const R = S.runner;
     if (!R) return;
+    const isActiveTest = (R.type === 'exam' && R.phase === 'active') || (R.type === 'live' && R.session?.status === 'active');
+    if (isActiveTest && (e.key === 'F12' || ((e.ctrlKey || e.metaKey) && e.shiftKey && ['I', 'J', 'C'].includes(String(e.key || '').toUpperCase())))) {
+      e.preventDefault();
+      recordIntegrityViolation('devtools_shortcut');
+      return;
+    }
     if (e.target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) return;
 
     const key = String(e.key || '').toUpperCase();
@@ -712,6 +1006,31 @@
     } catch {}
   }
 
+  function recordIntegrityViolation(eventType) {
+    const R = S.runner;
+    if (!R) return;
+    const activeExam = R.type === 'exam' && R.phase === 'active';
+    const activeLive = R.type === 'live' && R.session?.status === 'active';
+    if (!activeExam && !activeLive) return;
+
+    const now = Date.now();
+    if ((eventType === 'tab_hidden' || eventType === 'window_blur') && now - (R._lastFocusLossMs || 0) < 1500) {
+      return;
+    }
+    if (eventType === 'tab_hidden' || eventType === 'window_blur') R._lastFocusLossMs = now;
+
+    R.tabSwitchCount = (R.tabSwitchCount || 0) + 1;
+    const qIndex = R.type === 'live' ? (R.session?.currentQuestionIndex || 0) : (R.currentIndex || 0);
+    const flagObj = { type: eventType, at: new Date().toISOString(), qIndex };
+    if (!Array.isArray(R.suspiciousLog)) R.suspiciousLog = [];
+    R.suspiciousLog.push(flagObj);
+    if (activeExam) persistExamAutosave();
+    if (activeLive && FB.db && !R.isSimulated) {
+      FB.reportLiveProctorEvent(R.code, R.uid, flagObj, R.tabSwitchCount).catch(() => {});
+    }
+    root.showToast(`Integrity notice: ${eventType.replace(/_/g, ' ')} logged (${R.tabSwitchCount}).`);
+  }
+
   function onRunnerFullscreenChange() {
     const R = S.runner;
     if (!R) return;
@@ -719,14 +1038,24 @@
     const activeLive = R.type === 'live' && R.session?.status === 'active';
     if ((activeExam || activeLive) && !isFullscreenActive()) {
       R.fullscreenExitCount = (R.fullscreenExitCount || 0) + 1;
-      if (Array.isArray(R.suspiciousLog)) {
-        R.suspiciousLog.push({ event: 'fullscreen_exit', at: new Date().toISOString() });
-      }
-      if (R.type === 'exam') persistExamAutosave();
-      root.showToast('Fullscreen exited — click ⛶ Fullscreen to return to test mode.');
+      recordIntegrityViolation('fullscreen_exit');
     }
     if (R.type === 'exam') renderExamRunnerOverlay();
     else if (R.type === 'live') renderLiveParticipantOverlay();
+  }
+
+  function onRunnerWindowBlur() {
+    recordIntegrityViolation('window_blur');
+  }
+
+  function onRunnerCopyPaste(e) {
+    const R = S.runner;
+    if (!R) return;
+    const activeExam = R.type === 'exam' && R.phase === 'active';
+    const activeLive = R.type === 'live' && R.session?.status === 'active';
+    if (activeExam || activeLive) {
+      recordIntegrityViolation(e.type === 'paste' ? 'paste_attempt' : 'copy_attempt');
+    }
   }
 
   function cleanupRunner() {
@@ -739,6 +1068,9 @@
     document.removeEventListener('fullscreenchange', onRunnerFullscreenChange);
     document.removeEventListener('webkitfullscreenchange', onRunnerFullscreenChange);
     document.removeEventListener('keydown', onArenaKeyDown);
+    window.removeEventListener('blur', onRunnerWindowBlur);
+    document.removeEventListener('copy', onRunnerCopyPaste);
+    document.removeEventListener('paste', onRunnerCopyPaste);
     exitTestFullscreen();
     S.runner = null;
     const ov = document.getElementById('runnerOverlay');
@@ -849,8 +1181,12 @@
     const ov = document.getElementById('runnerOverlay');
     ov.style.display = 'flex';
     document.addEventListener('keydown', onArenaKeyDown);
+    document.addEventListener('visibilitychange', onRunnerVisibilityChange);
     document.addEventListener('fullscreenchange', onRunnerFullscreenChange);
     document.addEventListener('webkitfullscreenchange', onRunnerFullscreenChange);
+    window.addEventListener('blur', onRunnerWindowBlur);
+    document.addEventListener('copy', onRunnerCopyPaste);
+    document.addEventListener('paste', onRunnerCopyPaste);
     clearInterval(runnerTimerHandle);
     runnerTimerHandle = setInterval(() => {
       if (S.runner?.type === 'live' && S.runner.session.status === 'active' && S.runner.countdownValue === null) {
@@ -1216,7 +1552,103 @@
           <button class="btn-aaa btn-aaa-ghost" onclick="cleanupRunner(); switchTab('locker');">🛡️ CUSTOMIZE AVATAR</button>
           <button class="btn-aaa btn-aaa-primary" onclick="cleanupRunner(); switchTab('studio');">🏠 HOME</button>
         </div>
+      </div>
+
+      <div class="game-card" style="border-color:${roster.some(p => (p.tabSwitches || 0) > 0) ? 'var(--crimson)' : 'rgba(255,255,255,0.1)'};">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
+          <div>
+            <h3 style="font-size:1.25rem;">🛡️ LIVE ANTI-CHEAT &amp; INTEGRITY MONITOR</h3>
+            <p style="font-size:0.84rem; color:var(--text-sub);">Real-time tab switches, window blurs, fullscreen exits, copy/paste, and DevTools attempts during this live test.</p>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+            <span class="game-pill ${roster.some(p => (p.tabSwitches || 0) >= 3) ? 'pill-live' : roster.some(p => (p.tabSwitches || 0) > 0) ? 'pill-warn' : 'pill-practice'}">
+              ${roster.filter(p => (p.tabSwitches || 0) > 0).length} FLAGGED
+            </span>
+            <button class="btn-aaa btn-aaa-emerald btn-sm-aaa" onclick="exportLiveCheatLogCsv()">⬇ Export Cheat Log (CSV)</button>
+            <button class="btn-aaa btn-aaa-ghost btn-sm-aaa" onclick="exportLiveCheatLogXlsx()">📗 Excel</button>
+          </div>
+        </div>
+        ${(() => {
+          const flagged = roster
+            .filter(p => !p.isBot && ((p.tabSwitches || 0) > 0 || (p.cheatFlags || []).length > 0))
+            .sort((a, b) => (b.tabSwitches || 0) - (a.tabSwitches || 0));
+          if (!flagged.length) {
+            return '<p style="color:var(--text-sub); font-size:0.88rem;">No integrity flags detected in this live session yet.</p>';
+          }
+          return `<div class="aaa-leaderboard-table">${flagged.map(p => {
+            const count = Math.max(Number(p.tabSwitches) || 0, (p.cheatFlags || []).length);
+            const sev = count >= 3 ? 'HIGH' : count === 2 ? 'MED' : 'LOW';
+            const sevCls = count >= 3 ? 'pill-live' : count === 2 ? 'pill-warn' : 'pill-neutral';
+            const flags = Array.isArray(p.cheatFlags) ? p.cheatFlags : [];
+            const summary = Object.entries(flags.reduce((acc, f) => { acc[f.type || 'flag'] = (acc[f.type || 'flag'] || 0) + 1; return acc; }, {}))
+              .map(([k, v]) => `${v}× ${k}`).join(' · ') || `${count}× focus_loss`;
+            const lastAt = flags.length ? new Date(flags[flags.length - 1].at).toLocaleTimeString() : 'Active';
+            return `
+              <div class="aaa-lb-row" style="grid-template-columns:1.3fr 90px 1.6fr 95px 84px;">
+                <div><strong>${E.escapeHtml(p.displayName || 'Player')}</strong><div style="font-size:0.74rem; color:var(--text-sub);">${count} violation(s)</div></div>
+                <span class="game-pill ${sevCls}">${sev}</span>
+                <span class="aaa-lb-col-hide-sm" style="font-size:0.82rem; color:var(--text-sub);">${E.escapeHtml(summary)}</span>
+                <span class="aaa-lb-col-hide-sm" style="font-size:0.78rem; color:var(--text-sub);">${E.escapeHtml(lastAt)}</span>
+                <button class="btn-aaa btn-aaa-crimson btn-sm-aaa" onclick="kickLivePlayer('${E.escapeAttr(p.uid)}')">Kick</button>
+              </div>`;
+          }).join('')}</div>`;
+        })()}
       </div>`;
+  }
+
+  async function kickLivePlayer(uid) {
+    const H = S.liveHost;
+    if (!H || !uid) return;
+    await FB.kickLiveParticipant(H.code, uid).catch(() => {});
+    delete H.participants[uid];
+    renderLiveHostConsole();
+    root.showToast('Participant removed from live session.');
+  }
+
+  function buildLiveCheatExportRows() {
+    const H = S.liveHost;
+    if (!H) return [];
+    const roster = Object.values(H.participants || {});
+    return roster
+      .filter(p => (p.tabSwitches || 0) > 0 || (p.cheatFlags || []).length > 0)
+      .sort((a, b) => (b.tabSwitches || 0) - (a.tabSwitches || 0))
+      .map(p => {
+        const flags = Array.isArray(p.cheatFlags) ? p.cheatFlags : [];
+        const total = Math.max(Number(p.tabSwitches) || 0, flags.length);
+        const sev = total >= 3 ? 'HIGH' : total === 2 ? 'MED' : 'LOW';
+        const timeline = flags.map(f => `${f.type}@Q${(f.qIndex ?? 0) + 1}(${f.at})`).join(' | ') || `tab_hidden x${total}`;
+        return {
+          Participant: p.displayName || 'Player',
+          UID: p.uid || '',
+          RoomCode: H.code,
+          Quiz: H.session?.title || '',
+          TotalFlags: total,
+          Severity: sev,
+          Timeline: timeline,
+          ExportedAt: new Date().toISOString()
+        };
+      });
+  }
+
+  function exportLiveCheatLogCsv() {
+    const rows = buildLiveCheatExportRows();
+    if (!rows.length) return root.showToast('No flagged participants to export yet.');
+    const headers = ['Participant', 'UID', 'RoomCode', 'Quiz', 'TotalFlags', 'Severity', 'Timeline', 'ExportedAt'];
+    const csvRows = rows.map(r => headers.map(h => E.escapeCsvCell(r[h])).join(','));
+    root.downloadBlob('\uFEFF' + [headers.join(','), ...csvRows].join('\r\n'), `cheat_log_${S.liveHost?.code || 'live'}.csv`, 'text/csv;charset=utf-8');
+  }
+
+  function exportLiveCheatLogXlsx() {
+    const rows = buildLiveCheatExportRows();
+    if (!rows.length) return root.showToast('No flagged participants to export yet.');
+    if (typeof XLSX !== 'undefined' && XLSX.utils) {
+      const ws = XLSX.utils.json_to_sheet(rows);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'LiveCheatLog');
+      XLSX.writeFile(wb, `cheat_log_${S.liveHost?.code || 'live'}.xlsx`);
+      return;
+    }
+    exportLiveCheatLogCsv();
   }
 
   function renderLiveParticipantOverlay() {
@@ -1458,6 +1890,9 @@
     document.getElementById('runnerOverlay').style.display = 'flex';
     document.addEventListener('visibilitychange', onRunnerVisibilityChange);
     document.addEventListener('keydown', onArenaKeyDown);
+    window.addEventListener('blur', onRunnerWindowBlur);
+    document.addEventListener('copy', onRunnerCopyPaste);
+    document.addEventListener('paste', onRunnerCopyPaste);
     renderExamRunnerOverlay();
   }
 
@@ -1471,17 +1906,16 @@
     document.getElementById('runnerOverlay').style.display = 'flex';
     document.addEventListener('visibilitychange', onRunnerVisibilityChange);
     document.addEventListener('keydown', onArenaKeyDown);
+    window.addEventListener('blur', onRunnerWindowBlur);
+    document.addEventListener('copy', onRunnerCopyPaste);
+    document.addEventListener('paste', onRunnerCopyPaste);
     startExamTimerLoop();
     renderExamRunnerOverlay();
   }
 
   function onRunnerVisibilityChange() {
-    const R = S.runner;
-    if (!R || R.type !== 'exam' || R.phase !== 'active') return;
     if (document.visibilityState === 'hidden') {
-      R.tabSwitchCount = (R.tabSwitchCount || 0) + 1;
-      R.suspiciousLog.push({ event: 'tab_hidden', at: new Date().toISOString() });
-      persistExamAutosave();
+      recordIntegrityViolation('tab_hidden');
     }
   }
 
@@ -1821,7 +2255,103 @@
               `).join('')}
             </div>` : ''}
         </div>
+      </div>
+
+      <div class="game-card" style="border-color:${roster.some(p => (p.tabSwitches || 0) > 0) ? 'var(--crimson)' : 'rgba(255,255,255,0.1)'};">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
+          <div>
+            <h3 style="font-size:1.25rem;">🛡️ LIVE ANTI-CHEAT &amp; INTEGRITY MONITOR</h3>
+            <p style="font-size:0.84rem; color:var(--text-sub);">Real-time tab switches, window blurs, fullscreen exits, copy/paste, and DevTools attempts during this live test.</p>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+            <span class="game-pill ${roster.some(p => (p.tabSwitches || 0) >= 3) ? 'pill-live' : roster.some(p => (p.tabSwitches || 0) > 0) ? 'pill-warn' : 'pill-practice'}">
+              ${roster.filter(p => (p.tabSwitches || 0) > 0).length} FLAGGED
+            </span>
+            <button class="btn-aaa btn-aaa-emerald btn-sm-aaa" onclick="exportLiveCheatLogCsv()">⬇ Export Cheat Log (CSV)</button>
+            <button class="btn-aaa btn-aaa-ghost btn-sm-aaa" onclick="exportLiveCheatLogXlsx()">📗 Excel</button>
+          </div>
+        </div>
+        ${(() => {
+          const flagged = roster
+            .filter(p => !p.isBot && ((p.tabSwitches || 0) > 0 || (p.cheatFlags || []).length > 0))
+            .sort((a, b) => (b.tabSwitches || 0) - (a.tabSwitches || 0));
+          if (!flagged.length) {
+            return '<p style="color:var(--text-sub); font-size:0.88rem;">No integrity flags detected in this live session yet.</p>';
+          }
+          return `<div class="aaa-leaderboard-table">${flagged.map(p => {
+            const count = Math.max(Number(p.tabSwitches) || 0, (p.cheatFlags || []).length);
+            const sev = count >= 3 ? 'HIGH' : count === 2 ? 'MED' : 'LOW';
+            const sevCls = count >= 3 ? 'pill-live' : count === 2 ? 'pill-warn' : 'pill-neutral';
+            const flags = Array.isArray(p.cheatFlags) ? p.cheatFlags : [];
+            const summary = Object.entries(flags.reduce((acc, f) => { acc[f.type || 'flag'] = (acc[f.type || 'flag'] || 0) + 1; return acc; }, {}))
+              .map(([k, v]) => `${v}× ${k}`).join(' · ') || `${count}× focus_loss`;
+            const lastAt = flags.length ? new Date(flags[flags.length - 1].at).toLocaleTimeString() : 'Active';
+            return `
+              <div class="aaa-lb-row" style="grid-template-columns:1.3fr 90px 1.6fr 95px 84px;">
+                <div><strong>${E.escapeHtml(p.displayName || 'Player')}</strong><div style="font-size:0.74rem; color:var(--text-sub);">${count} violation(s)</div></div>
+                <span class="game-pill ${sevCls}">${sev}</span>
+                <span class="aaa-lb-col-hide-sm" style="font-size:0.82rem; color:var(--text-sub);">${E.escapeHtml(summary)}</span>
+                <span class="aaa-lb-col-hide-sm" style="font-size:0.78rem; color:var(--text-sub);">${E.escapeHtml(lastAt)}</span>
+                <button class="btn-aaa btn-aaa-crimson btn-sm-aaa" onclick="kickLivePlayer('${E.escapeAttr(p.uid)}')">Kick</button>
+              </div>`;
+          }).join('')}</div>`;
+        })()}
       </div>`;
+  }
+
+  async function kickLivePlayer(uid) {
+    const H = S.liveHost;
+    if (!H || !uid) return;
+    await FB.kickLiveParticipant(H.code, uid).catch(() => {});
+    delete H.participants[uid];
+    renderLiveHostConsole();
+    root.showToast('Participant removed from live session.');
+  }
+
+  function buildLiveCheatExportRows() {
+    const H = S.liveHost;
+    if (!H) return [];
+    const roster = Object.values(H.participants || {});
+    return roster
+      .filter(p => (p.tabSwitches || 0) > 0 || (p.cheatFlags || []).length > 0)
+      .sort((a, b) => (b.tabSwitches || 0) - (a.tabSwitches || 0))
+      .map(p => {
+        const flags = Array.isArray(p.cheatFlags) ? p.cheatFlags : [];
+        const total = Math.max(Number(p.tabSwitches) || 0, flags.length);
+        const sev = total >= 3 ? 'HIGH' : total === 2 ? 'MED' : 'LOW';
+        const timeline = flags.map(f => `${f.type}@Q${(f.qIndex ?? 0) + 1}(${f.at})`).join(' | ') || `tab_hidden x${total}`;
+        return {
+          Participant: p.displayName || 'Player',
+          UID: p.uid || '',
+          RoomCode: H.code,
+          Quiz: H.session?.title || '',
+          TotalFlags: total,
+          Severity: sev,
+          Timeline: timeline,
+          ExportedAt: new Date().toISOString()
+        };
+      });
+  }
+
+  function exportLiveCheatLogCsv() {
+    const rows = buildLiveCheatExportRows();
+    if (!rows.length) return root.showToast('No flagged participants to export yet.');
+    const headers = ['Participant', 'UID', 'RoomCode', 'Quiz', 'TotalFlags', 'Severity', 'Timeline', 'ExportedAt'];
+    const csvRows = rows.map(r => headers.map(h => E.escapeCsvCell(r[h])).join(','));
+    root.downloadBlob('\uFEFF' + [headers.join(','), ...csvRows].join('\r\n'), `cheat_log_${S.liveHost?.code || 'live'}.csv`, 'text/csv;charset=utf-8');
+  }
+
+  function exportLiveCheatLogXlsx() {
+    const rows = buildLiveCheatExportRows();
+    if (!rows.length) return root.showToast('No flagged participants to export yet.');
+    if (typeof XLSX !== 'undefined' && XLSX.utils) {
+      const ws = XLSX.utils.json_to_sheet(rows);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'LiveCheatLog');
+      XLSX.writeFile(wb, `cheat_log_${S.liveHost?.code || 'live'}.xlsx`);
+      return;
+    }
+    exportLiveCheatLogCsv();
   }
 
   function renderExamInputControls(q, myAns, checkedNow, practiceKey) {
@@ -2056,7 +2586,103 @@
               </div>`).join('') || '<p style="color:var(--text-sub); font-size:0.88rem;">No attempts recorded yet.</p>'}
           </div>
         </div>
+      </div>
+
+      <div class="game-card" style="border-color:${roster.some(p => (p.tabSwitches || 0) > 0) ? 'var(--crimson)' : 'rgba(255,255,255,0.1)'};">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
+          <div>
+            <h3 style="font-size:1.25rem;">🛡️ LIVE ANTI-CHEAT &amp; INTEGRITY MONITOR</h3>
+            <p style="font-size:0.84rem; color:var(--text-sub);">Real-time tab switches, window blurs, fullscreen exits, copy/paste, and DevTools attempts during this live test.</p>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+            <span class="game-pill ${roster.some(p => (p.tabSwitches || 0) >= 3) ? 'pill-live' : roster.some(p => (p.tabSwitches || 0) > 0) ? 'pill-warn' : 'pill-practice'}">
+              ${roster.filter(p => (p.tabSwitches || 0) > 0).length} FLAGGED
+            </span>
+            <button class="btn-aaa btn-aaa-emerald btn-sm-aaa" onclick="exportLiveCheatLogCsv()">⬇ Export Cheat Log (CSV)</button>
+            <button class="btn-aaa btn-aaa-ghost btn-sm-aaa" onclick="exportLiveCheatLogXlsx()">📗 Excel</button>
+          </div>
+        </div>
+        ${(() => {
+          const flagged = roster
+            .filter(p => !p.isBot && ((p.tabSwitches || 0) > 0 || (p.cheatFlags || []).length > 0))
+            .sort((a, b) => (b.tabSwitches || 0) - (a.tabSwitches || 0));
+          if (!flagged.length) {
+            return '<p style="color:var(--text-sub); font-size:0.88rem;">No integrity flags detected in this live session yet.</p>';
+          }
+          return `<div class="aaa-leaderboard-table">${flagged.map(p => {
+            const count = Math.max(Number(p.tabSwitches) || 0, (p.cheatFlags || []).length);
+            const sev = count >= 3 ? 'HIGH' : count === 2 ? 'MED' : 'LOW';
+            const sevCls = count >= 3 ? 'pill-live' : count === 2 ? 'pill-warn' : 'pill-neutral';
+            const flags = Array.isArray(p.cheatFlags) ? p.cheatFlags : [];
+            const summary = Object.entries(flags.reduce((acc, f) => { acc[f.type || 'flag'] = (acc[f.type || 'flag'] || 0) + 1; return acc; }, {}))
+              .map(([k, v]) => `${v}× ${k}`).join(' · ') || `${count}× focus_loss`;
+            const lastAt = flags.length ? new Date(flags[flags.length - 1].at).toLocaleTimeString() : 'Active';
+            return `
+              <div class="aaa-lb-row" style="grid-template-columns:1.3fr 90px 1.6fr 95px 84px;">
+                <div><strong>${E.escapeHtml(p.displayName || 'Player')}</strong><div style="font-size:0.74rem; color:var(--text-sub);">${count} violation(s)</div></div>
+                <span class="game-pill ${sevCls}">${sev}</span>
+                <span class="aaa-lb-col-hide-sm" style="font-size:0.82rem; color:var(--text-sub);">${E.escapeHtml(summary)}</span>
+                <span class="aaa-lb-col-hide-sm" style="font-size:0.78rem; color:var(--text-sub);">${E.escapeHtml(lastAt)}</span>
+                <button class="btn-aaa btn-aaa-crimson btn-sm-aaa" onclick="kickLivePlayer('${E.escapeAttr(p.uid)}')">Kick</button>
+              </div>`;
+          }).join('')}</div>`;
+        })()}
       </div>`;
+  }
+
+  async function kickLivePlayer(uid) {
+    const H = S.liveHost;
+    if (!H || !uid) return;
+    await FB.kickLiveParticipant(H.code, uid).catch(() => {});
+    delete H.participants[uid];
+    renderLiveHostConsole();
+    root.showToast('Participant removed from live session.');
+  }
+
+  function buildLiveCheatExportRows() {
+    const H = S.liveHost;
+    if (!H) return [];
+    const roster = Object.values(H.participants || {});
+    return roster
+      .filter(p => (p.tabSwitches || 0) > 0 || (p.cheatFlags || []).length > 0)
+      .sort((a, b) => (b.tabSwitches || 0) - (a.tabSwitches || 0))
+      .map(p => {
+        const flags = Array.isArray(p.cheatFlags) ? p.cheatFlags : [];
+        const total = Math.max(Number(p.tabSwitches) || 0, flags.length);
+        const sev = total >= 3 ? 'HIGH' : total === 2 ? 'MED' : 'LOW';
+        const timeline = flags.map(f => `${f.type}@Q${(f.qIndex ?? 0) + 1}(${f.at})`).join(' | ') || `tab_hidden x${total}`;
+        return {
+          Participant: p.displayName || 'Player',
+          UID: p.uid || '',
+          RoomCode: H.code,
+          Quiz: H.session?.title || '',
+          TotalFlags: total,
+          Severity: sev,
+          Timeline: timeline,
+          ExportedAt: new Date().toISOString()
+        };
+      });
+  }
+
+  function exportLiveCheatLogCsv() {
+    const rows = buildLiveCheatExportRows();
+    if (!rows.length) return root.showToast('No flagged participants to export yet.');
+    const headers = ['Participant', 'UID', 'RoomCode', 'Quiz', 'TotalFlags', 'Severity', 'Timeline', 'ExportedAt'];
+    const csvRows = rows.map(r => headers.map(h => E.escapeCsvCell(r[h])).join(','));
+    root.downloadBlob('\uFEFF' + [headers.join(','), ...csvRows].join('\r\n'), `cheat_log_${S.liveHost?.code || 'live'}.csv`, 'text/csv;charset=utf-8');
+  }
+
+  function exportLiveCheatLogXlsx() {
+    const rows = buildLiveCheatExportRows();
+    if (!rows.length) return root.showToast('No flagged participants to export yet.');
+    if (typeof XLSX !== 'undefined' && XLSX.utils) {
+      const ws = XLSX.utils.json_to_sheet(rows);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'LiveCheatLog');
+      XLSX.writeFile(wb, `cheat_log_${S.liveHost?.code || 'live'}.xlsx`);
+      return;
+    }
+    exportLiveCheatLogCsv();
   }
 
   async function openRegradeModal(attemptId) {
@@ -2179,6 +2805,9 @@
     launchHostLiveRoom,
     addDemoBotsToHostRoom,
     hostTransitionRoom,
+    kickLivePlayer,
+    exportLiveCheatLogCsv,
+    exportLiveCheatLogXlsx,
     joinQuizByPin,
     startLocalOrRemoteQuiz,
     cleanupRunner,

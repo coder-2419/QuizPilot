@@ -181,7 +181,8 @@ rules_version = '2';
 //   - isReady: bool (optional)
 //   - joinedAt: timestamp (required, immutable)
 //   - answers: map (required, <= 500 dynamic question-index keys)
-//   - tabSwitches: int (required, >= 0, <= 10000)
+//   - tabSwitches: int (required, >= 0, <= 10000, monotonic on update)
+//   - cheatFlags: list (optional, <= 50 items)
 //   - lastSeenAt: timestamp (required, recent)
 //
 // Subcollection: liveSessions/{code}/grades
@@ -671,7 +672,7 @@ service cloud.firestore {
       return hasRequiredFields(['uid', 'displayName', 'joinedAt', 'answers', 'tabSwitches', 'lastSeenAt']) &&
         hasOnlyAllowedFields([
           'uid', 'displayName', 'avatarConfig', 'level', 'isReady',
-          'joinedAt', 'answers', 'tabSwitches', 'lastSeenAt'
+          'joinedAt', 'answers', 'tabSwitches', 'cheatFlags', 'lastSeenAt'
         ]) &&
         data.uid is string && data.uid == uid && data.uid.size() <= 128 &&
         isValidString(data.displayName, 1, 60) &&
@@ -682,6 +683,7 @@ service cloud.firestore {
         data.answers is map && data.answers.keys().size() <= 500 &&
         (!(curKey in data.answers) || isValidLiveAnswerEntry(data.answers[curKey])) &&
         data.tabSwitches is int && data.tabSwitches >= 0 && data.tabSwitches <= 10000 &&
+        (!('cheatFlags' in data) || isValidList(data.cheatFlags, 50)) &&
         isRecent(data.lastSeenAt);
     }
 
@@ -938,14 +940,16 @@ service cloud.firestore {
           uidUnchanged() &&
           exists(/databases/$(database)/documents/liveSessions/$(code)) &&
           isRecent(request.resource.data.joinedAt) &&
+          (!('cheatFlags' in request.resource.data) || request.resource.data.cheatFlags.size() == 0) &&
           isValidLiveParticipant(request.resource.data, code, uid);
         allow update: if isOwner(uid) &&
           uidNotModified() &&
           exists(/databases/$(database)/documents/liveSessions/$(code)) &&
           areImmutableFieldsUnchanged(['uid', 'joinedAt']) &&
           request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-            'displayName', 'avatarConfig', 'level', 'isReady', 'answers', 'tabSwitches', 'lastSeenAt'
+            'displayName', 'avatarConfig', 'level', 'isReady', 'answers', 'tabSwitches', 'cheatFlags', 'lastSeenAt'
           ]) &&
+          request.resource.data.tabSwitches >= resource.data.tabSwitches &&
           isValidLiveParticipant(request.resource.data, code, uid);
         allow delete: if isLiveSessionHost(code);
       }

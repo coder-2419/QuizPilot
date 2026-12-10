@@ -870,6 +870,7 @@
             </div>
             <div style="display:flex; gap:6px; flex-wrap:wrap;">
               <button class="btn-arcade btn-arcade-emerald btn-sm-arcade" onclick="openQuestionEditorModal(null)">+ Add Question</button>
+              <button class="btn-arcade btn-arcade-gold btn-sm-arcade" onclick="autoSortActiveBankDifficulty()">✨ Sort Easy/Med/Hard</button>
               <button class="btn-arcade btn-arcade-surface btn-sm-arcade" onclick="runDuplicateScannerModal()">🔍 Duplicates</button>
               <button class="btn-arcade btn-arcade-surface btn-sm-arcade" onclick="exportBankCsv()">⬇ CSV</button>
               <button class="btn-arcade btn-arcade-surface btn-sm-arcade" onclick="exportBankJson()">⬇ JSON</button>
@@ -1286,10 +1287,14 @@
     const banks = state.workspace.banks || [];
     const pendingCount = state.reviewDrafts.filter(d => d.status === 'pending').length;
     const approvedCount = state.reviewDrafts.filter(d => d.status === 'approved').length;
+    const easyCount = state.reviewDrafts.filter(d => d.difficulty === 'easy').length;
+    const medCount = state.reviewDrafts.filter(d => d.difficulty === 'medium').length;
+    const hardCount = state.reviewDrafts.filter(d => d.difficulty === 'hard').length;
     const filteredDrafts = state.reviewDrafts.filter(d => {
       if (state.reviewFilter === 'pending') return d.status === 'pending';
       if (state.reviewFilter === 'approved') return d.status === 'approved';
       if (state.reviewFilter === 'warnings') return (d.warnings || []).length > 0;
+      if (['easy', 'medium', 'hard'].includes(state.reviewFilter)) return d.difficulty === state.reviewFilter;
       return true;
     });
 
@@ -1344,6 +1349,7 @@
               <p style="font-size:0.84rem; color:var(--text-sub);">Extracted questions never enter your bank unreviewed. Missing answers are flagged—never fabricated.</p>
             </div>
             <div style="display:flex; gap:6px; flex-wrap:wrap;">
+              <button class="btn-arcade btn-arcade-gold btn-sm-arcade" onclick="autoSortDraftsDifficulty()">✨ AI Sort Easy/Med/Hard</button>
               <button class="btn-arcade btn-arcade-emerald btn-sm-arcade" onclick="approveAllCleanDrafts()">✓ Approve All With Keys</button>
               <button class="btn-arcade btn-arcade-surface btn-sm-arcade" onclick="state.reviewDrafts=[]; state.importFiles=[]; renderImporterView();">Clear Queue</button>
             </div>
@@ -1352,6 +1358,9 @@
           <div class="arena-subtabs" style="margin-bottom:14px;">
             <button class="arena-subtab-btn ${state.reviewFilter==='all'?'active':''}" onclick="state.reviewFilter='all'; renderImporterView();">All (${state.reviewDrafts.length})</button>
             <button class="arena-subtab-btn ${state.reviewFilter==='pending'?'active':''}" onclick="state.reviewFilter='pending'; renderImporterView();">Pending (${pendingCount})</button>
+            <button class="arena-subtab-btn ${state.reviewFilter==='easy'?'active':''}" onclick="state.reviewFilter='easy'; renderImporterView();">Easy (${easyCount})</button>
+            <button class="arena-subtab-btn ${state.reviewFilter==='medium'?'active':''}" onclick="state.reviewFilter='medium'; renderImporterView();">Medium (${medCount})</button>
+            <button class="arena-subtab-btn ${state.reviewFilter==='hard'?'active':''}" onclick="state.reviewFilter='hard'; renderImporterView();">Hard (${hardCount})</button>
             <button class="arena-subtab-btn ${state.reviewFilter==='warnings'?'active':''}" onclick="state.reviewFilter='warnings'; renderImporterView();">⚠ Warnings</button>
             <button class="arena-subtab-btn ${state.reviewFilter==='approved'?'active':''}" onclick="state.reviewFilter='approved'; renderImporterView();">✓ Approved (${approvedCount})</button>
           </div>
@@ -1366,6 +1375,7 @@
                   <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
                     <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
                       <span class="game-pill pill-neutral">${E.escapeHtml(d.sourceFilename)} · p.${d.sourcePage || 1}</span>
+                      <span class="game-pill ${d.difficulty==='hard'?'pill-live':d.difficulty==='easy'?'pill-practice':'pill-warn'}">${E.escapeHtml((d.difficulty || 'medium').toUpperCase())}</span>
                       <span class="game-pill pill-exam">Conf: ${Math.round((d.confidence || 0.8) * 100)}%</span>
                       ${(d.warnings || []).map(w => `<span class="game-pill pill-warn">⚠ ${E.escapeHtml(w)}</span>`).join('')}
                     </div>
@@ -1439,6 +1449,49 @@
       }
       renderImporterView();
     }
+    if (state.reviewDrafts.length) {
+      await autoSortDraftsDifficulty(true);
+    }
+  }
+
+  async function autoSortDraftsDifficulty(silent = false) {
+    if (!state.reviewDrafts.length) return;
+    if (!silent) showToast('Sorting uploaded questions into Easy / Medium / Hard...');
+    const { results, source } = await AI.classifyQuestionsBatch(state.reviewDrafts);
+    state.reviewDrafts.forEach((d, idx) => {
+      const id = String(d.id || d.tempId || idx);
+      const hit = results[id];
+      if (hit) {
+        d.difficulty = hit.difficulty || d.difficulty;
+        if (hit.topic && (!d.topic || d.topic === 'General')) d.topic = hit.topic;
+        d.difficultyReason = hit.difficultyReason || '';
+        d.cognitiveLevel = hit.cognitiveLevel || '';
+      }
+    });
+    renderImporterView();
+    if (!silent) showToast(`Sorted ${state.reviewDrafts.length} questions (${source === 'local' ? 'Local Classifier' : source.toUpperCase()}).`);
+  }
+
+  async function autoSortActiveBankDifficulty() {
+    const bank = state.workspace.banks.find(b => b.id === state.selectedBankId);
+    const list = state.workspace.questionsByBank[state.selectedBankId] || [];
+    if (!bank || !list.length) return showToast('Select a bank with questions first.');
+    showToast('Classifying bank questions into Easy / Medium / Hard...');
+    const { results, source } = await AI.classifyQuestionsBatch(list);
+    const updated = [];
+    list.forEach(q => {
+      const hit = results[String(q.id)];
+      if (hit) {
+        q.difficulty = hit.difficulty || q.difficulty;
+        if (hit.topic && (!q.topic || q.topic === 'General')) q.topic = hit.topic;
+        updated.push(q);
+      }
+    });
+    if (updated.length) {
+      await FB.saveBankAndQuestions({ bank, questions: updated, uid: state.user?.uid || 'local', ownerName: state.profile.displayName });
+    }
+    renderBanksRepo();
+    showToast(`Sorted ${updated.length} questions (${source === 'local' ? 'Local Classifier' : source.toUpperCase()}).`);
   }
 
   function setDraftStatus(idx, status) {
@@ -1659,22 +1712,25 @@
     if (!wrap) return;
     const cfg = AI.loadAiConfig();
     const cors = AI.getOllamaCorsInstructions();
+    const banks = state.workspace.banks || [];
+    const fetchResult = state.aiFetchResult || null;
 
     wrap.innerHTML = `
       <div class="game-card">
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
           <div>
-            <h2 style="font-size:1.35rem;">✨ Optional AI Studio</h2>
-            <p style="font-size:0.86rem; color:var(--text-sub);">QuizPilot runs 100% manually without AI. Connect your own API key (stays strictly in your browser) or local Ollama.</p>
+            <h2 style="font-size:1.35rem;">✨ AI Studio (Owner Proxy + Zero-Cost Fallbacks)</h2>
+            <p style="font-size:0.86rem; color:var(--text-sub);">Connect your Owner-Side Cloudflare Worker Proxy (keeps keys off client), optional user BYOK, or Local Ollama. Difficulty sorting &amp; requirement fetching also work free locally.</p>
           </div>
-          <span class="game-pill ${cfg.provider==='none'?'pill-neutral':'pill-practice'}">${cfg.provider==='none'?'Manual Mode Active':`Connected: ${E.escapeHtml(cfg.provider.toUpperCase())}`}</span>
+          <span class="game-pill ${cfg.provider==='none'?'pill-neutral':'pill-practice'}">${cfg.provider==='none'?'Local Classifier Mode':`Connected: ${E.escapeHtml(cfg.provider.toUpperCase())}`}</span>
         </div>
 
         <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:10px; margin-bottom:12px;">
           <div>
             <label class="field-label">AI Provider</label>
             <select id="aiProvSelect" class="arcade-select" onchange="onAiProvChange()">
-              <option value="none" ${cfg.provider==='none'?'selected':''}>Disabled (Manual Mode)</option>
+              <option value="none" ${cfg.provider==='none'?'selected':''}>Local Zero-Cost Engine (No Key)</option>
+              <option value="platform" ${cfg.provider==='platform'?'selected':''}>QuizPilot Platform Proxy (Owner AI)</option>
               <option value="gemini" ${cfg.provider==='gemini'?'selected':''}>Google Gemini (BYOK)</option>
               <option value="openai" ${cfg.provider==='openai'?'selected':''}>OpenAI (BYOK)</option>
               <option value="groq" ${cfg.provider==='groq'?'selected':''}>Groq Free Tier (BYOK)</option>
@@ -1687,14 +1743,15 @@
             <input id="aiModelInput" class="arcade-input" value="${E.escapeAttr(cfg.model)}" placeholder="e.g. gemini-2.5-flash / llama3.2">
           </div>
           <div id="aiKeyCol">
-            <label class="field-label">${cfg.provider==='ollama' ? 'Ollama Base URL' : 'BYOK API Key'}</label>
-            <input id="aiCredInput" type="${cfg.provider==='ollama'?'text':'password'}" class="arcade-input" value="${E.escapeAttr(cfg.provider==='ollama' ? cfg.ollamaUrl : cfg.apiKey)}" placeholder="${cfg.provider==='ollama' ? 'http://localhost:11434' : 'Paste API key (browser only)'}">
+            <label class="field-label" id="aiCredLabel">${cfg.provider==='platform' ? 'Cloudflare Worker URL' : cfg.provider==='ollama' ? 'Ollama Base URL' : 'BYOK API Key'}</label>
+            <input id="aiCredInput" type="${cfg.provider==='ollama'||cfg.provider==='platform'?'text':'password'}" class="arcade-input" value="${E.escapeAttr(cfg.provider==='platform' ? cfg.platformUrl : cfg.provider==='ollama' ? cfg.ollamaUrl : cfg.apiKey)}" placeholder="${cfg.provider==='platform' ? 'https://quizpilot-ai-proxy.<sub >.workers.dev' : cfg.provider==='ollama' ? 'http://localhost:11434' : 'Paste API key (browser only)'}">
           </div>
         </div>
 
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
           <label style="font-size:0.84rem; display:inline-flex; align-items:center; gap:6px;"><input type="checkbox" id="aiRememberChk" ${cfg.rememberKey?'checked':''}> Remember key in localStorage (otherwise session-only)</label>
           <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button id="aiTestProxyBtn" class="btn-arcade btn-arcade-surface btn-sm-arcade" style="display:${cfg.provider==='platform'?'inline-flex':'none'};" onclick="handleTestPlatformProxy()">🔌 Test Proxy</button>
             <button id="aiTestOllamaBtn" class="btn-arcade btn-arcade-surface btn-sm-arcade" style="display:${cfg.provider==='ollama'?'inline-flex':'none'};" onclick="handleTestOllama()">🔌 Test Ollama</button>
             <button class="btn-arcade btn-arcade-indigo btn-sm-arcade" onclick="handleSaveAiConfig()">💾 Save Provider</button>
             ${cfg.provider!=='none'?`<button class="btn-arcade btn-arcade-crimson btn-sm-arcade" onclick="AI.disconnectAiProvider(); renderAiStudioView(); showToast('AI disconnected.');">Disconnect</button>`:''}
@@ -1704,6 +1761,44 @@
         ${cfg.provider === 'ollama' ? `
           <div style="margin-top:12px; padding:12px; border-radius:12px; background:var(--bg-inset); font-size:0.82rem; color:var(--text-sub);">
             <strong>Browser Ollama CORS Setup:</strong> Run <code>${E.escapeHtml(cors.windows)}</code> (PowerShell) or <code>${E.escapeHtml(cors.linux)}</code> so Ollama allows requests from <code>${E.escapeHtml(cors.origin)}</code>.
+          </div>` : ''}
+      </div>
+
+      <!-- Smart Requirement-Based Fetcher from Uploaded Files / Banks -->
+      <div class="game-card">
+        <h3 style="font-size:1.25rem; margin-bottom:6px;">🎯 Smart Fetch Questions From Your Uploaded Files</h3>
+        <p style="font-size:0.86rem; color:var(--text-sub); margin-bottom:12px;">Specify your topic, question types, and Easy / Medium / Hard counts. Fetches only matching questions from your uploaded drafts or banks without fabricating answers.</p>
+        <div style="display:grid; grid-template-columns:1.5fr 1fr; gap:10px; margin-bottom:10px;">
+          <input id="aiFetchReq" class="arcade-input" value="${E.escapeAttr(state.aiFetchReq || '')}" placeholder="Requirement (e.g. Kinematics numericals and conceptual MCQs)">
+          <select id="aiFetchSource" class="arcade-select">
+            <option value="__drafts__">Uploaded Review Queue (${state.reviewDrafts.length} Qs)</option>
+            ${banks.map(b => `<option value="${E.escapeAttr(b.id)}">Bank: ${E.escapeHtml(b.title)} (${b.questionCount || 0})</option>`).join('')}
+          </select>
+        </div>
+        <div style="display:grid; grid-template-columns:repeat(4, 1fr); gap:8px; margin-bottom:12px;">
+          <div><label class="field-label">Easy Count</label><input id="aiFetchEasy" type="number" min="0" max="50" class="arcade-input" value="${state.aiFetchEasy ?? 3}"></div>
+          <div><label class="field-label">Medium Count</label><input id="aiFetchMed" type="number" min="0" max="50" class="arcade-input" value="${state.aiFetchMed ?? 4}"></div>
+          <div><label class="field-label">Hard Count</label><input id="aiFetchHard" type="number" min="0" max="50" class="arcade-input" value="${state.aiFetchHard ?? 2}"></div>
+          <div style="display:flex; align-items:flex-end;"><button class="btn-arcade btn-arcade-gold" style="width:100%;" onclick="handleSmartFetchQuestions()">🎯 Fetch Matches</button></div>
+        </div>
+
+        ${fetchResult ? `
+          <div style="padding:14px; border-radius:12px; background:var(--bg-inset); border:var(--glass-border);">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+              <div>
+                <strong>Found ${fetchResult.selected.length} matching question(s)</strong>
+                <span class="game-pill pill-neutral" style="margin-left:6px;">${E.escapeHtml(fetchResult.source || 'local')}</span>
+                <div style="font-size:0.82rem; color:var(--gold); margin-top:4px;">${E.escapeHtml(fetchResult.gapReport || '')}</div>
+              </div>
+              ${fetchResult.selected.length ? `<button class="btn-arcade btn-arcade-emerald btn-sm-arcade" onclick="launchQuizBuilderWithFetched()">⚡ Build Quiz From Fetched</button>` : ''}
+            </div>
+            <div style="display:flex; flex-direction:column; gap:6px; max-height:220px; overflow-y:auto;">
+              ${fetchResult.selected.map((q, i) => `
+                <div style="padding:8px 10px; border-radius:8px; background:rgba(255,255,255,0.03); font-size:0.84rem; display:flex; justify-content:space-between; gap:8px;">
+                  <span><strong>#${i+1} [${E.escapeHtml((q.difficulty||'medium').toUpperCase())}]</strong> ${E.escapeHtml(String(q.stemMd || '').slice(0, 110))}</span>
+                  <span style="color:var(--text-sub); white-space:nowrap;">${E.escapeHtml(fetchResult.matchReasons?.[q.id || q.tempId] || '')}</span>
+                </div>`).join('')}
+            </div>
           </div>` : ''}
       </div>
 
@@ -1717,20 +1812,32 @@
             <select id="aiGenDiff" class="arcade-select"><option value="easy">Easy</option><option value="medium" selected>Medium</option><option value="hard">Hard</option></select>
             <input id="aiGenCount" type="number" min="1" max="20" class="arcade-input" value="${state.aiDraftsCount}">
           </div>
+          <div style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:10px; font-size:0.8rem;">
+            <label><input type="checkbox" class="ai-type-chk" value="single_mcq" checked> Single MCQ</label>
+            <label><input type="checkbox" class="ai-type-chk" value="multi_mcq"> Multi MCQ</label>
+            <label><input type="checkbox" class="ai-type-chk" value="true_false" checked> True/False</label>
+            <label><input type="checkbox" class="ai-type-chk" value="short_answer" checked> Short Answer</label>
+          </div>
           <label class="field-label">Optional Source Excerpt</label>
           <textarea id="aiGenSource" class="arcade-textarea" rows="3" placeholder="Paste lecture notes or textbook paragraph...">${E.escapeHtml(state.aiSourceText)}</textarea>
           <button class="btn-arcade btn-arcade-gold" style="width:100%; margin-top:12px;" onclick="handleGenerateQuestionsAI()">✨ Generate Drafts</button>
         </div>
 
         <div class="game-card">
-          <h3 style="font-size:1.18rem; margin-bottom:10px;">🔬 Audit Bank &amp; Explanations</h3>
-          <p style="font-size:0.86rem; color:var(--text-sub); margin-bottom:12px;">Inspect up to 12 questions in your active bank for ambiguities, difficulty suggestions, and missing explanations.</p>
-          <button class="btn-arcade btn-arcade-emerald" onclick="handleAuditActiveBankAI()">🔍 Audit Active Bank</button>
+          <h3 style="font-size:1.18rem; margin-bottom:10px;">🔬 Audit Bank &amp; Apply Explanations</h3>
+          <select id="aiAuditBankSelect" class="arcade-select" style="margin-bottom:10px;" onchange="state.selectedBankId=this.value;">
+            <option value="">-- Choose Question Bank --</option>
+            ${banks.map(b => `<option value="${E.escapeAttr(b.id)}" ${b.id===state.selectedBankId?'selected':''}>${E.escapeHtml(b.title)} (${b.questionCount || 0})</option>`).join('')}
+          </select>
+          <button class="btn-arcade btn-arcade-emerald" onclick="handleAuditActiveBankAI()">🔍 Audit Selected Bank</button>
           ${state.aiAuditResults ? `
             <div style="margin-top:12px; display:flex; flex-direction:column; gap:8px; max-height:260px; overflow-y:auto;">
-              ${state.aiAuditResults.map(r => `
+              ${state.aiAuditResults.map((r, rIdx) => `
                 <div style="padding:10px; border-radius:10px; background:var(--bg-inset); font-size:0.84rem;">
-                  <span class="game-pill ${r.ambiguous?'pill-warn':'pill-practice'}">${r.ambiguous ? '⚠ Ambiguity Flag' : '✓ Clear'} · ${E.escapeHtml(r.suggestedDifficulty || 'medium')}</span>
+                  <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
+                    <span class="game-pill ${r.ambiguous?'pill-warn':'pill-practice'}">${r.ambiguous ? '⚠ Ambiguity Flag' : '✓ Clear'} · ${E.escapeHtml(r.suggestedDifficulty || 'medium')}</span>
+                    <button class="btn-arcade btn-arcade-surface btn-sm-arcade" onclick="applyAuditFixToQuestion(${rIdx})">Apply Fix</button>
+                  </div>
                   <div style="margin-top:4px;">${E.escapeHtml(r.ambiguityNote || r.explanationMd || '')}</div>
                 </div>`).join('')}
             </div>` : ''}
@@ -1742,29 +1849,101 @@
   function onAiProvChange() {
     const prov = document.getElementById('aiProvSelect')?.value || 'none';
     const isOllama = prov === 'ollama';
+    const isPlatform = prov === 'platform';
+    const lbl = document.getElementById('aiCredLabel');
     const cred = document.getElementById('aiCredInput');
-    const btn = document.getElementById('aiTestOllamaBtn');
+    const oBtn = document.getElementById('aiTestOllamaBtn');
+    const pBtn = document.getElementById('aiTestProxyBtn');
+    if (lbl) lbl.textContent = isPlatform ? 'Cloudflare Worker URL' : isOllama ? 'Ollama Base URL' : 'BYOK API Key';
     if (cred) {
-      cred.type = isOllama ? 'text' : 'password';
-      cred.placeholder = isOllama ? 'http://localhost:11434' : 'Paste API key (stays in browser)';
+      cred.type = (isOllama || isPlatform) ? 'text' : 'password';
+      cred.placeholder = isPlatform ? 'https://quizpilot-ai-proxy.<sub >.workers.dev' : isOllama ? 'http://localhost:11434' : 'Paste API key (stays in browser)';
     }
-    if (btn) btn.style.display = isOllama ? 'inline-flex' : 'none';
+    if (oBtn) oBtn.style.display = isOllama ? 'inline-flex' : 'none';
+    if (pBtn) pBtn.style.display = isPlatform ? 'inline-flex' : 'none';
   }
 
   function handleSaveAiConfig() {
     const prov = document.getElementById('aiProvSelect').value;
-    const model = document.getElementById('aiModelInput').value.trim();
-    const cred = document.getElementById('aiCredInput').value.trim();
+    const model = E.sanitizeInput(document.getElementById('aiModelInput').value, 80);
+    const cred = E.sanitizeInput(document.getElementById('aiCredInput').value, 300);
     const rememberKey = document.getElementById('aiRememberChk').checked;
     AI.saveAiConfig({
       provider: prov,
       model,
-      apiKey: prov === 'ollama' ? '' : cred,
+      apiKey: (prov === 'ollama' || prov === 'platform') ? '' : cred,
       ollamaUrl: prov === 'ollama' ? cred : 'http://localhost:11434',
+      platformUrl: prov === 'platform' ? cred : '',
       rememberKey
     });
     renderAiStudioView();
-    showToast(prov === 'none' ? 'AI disabled (Manual mode).' : `Saved ${prov.toUpperCase()} configuration locally.`);
+    showToast(prov === 'none' ? 'Local zero-cost classifier active.' : `Saved ${prov.toUpperCase()} configuration.`);
+  }
+
+  async function handleTestPlatformProxy() {
+    const url = document.getElementById('aiCredInput')?.value.trim() || '';
+    const res = await AI.testPlatformProxy(url);
+    if (res.ok) showAppPrompt({ title: 'Platform AI Proxy Online!', message: `Configured providers on server: Gemini=${res.providers.gemini ? 'YES' : 'NO'}, Groq=${res.providers.groq ? 'YES' : 'NO'}` });
+    else showAppPrompt({ title: 'Proxy Connection Failed', message: res.error });
+  }
+
+  async function handleSmartFetchQuestions() {
+    const requirement = E.sanitizeInput(document.getElementById('aiFetchReq')?.value || '', 400);
+    const sourceId = document.getElementById('aiFetchSource')?.value || '__drafts__';
+    const easyCount = Number(document.getElementById('aiFetchEasy')?.value) || 0;
+    const mediumCount = Number(document.getElementById('aiFetchMed')?.value) || 0;
+    const hardCount = Number(document.getElementById('aiFetchHard')?.value) || 0;
+    state.aiFetchReq = requirement;
+    state.aiFetchEasy = easyCount;
+    state.aiFetchMed = mediumCount;
+    state.aiFetchHard = hardCount;
+
+    let candidates = [];
+    if (sourceId === '__drafts__') {
+      candidates = state.reviewDrafts;
+    } else {
+      if (!state.workspace.questionsByBank[sourceId]) {
+        state.workspace.questionsByBank[sourceId] = await FB.loadBankQuestions(sourceId, state.user?.uid);
+      }
+      candidates = state.workspace.questionsByBank[sourceId] || [];
+    }
+    if (!candidates.length) return showToast('Selected source has no questions yet.');
+    showToast('Fetching matching questions...');
+    state.aiFetchResult = await AI.fetchQuestionsByRequirements({
+      requirement, easyCount, mediumCount, hardCount, candidates
+    });
+    renderAiStudioView();
+  }
+
+  async function launchQuizBuilderWithFetched() {
+    const sel = state.aiFetchResult?.selected || [];
+    if (!sel.length) return;
+    // Save fetched questions into a temporary/dedicated bank if from drafts, or open Quiz Builder directly
+    const withKeys = sel.filter(q => q.answerKey || q.type);
+    if (!withKeys.length) return showToast('No valid questions in selection.');
+    const bank = await FB.saveBankAndQuestions({
+      bank: { title: `Smart Fetch (${new Date().toLocaleDateString()})`, subject: withKeys[0].subject || 'General', questionCount: withKeys.length },
+      questions: withKeys.map(q => ({ ...q, id: q.id || FB.genId('q') })),
+      uid: state.user?.uid || 'local',
+      ownerName: state.profile.displayName
+    });
+    state.workspace.banks.unshift(bank);
+    state.workspace.questionsByBank[bank.id] = await FB.loadBankQuestions(bank.id, state.user?.uid);
+    state.selectedBankId = bank.id;
+    if (typeof root.openQuizBuilderModal === 'function') root.openQuizBuilderModal();
+  }
+
+  async function applyAuditFixToQuestion(resultIdx) {
+    const r = state.aiAuditResults?.[resultIdx];
+    const bank = state.workspace.banks.find(b => b.id === state.selectedBankId);
+    const list = state.workspace.questionsByBank[state.selectedBankId] || [];
+    if (!r || !bank) return;
+    const q = list.find(x => String(x.id) === String(r.id));
+    if (!q) return showToast('Question not found in active bank.');
+    if (r.suggestedDifficulty && ['easy', 'medium', 'hard'].includes(r.suggestedDifficulty)) q.difficulty = r.suggestedDifficulty;
+    if (r.explanationMd) q.explanationMd = r.explanationMd;
+    await FB.saveBankAndQuestions({ bank, questions: [q], uid: state.user?.uid || 'local', ownerName: state.profile.displayName });
+    showToast('Applied difficulty & explanation to bank question!');
   }
 
   async function handleTestOllama() {
@@ -1777,10 +1956,10 @@
   async function ensureExternalAiConsentIfNeeded() {
     const cfg = AI.loadAiConfig();
     if (cfg.provider === 'none') {
-      await showAppPrompt({ title: 'Connect AI First', message: 'Select a Cloud BYOK key or Local Ollama above to use AI assistance.' });
+      await showAppPrompt({ title: 'Connect AI First', message: 'Select QuizPilot Platform AI Proxy, a Cloud BYOK key, or Local Ollama above.' });
       return false;
     }
-    if (cfg.provider === 'ollama' || AI.hasExternalConsent()) return true;
+    if (cfg.provider === 'ollama' || cfg.provider === 'platform' || AI.hasExternalConsent()) return true;
     const ok = await showAppPrompt({
       kind: 'confirm',
       title: 'External AI Processing Disclosure',
@@ -1797,13 +1976,14 @@
     const subject = document.getElementById('aiGenSubj').value.trim() || 'General';
     const difficulty = document.getElementById('aiGenDiff').value;
     const count = Number(document.getElementById('aiGenCount').value) || 5;
-    const sourceText = document.getElementById('aiGenSource').value.trim();
+    const sourceText = E.sanitizeInput(document.getElementById('aiGenSource').value, 9000);
+    const allowedTypes = Array.from(document.querySelectorAll('.ai-type-chk:checked')).map(c => c.value);
     state.aiTopic = topic; state.aiSubject = subject; state.aiDraftsCount = count; state.aiSourceText = sourceText;
     if (!topic && !sourceText) return showAppPrompt({ title: 'Input Needed', message: 'Provide a topic or source excerpt.' });
 
     try {
       showToast('Generating AI question drafts...');
-      const drafts = await AI.generateQuestionsWithAI({ topic, subject, difficulty, count, sourceText });
+      const drafts = await AI.generateQuestionsWithAI({ topic, subject, difficulty, count, sourceText, allowedTypes: allowedTypes.length ? allowedTypes : ['single_mcq', 'true_false'] });
       state.reviewDrafts.unshift(...drafts);
       navigateTo('banks', 'import');
       showToast(`Generated ${drafts.length} drafts! Review and approve them below.`);
@@ -1814,6 +1994,9 @@
 
   async function handleAuditActiveBankAI() {
     if (!(await ensureExternalAiConsentIfNeeded())) return;
+    if (state.selectedBankId && !state.workspace.questionsByBank[state.selectedBankId]) {
+      state.workspace.questionsByBank[state.selectedBankId] = await FB.loadBankQuestions(state.selectedBankId, state.user?.uid);
+    }
     const list = state.workspace.questionsByBank[state.selectedBankId] || [];
     if (!list.length) return showToast('Select a question bank with questions first.');
     try {
@@ -2163,6 +2346,12 @@
     onAiProvChange,
     handleSaveAiConfig,
     handleTestOllama,
+    handleTestPlatformProxy,
+    handleSmartFetchQuestions,
+    launchQuizBuilderWithFetched,
+    applyAuditFixToQuestion,
+    autoSortDraftsDifficulty,
+    autoSortActiveBankDifficulty,
     handleGenerateQuestionsAI,
     handleAuditActiveBankAI,
     renderSettingsSection,
