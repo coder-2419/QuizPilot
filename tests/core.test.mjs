@@ -1,0 +1,109 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const E = require('../parser.js');
+
+test('validateImportFile rejects legacy .doc OLE2 with actionable guidance', () => {
+  const ole = new Uint8Array([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
+  const res = E.validateImportFile({ name: 'old.doc', type: 'application/msword', size: 1024, bytes: ole });
+  assert.equal(res.ok, false);
+  assert.equal(res.errorCode, 'LEGACY_DOC_UNSUPPORTED');
+  assert.match(res.errorMessage, /\.docx/i);
+});
+
+test('validateImportFile detects PDF magic bytes reliably', () => {
+  const pdf = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37]);
+  const res = E.validateImportFile({ name: 'paper.pdf', type: 'application/pdf', size: 5000, bytes: pdf });
+  assert.equal(res.ok, true);
+  assert.equal(res.detectedMime, 'application/pdf');
+});
+
+test('extractOmmlLatex converts Word fractions & roots cleanly to LaTeX', () => {
+  const xml = '<m:oMath><m:f><m:num><m:r><m:t>a+b</m:t></m:r></m:num><m:den><m:rad><m:e><m:r><m:t>c</m:t></m:r></m:e></m:rad></m:den></m:f></m:oMath>';
+  const out = E.extractOmmlLatex(xml);
+  assert.equal(out.latex, '\\frac{a+b}{\\sqrt{c}}');
+});
+
+test('parseExamDocument preserves verbatim stems, pairs end-of-paper key & flags missing answers', () => {
+  const text = [
+    'Q1. What is the SI unit of force? [2 marks]',
+    'A) Joule   B) Newton   C) Pascal   D) Watt',
+    '',
+    'Q2. Explain superconductivity briefly.',
+    '',
+    'Answer Key:',
+    '1. B (Explanation: 1 N = 1 kg*m/s^2)'
+  ].join('\n');
+
+  const parsed = E.parseExamDocument({ sourceFileId: 'f1', sourceFilename: 'physics.pdf', text });
+  assert.equal(parsed.drafts.length, 2);
+
+  const q1 = parsed.drafts[0];
+  assert.equal(q1.type, 'single_mcq');
+  assert.equal(q1.marks, 2);
+  assert.equal(q1.answerKey?.correctOptionId, 'b');
+  assert.match(q1.explanationMd || '', /kg\*m\/s\^2/);
+
+  const q2 = parsed.drafts[1];
+  assert.equal(q2.answerKey, null);
+  assert.ok(q2.warnings.includes('missing_answer_key'));
+});
+
+test('reconstructPdfReadingOrder handles two-column layouts top-to-bottom per column', () => {
+  const items = [
+    { str: '1. Left First?', x: 40, y: 700, width: 120, height: 12 },
+    { str: '2. Right Second?', x: 340, y: 700, width: 130, height: 12 },
+    { str: 'A) Alpha', x: 40, y: 670, width: 80, height: 12 },
+    { str: 'A) Gamma', x: 340, y: 670, width: 80, height: 12 },
+    { str: 'B) Beta', x: 40, y: 650, width: 80, height: 12 },
+    { str: 'B) Delta', x: 340, y: 650, width: 80, height: 12 }
+  ];
+  const res = E.reconstructPdfReadingOrder(items, { coordinateOrigin: 'pdf_bottom_up' });
+  assert.equal(res.columnCount, 2);
+  assert.ok(res.text.indexOf('Left First?') < res.text.indexOf('Beta'));
+  assert.ok(res.text.indexOf('Beta') < res.text.indexOf('Right Second?'));
+});
+
+test('scanDuplicates catches exact content hash and near-identical paraphrases', () => {
+  const list = [
+    { id: '1', type: 'single_mcq', stemMd: 'What is the speed of light in vacuum?', options: [{ id: 'a', textMd: '3e8 m/s' }] },
+    { id: '2', type: 'single_mcq', stemMd: 'what is the   speed of light in vacuum?', options: [{ id: 'a', textMd: '3e8 m/s' }] },
+    { id: '3', type: 'single_mcq', stemMd: 'Calculate the gravitational constant near Earth.', options: [] }
+  ];
+  const rep = E.scanDuplicates(list, 0.8);
+  assert.equal(rep.exactCount, 1);
+  assert.equal(rep.matches[0].questionIdA, '1');
+  assert.equal(rep.matches[0].questionIdB, '2');
+});
+
+test('gradeAttempt deterministically evaluates all question types, partial credit & negative floor', () => {
+  const questions = [
+    { id: 'q1', type: 'single_mcq', marks: 2, negativeMarks: 1, answerKey: { type: 'single_mcq', correctOptionId: 'a' } },
+    { id: 'q2', type: 'multi_mcq', marks: 4, negativeMarks: 1, answerKey: { type: 'multi_mcq', correctOptionIds: ['a', 'c'], partialCreditMode: 'proportional_no_penalty' } },
+    { id: 'q3', type: 'numeric', marks: 2, negativeMarks: 0, answerKey: { type: 'numeric', targetValue: 9.81, tolerance: 0.05 } },
+    { id: 'q4', type: 'short_answer', marks: 2, negativeMarks: 0, answerKey: { type: 'short_answer', acceptedAnswers: ['Neil Armstrong'] }, shortAnswerRules: { caseSensitive: false } }
+  ];
+
+  const attempt = E.gradeAttempt({
+    questions,
+    answersByQuestionId: {
+      q1: { type: 'single_mcq', optionId: 'b' }, // -1
+      q2: { type: 'multi_mcq', optionIds: ['a'] }, // +2 proportional partial credit
+      q3: { type: 'numeric', value: 9.8 }, // +2 within tolerance
+      q4: { type: 'short_answer', text: '  neil armstrong ' } // +2 case-insensitive
+    },
+    negativeMarkingFloorZero: true
+  });
+
+  assert.equal(attempt.score, 5);
+  assert.equal(attempt.maxScore, 10);
+  assert.equal(attempt.correctCount, 2);
+});
+
+test('escapeCsvCell neutralizes spreadsheet formula injection', () => {
+  assert.equal(E.escapeCsvCell('=SUM(A1:A2)'), "'=SUM(A1:A2)");
+  assert.equal(E.escapeCsvCell('+cmd'), "'+cmd");
+  assert.equal(E.escapeCsvCell('normal text'), 'normal text');
+});

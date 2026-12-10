@@ -1,0 +1,975 @@
+rules_version = '2';
+
+// ============================================================================
+// QuizPilot — Cloud Firestore Security Rules (Prototype)
+// ============================================================================
+//
+// Assumed Data Model
+// ============================================================================
+//
+// Collection: users
+// Document ID: {userId} (matches Firebase Auth UID)
+// Fields:
+//   - uid: string (required, immutable, == userId, <= 128 chars)
+//   - email: string (required, immutable, '' or valid email <= 254 chars)
+//   - displayName: string (required, <= 100 chars)
+//   - role: string (required, create in ['creator', 'participant'], immutable on update; 'admin' provisioned server-side only)
+//   - nickname: string (optional, <= 60 chars)
+//   - institution: string (optional, <= 120 chars)
+//   - profilePic: string | null (optional, <= 150000 chars, data:image/(jpeg|png|webp);base64,... or http(s) URL)
+//   - xp: number (optional, >= 0, <= 100000000)
+//   - streak: number (optional, >= 0, <= 100000)
+//   - badges: list (optional, <= 50 items)
+//   - createdAt: timestamp (required, immutable)
+//   - lastUpdated: timestamp (required, recent)
+//
+// Collection: banks
+// Document ID: {bankId}
+// Fields:
+//   - id: string (required, immutable, == bankId, <= 100 chars)
+//   - ownerUid: string (required, immutable, == creator UID, <= 128 chars)
+//   - ownerName: string (required, <= 100 chars)
+//   - title: string (required, 1..150 chars)
+//   - subject: string (required, 1..100 chars)
+//   - description: string (required, <= 1000 chars)
+//   - visibility: string (required, in ['public', 'private'])
+//   - questionCount: number (required, >= 0, <= 10000)
+//   - createdAt: timestamp (required, immutable or recent serverTs re-save)
+//   - updatedAt: timestamp (required, recent)
+//
+// Subcollection: banks/{bankId}/questions
+// Document ID: {questionId}
+// Fields:
+//   - id: string (required, immutable, == questionId, <= 100 chars)
+//   - bankId: string (required, immutable, == bankId, <= 100 chars)
+//   - ownerUid: string (required, immutable, == creator UID, <= 128 chars)
+//   - version: number (required, >= 1, <= 10000)
+//   - type: string (required, in ['single_mcq', 'multi_mcq', 'true_false', 'numeric', 'short_answer'])
+//   - stemMd: string (required, 1..20000 chars)
+//   - options: list (required, <= 16 items)
+//   - answerKey: map | null (required, allowed answer-key fields only)
+//   - shortAnswerRules: map | null (required, allowed short-answer rule fields only)
+//   - explanationMd: string | null (required, <= 20000 chars)
+//   - difficulty: string (required, in ['easy', 'medium', 'hard'])
+//   - subject: string (required, 1..100 chars)
+//   - topic: string (required, 1..100 chars)
+//   - marks: number (required, > 0, <= 10000)
+//   - negativeMarks: number (required, >= 0, <= 10000)
+//   - sourceFilename: string (required, 1..255 chars)
+//   - sourcePage: number (required, >= 1, <= 10000)
+//   - extractionMode: string (required, in ['manual', 'exact', 'ai'])
+//   - confidence: number (required, >= 0, <= 1)
+//   - warnings: list (required, <= 20 items)
+//   - cropDataUrl: string | null (required, <= 400000 chars, data:image/... or http(s) URL)
+//   - contentHash: string (required, <= 128 chars)
+//   - versionHistory: list (required, <= 20 items)
+//   - createdAt: timestamp | ISO string (required)
+//   - updatedAt: timestamp (required, recent)
+//
+// Collection: imports
+// Document ID: {importId}
+// Fields:
+//   - id: string (required, immutable, == importId, <= 100 chars)
+//   - ownerUid: string (required, immutable, == creator UID, <= 128 chars)
+//   - title: string (required, 1..200 chars)
+//   - mode: string (required, in ['exact', 'ai'])
+//   - organizationMode: string (required, in ['combined', 'separate'])
+//   - files: list (required, <= 100 items)
+//   - createdAt: timestamp (required, immutable)
+//
+// Collection: quizzes
+// Document ID: {quizId}
+// Fields:
+//   - id: string (required, immutable, == quizId, <= 100 chars)
+//   - ownerUid: string (required, immutable, == creator UID, <= 128 chars)
+//   - ownerName: string (required, <= 100 chars)
+//   - title: string (required, 1..150 chars)
+//   - description: string (required, <= 1000 chars)
+//   - subject: string (required, 1..100 chars)
+//   - topic: string (required, 1..100 chars)
+//   - mode: string (required, in ['live', 'exam', 'practice'])
+//   - status: string (required, in ['draft', 'published', 'closed'])
+//   - joinCode: string (required, ^[A-Z0-9-]{3,20}$)
+//   - visibility: string (required, in ['public', 'private'])
+//   - durationMinutes: number (required, >= 1, <= 1440)
+//   - questionDurationSec: number (required, >= 5, <= 3600)
+//   - questionCount: number (required, >= 0, <= 500)
+//   - totalMarks: number (required, >= 0, <= 100000)
+//   - marksPerQuestion: number (required, >= 0, <= 1000)
+//   - negativeMarking: bool (required)
+//   - passingPercent: number (required, >= 0, <= 100)
+//   - shuffleQuestions: bool (required)
+//   - shuffleOptions: bool (required)
+//   - maxAttempts: number (required, >= 1, <= 1000)
+//   - lockNavigation: bool (required)
+//   - allowReview: bool (required)
+//   - showExplanations: bool (required)
+//   - showLeaderboard: bool (required)
+//   - partialCreditMode: string (required, in ['none', 'proportional_no_penalty', 'proportional_with_penalty'])
+//   - startAt: string | timestamp | null (required)
+//   - endAt: string | timestamp | null (required)
+//   - maxParticipants: number (required, >= 1, <= 100000)
+//   - pools: list (required, <= 50 items)
+//   - questions: list (required, <= 500 items, sanitized without answerKeys)
+//   - updatedAt: timestamp (required, recent)
+//   - createdAt: timestamp (required, immutable or recent serverTs re-save)
+//
+// Subcollection: quizzes/{quizId}/private
+// Document ID: {docId} ('answerKeys')
+// Fields:
+//   - ownerUid: string (required, immutable, == quiz owner UID)
+//   - keysByQuestionId: map (required, <= 500 keys)
+//   - explanationsByQuestionId: map (required, <= 500 keys)
+//   - shortRulesByQuestionId: map (required, <= 500 keys)
+//   - updatedAt: timestamp (required, recent)
+//
+// Subcollection: quizzes/{quizId}/public
+// Document ID: {docId} ('reviewKeys')
+// Fields:
+//   - ownerUid: string (required, immutable, == quiz owner UID)
+//   - quizMode: string (required, in ['live', 'exam', 'practice'])
+//   - allowReview: bool (required; must satisfy quizMode == 'practice' || allowReview == true)
+//   - keysByQuestionId: map (required, <= 500 keys)
+//   - explanationsByQuestionId: map (required, <= 500 keys)
+//   - shortRulesByQuestionId: map (required, <= 500 keys)
+//   - updatedAt: timestamp (required, recent)
+//
+// Collection: joinCodes
+// Document ID: {code}
+// Fields:
+//   - code: string (required, immutable, == doc code, ^[A-Z0-9-]{3,20}$)
+//   - quizId: string (required, immutable, 1..100 chars)
+//   - ownerUid: string (required, immutable, == quiz owner UID)
+//   - title: string (required, 1..150 chars)
+//   - mode: string (required, in ['live', 'exam', 'practice'])
+//   - status: string (required, in ['draft', 'published', 'closed'])
+//   - createdAt: timestamp (required, immutable or recent serverTs re-save)
+//
+// Collection: liveSessions
+// Document ID: {code}
+// Fields:
+//   - code: string (required, immutable, == doc code, ^[A-Z0-9-]{3,20}$)
+//   - quizId: string (required, immutable, 1..100 chars)
+//   - hostUid: string (required, immutable, == host UID, <= 128 chars)
+//   - hostName: string (required, <= 100 chars)
+//   - title: string (required, 1..150 chars)
+//   - status: string (required, in ['lobby', 'active', 'paused', 'revealed', 'ended'])
+//   - currentQuestionIndex: int (required, >= 0, <= 500)
+//   - totalQuestions: int (required, >= 0, <= 500)
+//   - questionStartedAtMs: number (required, >= 0)
+//   - questionDurationSec: number (required, >= 5, <= 3600)
+//   - pacingMode: string (required, in ['timed', 'host', 'self'])
+//   - showLeaderboard: bool (required)
+//   - currentQuestion: map | null (required, <= 20 keys)
+//   - revealedAnswerKey: map | null (required, null unless revealed/ended)
+//   - revealedExplanation: string | null (required, <= 20000 chars)
+//   - questionStats: map (required, <= 100 keys)
+//   - leaderboard: list (required, <= 50 items)
+//   - participantCount: int (required, >= 0, <= 100000)
+//   - updatedAt: timestamp (required, recent)
+//
+// Subcollection: liveSessions/{code}/participants
+// Document ID: {uid}
+// Fields:
+//   - uid: string (required, immutable, == doc uid, <= 128 chars)
+//   - displayName: string (required, 1..60 chars)
+//   - joinedAt: timestamp (required, immutable)
+//   - answers: map (required, <= 500 dynamic question-index keys)
+//   - tabSwitches: int (required, >= 0, <= 10000)
+//   - lastSeenAt: timestamp (required, recent)
+//
+// Subcollection: liveSessions/{code}/grades
+// Document ID: {uid}
+// Fields:
+//   - uid: string (required, immutable, == doc uid, <= 128 chars)
+//   - name: string (required, 1..60 chars)
+//   - score: number (required, >= 0, <= 10000000)
+//   - streak: int (required, >= 0, <= 1000)
+//   - bestStreak: int (required, >= 0, <= 1000)
+//   - correctCount: int (required, >= 0, <= 1000)
+//   - lastQuestionCorrect: bool | null (required)
+//   - lastPointsDelta: number (required, >= 0, <= 100000)
+//   - isBot: bool (required)
+//   - rank: int (required, >= 1, <= 100000)
+//   - updatedAt: timestamp (required, recent)
+//
+// Collection: attempts
+// Document ID: {attemptId}
+// Fields:
+//   - id: string (required, immutable, == attemptId, <= 100 chars)
+//   - quizId: string (required, immutable, 1..100 chars)
+//   - quizTitle: string (required, immutable, 1..150 chars)
+//   - ownerUid: string (required, immutable, 1..128 chars, == quiz ownerUid)
+//   - participantUid: string (required, immutable, 1..128 chars, == creator UID)
+//   - participantName: string (required, immutable, 1..60 chars)
+//   - isGuest: bool (required, immutable)
+//   - mode: string (required, immutable, in ['live', 'exam', 'practice'])
+//   - status: string (required, in ['graded', 'submitted_pending_grade']; 'graded' on regrade)
+//   - score: number (required, >= 0, <= 100000)
+//   - rawScore: number (required, >= -100000, <= 100000)
+//   - maxScore: number (required, >= 0, <= 100000)
+//   - accuracyPct: number (required, >= 0, <= 100)
+//   - correctCount: int (required, >= 0, <= 500)
+//   - incorrectCount: int (required, >= 0, <= 500)
+//   - unansweredCount: int (required, >= 0, <= 500)
+//   - passed: bool (required)
+//   - durationSec: number (required, immutable, >= 0, <= 604800)
+//   - answersByQuestionId: map (required, immutable, <= 500 keys)
+//   - manualOverrides: map (required, <= 500 keys)
+//   - results: list (required, <= 500 items)
+//   - topicBreakdown: list (required, immutable, <= 200 items)
+//   - tabSwitchCount: int (required, immutable, >= 0, <= 10000)
+//   - suspiciousLog: list (required, immutable, <= 500 items)
+//   - submittedAt: string (required, immutable, valid ISO date <= 40 chars)
+//
+// Collection: reports
+// Document ID: {reportId}
+// Fields:
+//   - id: string (required, immutable, == reportId, <= 100 chars)
+//   - reporterUid: string (required, immutable, == reporter UID, <= 128 chars)
+//   - targetType: string (required, immutable, in ['quiz', 'bank', 'question', 'content', 'user', 'liveSession'])
+//   - targetId: string (required, immutable, <= 150 chars)
+//   - reason: string (required, immutable, 1..1000 chars)
+//   - status: string (required, 'open' on create, in ['open', 'resolved', 'dismissed'] on admin update)
+//   - createdAt: timestamp (required, immutable)
+//
+// ============================================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ========================================================================
+    // Helper Functions
+    // ========================================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isAuthenticated() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
+    }
+
+    function uidUnchanged() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == request.auth.uid;
+    }
+
+    function uidNotModified() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == resource.data.uid;
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidOptionalString(field, minLen, maxLen) {
+      return !(field in request.resource.data) ||
+        (request.resource.data[field] is string &&
+         request.resource.data[field].size() >= minLen &&
+         request.resource.data[field].size() <= maxLen);
+    }
+
+    function isValidUrl(url) {
+      return url is string &&
+        (url.matches("^https://.*") || url.matches("^http://.*"));
+    }
+
+    function isValidDataImageOrUrl(val, maxLen) {
+      return val == null ||
+        (val is string &&
+         val.size() <= maxLen &&
+         (val.matches("^data:image/(jpeg|png|webp);base64,.*") || isValidUrl(val)));
+    }
+
+    function isValidEmail(email) {
+      return email is string &&
+        email.size() <= 254 &&
+        email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    function isValidDateString(dateStr) {
+      return dateStr is string &&
+        dateStr.size() <= 40 &&
+        dateStr.matches("^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}.*Z?$");
+    }
+
+    function isValidOptionalScheduleDate(val) {
+      return val == null ||
+        val is timestamp ||
+        (val is string && val.size() <= 40);
+    }
+
+    function isValidList(listVal, maxSize) {
+      return listVal is list && listVal.size() <= maxSize;
+    }
+
+    function isValidMap(mapData, allowedKeys) {
+      return mapData is map && mapData.keys().hasOnly(allowedKeys);
+    }
+
+    function isRecent(time) {
+      return time is timestamp &&
+        time > request.time - duration.value(5, 'm') &&
+        time <= request.time;
+    }
+
+    function isValidJoinCodeFormat(codeStr) {
+      return codeStr is string && codeStr.matches("^[A-Z0-9-]{3,20}$");
+    }
+
+    function isCreatedAtPreservedOrNow() {
+      return request.resource.data.createdAt == resource.data.createdAt ||
+        request.resource.data.createdAt == request.time;
+    }
+
+    // Parent / Cross-Document Ownership Helpers
+    function isBankOwner(bankId) {
+      return isAuthenticated() &&
+        exists(/databases/$(database)/documents/banks/$(bankId)) &&
+        get(/databases/$(database)/documents/banks/$(bankId)).data.ownerUid == request.auth.uid;
+    }
+
+    function isBankPublic(bankId) {
+      return isAuthenticated() &&
+        exists(/databases/$(database)/documents/banks/$(bankId)) &&
+        get(/databases/$(database)/documents/banks/$(bankId)).data.visibility == 'public';
+    }
+
+    function isQuizOwner(quizId) {
+      return isAuthenticated() &&
+        exists(/databases/$(database)/documents/quizzes/$(quizId)) &&
+        get(/databases/$(database)/documents/quizzes/$(quizId)).data.ownerUid == request.auth.uid;
+    }
+
+    function isQuizOwnerAfter(quizId) {
+      return isAuthenticated() &&
+        existsAfter(/databases/$(database)/documents/quizzes/$(quizId)) &&
+        getAfter(/databases/$(database)/documents/quizzes/$(quizId)).data.ownerUid == request.auth.uid;
+    }
+
+    function isLiveSessionHost(code) {
+      return isAuthenticated() &&
+        exists(/databases/$(database)/documents/liveSessions/$(code)) &&
+        get(/databases/$(database)/documents/liveSessions/$(code)).data.hostUid == request.auth.uid;
+    }
+
+    // ========================================================================
+    // Domain Validators (Used in BOTH create and update!)
+    // ========================================================================
+
+    function isValidUser(data, userId) {
+      return hasRequiredFields(['uid', 'email', 'displayName', 'role', 'createdAt', 'lastUpdated']) &&
+        hasOnlyAllowedFields([
+          'uid', 'email', 'displayName', 'role', 'nickname', 'institution',
+          'profilePic', 'xp', 'streak', 'badges', 'createdAt', 'lastUpdated'
+        ]) &&
+        data.uid is string && data.uid == userId &&
+        data.email is string && data.email.size() <= 254 && (data.email == '' || isValidEmail(data.email)) &&
+        isValidString(data.displayName, 0, 100) &&
+        data.role in ['creator', 'participant', 'admin'] &&
+        isValidOptionalString('nickname', 0, 60) &&
+        isValidOptionalString('institution', 0, 120) &&
+        (!('profilePic' in data) || isValidDataImageOrUrl(data.profilePic, 150000)) &&
+        (!('xp' in data) || (data.xp is number && data.xp >= 0 && data.xp <= 100000000)) &&
+        (!('streak' in data) || (data.streak is number && data.streak >= 0 && data.streak <= 100000)) &&
+        (!('badges' in data) || isValidList(data.badges, 50)) &&
+        data.createdAt is timestamp &&
+        isRecent(data.lastUpdated);
+    }
+
+    function isValidBank(data, bankId) {
+      return hasRequiredFields([
+          'id', 'ownerUid', 'title', 'subject', 'visibility', 'questionCount', 'createdAt', 'updatedAt'
+        ]) &&
+        hasOnlyAllowedFields([
+          'id', 'ownerUid', 'ownerName', 'title', 'subject', 'description',
+          'visibility', 'questionCount', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id is string && data.id == bankId && data.id.size() <= 100 &&
+        isValidString(data.ownerUid, 1, 128) &&
+        isValidOptionalString('ownerName', 0, 100) &&
+        isValidString(data.title, 1, 150) &&
+        isValidString(data.subject, 1, 100) &&
+        isValidOptionalString('description', 0, 1000) &&
+        data.visibility in ['public', 'private'] &&
+        data.questionCount is number && data.questionCount >= 0 && data.questionCount <= 10000 &&
+        (data.createdAt is timestamp || isValidDateString(data.createdAt)) &&
+        isRecent(data.updatedAt);
+    }
+
+    function isValidAnswerKeyMap(ak) {
+      return ak == null ||
+        isValidMap(ak, [
+          'type', 'correctOptionId', 'correctOptionIds', 'partialCreditMode',
+          'correctBoolean', 'targetValue', 'tolerance', 'unit', 'acceptedAnswers'
+        ]);
+    }
+
+    function isValidShortAnswerRulesMap(sr) {
+      return sr == null ||
+        isValidMap(sr, [
+          'acceptedAnswers', 'caseSensitive', 'trimWhitespace',
+          'normalizeWhitespace', 'numericTolerance', 'unit'
+        ]);
+    }
+
+    function isValidBankQuestion(data, bankId, questionId) {
+      return hasRequiredFields([
+          'id', 'bankId', 'ownerUid', 'version', 'type', 'stemMd', 'options',
+          'answerKey', 'shortAnswerRules', 'explanationMd', 'difficulty', 'subject',
+          'topic', 'marks', 'negativeMarks', 'sourceFilename', 'sourcePage',
+          'extractionMode', 'confidence', 'warnings', 'cropDataUrl', 'contentHash',
+          'versionHistory', 'createdAt', 'updatedAt'
+        ]) &&
+        hasOnlyAllowedFields([
+          'id', 'bankId', 'ownerUid', 'version', 'type', 'stemMd', 'options',
+          'answerKey', 'shortAnswerRules', 'explanationMd', 'difficulty', 'subject',
+          'topic', 'marks', 'negativeMarks', 'sourceFilename', 'sourcePage',
+          'extractionMode', 'confidence', 'warnings', 'cropDataUrl', 'contentHash',
+          'versionHistory', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id is string && data.id == questionId && data.id.size() <= 100 &&
+        data.bankId is string && data.bankId == bankId && data.bankId.size() <= 100 &&
+        isValidString(data.ownerUid, 1, 128) &&
+        data.version is number && data.version >= 1 && data.version <= 10000 &&
+        data.type in ['single_mcq', 'multi_mcq', 'true_false', 'numeric', 'short_answer'] &&
+        isValidString(data.stemMd, 1, 20000) &&
+        isValidList(data.options, 16) &&
+        isValidAnswerKeyMap(data.answerKey) &&
+        isValidShortAnswerRulesMap(data.shortAnswerRules) &&
+        (data.explanationMd == null || isValidString(data.explanationMd, 0, 20000)) &&
+        data.difficulty in ['easy', 'medium', 'hard'] &&
+        isValidString(data.subject, 1, 100) &&
+        isValidString(data.topic, 1, 100) &&
+        data.marks is number && data.marks > 0 && data.marks <= 10000 &&
+        data.negativeMarks is number && data.negativeMarks >= 0 && data.negativeMarks <= 10000 &&
+        isValidString(data.sourceFilename, 1, 255) &&
+        data.sourcePage is number && data.sourcePage >= 1 && data.sourcePage <= 10000 &&
+        data.extractionMode in ['manual', 'exact', 'ai'] &&
+        data.confidence is number && data.confidence >= 0 && data.confidence <= 1 &&
+        isValidList(data.warnings, 20) &&
+        isValidDataImageOrUrl(data.cropDataUrl, 400000) &&
+        isValidString(data.contentHash, 0, 128) &&
+        isValidList(data.versionHistory, 20) &&
+        (data.createdAt is timestamp || isValidDateString(data.createdAt)) &&
+        isRecent(data.updatedAt);
+    }
+
+    function isValidImport(data, importId) {
+      return hasRequiredFields(['id', 'ownerUid', 'title', 'mode', 'organizationMode', 'files', 'createdAt']) &&
+        hasOnlyAllowedFields(['id', 'ownerUid', 'title', 'mode', 'organizationMode', 'files', 'createdAt']) &&
+        data.id is string && data.id == importId && data.id.size() <= 100 &&
+        isValidString(data.ownerUid, 1, 128) &&
+        isValidString(data.title, 1, 200) &&
+        data.mode in ['exact', 'ai'] &&
+        data.organizationMode in ['combined', 'separate'] &&
+        isValidList(data.files, 100) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidQuiz(data, quizId) {
+      return hasRequiredFields([
+          'id', 'ownerUid', 'ownerName', 'title', 'description', 'subject', 'topic',
+          'mode', 'status', 'joinCode', 'visibility', 'durationMinutes', 'questionDurationSec',
+          'questionCount', 'totalMarks', 'marksPerQuestion', 'negativeMarking',
+          'passingPercent', 'shuffleQuestions', 'shuffleOptions', 'maxAttempts',
+          'lockNavigation', 'allowReview', 'showExplanations', 'showLeaderboard',
+          'partialCreditMode', 'startAt', 'endAt', 'maxParticipants', 'pools',
+          'questions', 'updatedAt', 'createdAt'
+        ]) &&
+        hasOnlyAllowedFields([
+          'id', 'ownerUid', 'ownerName', 'title', 'description', 'subject', 'topic',
+          'mode', 'status', 'joinCode', 'visibility', 'durationMinutes', 'questionDurationSec',
+          'questionCount', 'totalMarks', 'marksPerQuestion', 'negativeMarking',
+          'passingPercent', 'shuffleQuestions', 'shuffleOptions', 'maxAttempts',
+          'lockNavigation', 'allowReview', 'showExplanations', 'showLeaderboard',
+          'partialCreditMode', 'startAt', 'endAt', 'maxParticipants', 'pools',
+          'questions', 'updatedAt', 'createdAt'
+        ]) &&
+        data.id is string && data.id == quizId && data.id.size() <= 100 &&
+        isValidString(data.ownerUid, 1, 128) &&
+        isValidString(data.ownerName, 0, 100) &&
+        isValidString(data.title, 1, 150) &&
+        isValidString(data.description, 0, 1000) &&
+        isValidString(data.subject, 1, 100) &&
+        isValidString(data.topic, 1, 100) &&
+        data.mode in ['live', 'exam', 'practice'] &&
+        data.status in ['draft', 'published', 'closed'] &&
+        isValidJoinCodeFormat(data.joinCode) &&
+        data.visibility in ['public', 'private'] &&
+        data.durationMinutes is number && data.durationMinutes >= 1 && data.durationMinutes <= 1440 &&
+        data.questionDurationSec is number && data.questionDurationSec >= 5 && data.questionDurationSec <= 3600 &&
+        data.questionCount is number && data.questionCount >= 0 && data.questionCount <= 500 &&
+        data.totalMarks is number && data.totalMarks >= 0 && data.totalMarks <= 100000 &&
+        data.marksPerQuestion is number && data.marksPerQuestion >= 0 && data.marksPerQuestion <= 1000 &&
+        data.negativeMarking is bool &&
+        data.passingPercent is number && data.passingPercent >= 0 && data.passingPercent <= 100 &&
+        data.shuffleQuestions is bool &&
+        data.shuffleOptions is bool &&
+        data.maxAttempts is number && data.maxAttempts >= 1 && data.maxAttempts <= 1000 &&
+        data.lockNavigation is bool &&
+        data.allowReview is bool &&
+        data.showExplanations is bool &&
+        data.showLeaderboard is bool &&
+        data.partialCreditMode in ['none', 'proportional_no_penalty', 'proportional_with_penalty'] &&
+        isValidOptionalScheduleDate(data.startAt) &&
+        isValidOptionalScheduleDate(data.endAt) &&
+        data.maxParticipants is number && data.maxParticipants >= 1 && data.maxParticipants <= 100000 &&
+        isValidList(data.pools, 50) &&
+        isValidList(data.questions, 500) &&
+        isRecent(data.updatedAt) &&
+        (data.createdAt is timestamp || isValidDateString(data.createdAt));
+    }
+
+    function isValidQuizPrivateAnswerKeys(data) {
+      return hasRequiredFields([
+          'ownerUid', 'keysByQuestionId', 'explanationsByQuestionId', 'shortRulesByQuestionId', 'updatedAt'
+        ]) &&
+        hasOnlyAllowedFields([
+          'ownerUid', 'keysByQuestionId', 'explanationsByQuestionId', 'shortRulesByQuestionId', 'updatedAt'
+        ]) &&
+        isValidString(data.ownerUid, 1, 128) &&
+        data.keysByQuestionId is map && data.keysByQuestionId.keys().size() <= 500 &&
+        data.explanationsByQuestionId is map && data.explanationsByQuestionId.keys().size() <= 500 &&
+        data.shortRulesByQuestionId is map && data.shortRulesByQuestionId.keys().size() <= 500 &&
+        isRecent(data.updatedAt);
+    }
+
+    function isValidQuizPublicReviewKeys(data) {
+      return hasRequiredFields([
+          'ownerUid', 'quizMode', 'allowReview', 'keysByQuestionId',
+          'explanationsByQuestionId', 'shortRulesByQuestionId', 'updatedAt'
+        ]) &&
+        hasOnlyAllowedFields([
+          'ownerUid', 'quizMode', 'allowReview', 'keysByQuestionId',
+          'explanationsByQuestionId', 'shortRulesByQuestionId', 'updatedAt'
+        ]) &&
+        isValidString(data.ownerUid, 1, 128) &&
+        data.quizMode in ['live', 'exam', 'practice'] &&
+        data.allowReview is bool &&
+        (data.quizMode == 'practice' || data.allowReview == true) &&
+        data.keysByQuestionId is map && data.keysByQuestionId.keys().size() <= 500 &&
+        data.explanationsByQuestionId is map && data.explanationsByQuestionId.keys().size() <= 500 &&
+        data.shortRulesByQuestionId is map && data.shortRulesByQuestionId.keys().size() <= 500 &&
+        isRecent(data.updatedAt);
+    }
+
+    function isValidJoinCode(data, code) {
+      return hasRequiredFields(['code', 'quizId', 'ownerUid', 'title', 'mode', 'status', 'createdAt']) &&
+        hasOnlyAllowedFields(['code', 'quizId', 'ownerUid', 'title', 'mode', 'status', 'createdAt']) &&
+        data.code is string && data.code == code && isValidJoinCodeFormat(data.code) &&
+        isValidString(data.quizId, 1, 100) &&
+        isValidString(data.ownerUid, 1, 128) &&
+        isValidString(data.title, 1, 150) &&
+        data.mode in ['live', 'exam', 'practice'] &&
+        data.status in ['draft', 'published', 'closed'] &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidLiveSession(data, code) {
+      return hasRequiredFields([
+          'code', 'quizId', 'hostUid', 'hostName', 'title', 'status',
+          'currentQuestionIndex', 'totalQuestions', 'questionStartedAtMs',
+          'questionDurationSec', 'pacingMode', 'showLeaderboard', 'currentQuestion',
+          'revealedAnswerKey', 'revealedExplanation', 'questionStats', 'leaderboard',
+          'participantCount', 'updatedAt'
+        ]) &&
+        hasOnlyAllowedFields([
+          'code', 'quizId', 'hostUid', 'hostName', 'title', 'status',
+          'currentQuestionIndex', 'totalQuestions', 'questionStartedAtMs',
+          'questionDurationSec', 'pacingMode', 'showLeaderboard', 'currentQuestion',
+          'revealedAnswerKey', 'revealedExplanation', 'questionStats', 'leaderboard',
+          'participantCount', 'updatedAt'
+        ]) &&
+        data.code is string && data.code == code && isValidJoinCodeFormat(data.code) &&
+        isValidString(data.quizId, 1, 100) &&
+        isValidString(data.hostUid, 1, 128) &&
+        isValidString(data.hostName, 0, 100) &&
+        isValidString(data.title, 1, 150) &&
+        data.status in ['lobby', 'active', 'paused', 'revealed', 'ended'] &&
+        data.currentQuestionIndex is int && data.currentQuestionIndex >= 0 && data.currentQuestionIndex <= 500 &&
+        data.totalQuestions is int && data.totalQuestions >= 0 && data.totalQuestions <= 500 &&
+        data.questionStartedAtMs is number && data.questionStartedAtMs >= 0 &&
+        data.questionDurationSec is number && data.questionDurationSec >= 5 && data.questionDurationSec <= 3600 &&
+        data.pacingMode in ['timed', 'host', 'self'] &&
+        data.showLeaderboard is bool &&
+        (data.currentQuestion == null || (data.currentQuestion is map && data.currentQuestion.keys().size() <= 20)) &&
+        isValidAnswerKeyMap(data.revealedAnswerKey) &&
+        (data.status in ['revealed', 'ended'] || data.revealedAnswerKey == null) &&
+        (data.revealedExplanation == null || isValidString(data.revealedExplanation, 0, 20000)) &&
+        data.questionStats is map && data.questionStats.keys().size() <= 100 &&
+        isValidList(data.leaderboard, 50) &&
+        data.participantCount is int && data.participantCount >= 0 && data.participantCount <= 100000 &&
+        isRecent(data.updatedAt);
+    }
+
+    function isValidLiveAnswerEntry(entry) {
+      return entry is map &&
+        entry.keys().hasAll(['answer', 'elapsedMs', 'answeredAtMs']) &&
+        entry.keys().hasOnly(['answer', 'elapsedMs', 'answeredAtMs']) &&
+        entry.elapsedMs is number && entry.elapsedMs >= 0 && entry.elapsedMs <= 3600000 &&
+        entry.answeredAtMs is number && entry.answeredAtMs >= 0 &&
+        entry.answer is map &&
+        isValidMap(entry.answer, ['type', 'optionId', 'optionIds', 'value', 'text']) &&
+        (!('text' in entry.answer) || isValidString(entry.answer.text, 0, 2000)) &&
+        (!('optionIds' in entry.answer) || isValidList(entry.answer.optionIds, 16));
+    }
+
+    function isValidLiveParticipant(data, code, uid) {
+      let curKey = string(get(/databases/$(database)/documents/liveSessions/$(code)).data.currentQuestionIndex);
+      return hasRequiredFields(['uid', 'displayName', 'joinedAt', 'answers', 'tabSwitches', 'lastSeenAt']) &&
+        hasOnlyAllowedFields(['uid', 'displayName', 'joinedAt', 'answers', 'tabSwitches', 'lastSeenAt']) &&
+        data.uid is string && data.uid == uid && data.uid.size() <= 128 &&
+        isValidString(data.displayName, 1, 60) &&
+        data.joinedAt is timestamp &&
+        data.answers is map && data.answers.keys().size() <= 500 &&
+        (!(curKey in data.answers) || isValidLiveAnswerEntry(data.answers[curKey])) &&
+        data.tabSwitches is int && data.tabSwitches >= 0 && data.tabSwitches <= 10000 &&
+        isRecent(data.lastSeenAt);
+    }
+
+    function isValidLiveGrade(data, uid) {
+      return hasRequiredFields([
+          'uid', 'name', 'score', 'streak', 'bestStreak', 'correctCount',
+          'lastQuestionCorrect', 'lastPointsDelta', 'isBot', 'rank', 'updatedAt'
+        ]) &&
+        hasOnlyAllowedFields([
+          'uid', 'name', 'score', 'streak', 'bestStreak', 'correctCount',
+          'lastQuestionCorrect', 'lastPointsDelta', 'isBot', 'rank', 'updatedAt'
+        ]) &&
+        data.uid is string && data.uid == uid && data.uid.size() <= 128 &&
+        isValidString(data.name, 1, 60) &&
+        data.score is number && data.score >= 0 && data.score <= 10000000 &&
+        data.streak is int && data.streak >= 0 && data.streak <= 1000 &&
+        data.bestStreak is int && data.bestStreak >= 0 && data.bestStreak <= 1000 &&
+        data.correctCount is int && data.correctCount >= 0 && data.correctCount <= 1000 &&
+        (data.lastQuestionCorrect == null || data.lastQuestionCorrect is bool) &&
+        data.lastPointsDelta is number && data.lastPointsDelta >= 0 && data.lastPointsDelta <= 100000 &&
+        data.isBot is bool &&
+        data.rank is int && data.rank >= 1 && data.rank <= 100000 &&
+        isRecent(data.updatedAt);
+    }
+
+    function isValidAttempt(data, attemptId) {
+      return hasRequiredFields([
+          'id', 'quizId', 'quizTitle', 'ownerUid', 'participantUid', 'participantName',
+          'isGuest', 'mode', 'status', 'score', 'rawScore', 'maxScore', 'accuracyPct',
+          'correctCount', 'incorrectCount', 'unansweredCount', 'passed', 'durationSec',
+          'answersByQuestionId', 'manualOverrides', 'results', 'topicBreakdown',
+          'tabSwitchCount', 'suspiciousLog', 'submittedAt'
+        ]) &&
+        hasOnlyAllowedFields([
+          'id', 'quizId', 'quizTitle', 'ownerUid', 'participantUid', 'participantName',
+          'isGuest', 'mode', 'status', 'score', 'rawScore', 'maxScore', 'accuracyPct',
+          'correctCount', 'incorrectCount', 'unansweredCount', 'passed', 'durationSec',
+          'answersByQuestionId', 'manualOverrides', 'results', 'topicBreakdown',
+          'tabSwitchCount', 'suspiciousLog', 'submittedAt'
+        ]) &&
+        data.id is string && data.id == attemptId && data.id.size() <= 100 &&
+        isValidString(data.quizId, 1, 100) &&
+        isValidString(data.quizTitle, 1, 150) &&
+        isValidString(data.ownerUid, 1, 128) &&
+        isValidString(data.participantUid, 1, 128) &&
+        isValidString(data.participantName, 1, 60) &&
+        data.isGuest is bool &&
+        data.mode in ['live', 'exam', 'practice'] &&
+        data.status in ['graded', 'submitted_pending_grade'] &&
+        data.score is number && data.score >= 0 && data.score <= 100000 &&
+        data.rawScore is number && data.rawScore >= -100000 && data.rawScore <= 100000 &&
+        data.maxScore is number && data.maxScore >= 0 && data.maxScore <= 100000 &&
+        data.accuracyPct is number && data.accuracyPct >= 0 && data.accuracyPct <= 100 &&
+        data.correctCount is int && data.correctCount >= 0 && data.correctCount <= 500 &&
+        data.incorrectCount is int && data.incorrectCount >= 0 && data.incorrectCount <= 500 &&
+        data.unansweredCount is int && data.unansweredCount >= 0 && data.unansweredCount <= 500 &&
+        data.passed is bool &&
+        data.durationSec is number && data.durationSec >= 0 && data.durationSec <= 604800 &&
+        data.answersByQuestionId is map && data.answersByQuestionId.keys().size() <= 500 &&
+        data.manualOverrides is map && data.manualOverrides.keys().size() <= 500 &&
+        isValidList(data.results, 500) &&
+        isValidList(data.topicBreakdown, 200) &&
+        data.tabSwitchCount is int && data.tabSwitchCount >= 0 && data.tabSwitchCount <= 10000 &&
+        isValidList(data.suspiciousLog, 500) &&
+        isValidDateString(data.submittedAt);
+    }
+
+    function isValidReport(data, reportId) {
+      return hasRequiredFields(['id', 'reporterUid', 'targetType', 'targetId', 'reason', 'status', 'createdAt']) &&
+        hasOnlyAllowedFields(['id', 'reporterUid', 'targetType', 'targetId', 'reason', 'status', 'createdAt']) &&
+        data.id is string && data.id == reportId && data.id.size() <= 100 &&
+        isValidString(data.reporterUid, 1, 128) &&
+        data.targetType in ['quiz', 'bank', 'question', 'content', 'user', 'liveSession'] &&
+        isValidString(data.targetId, 0, 150) &&
+        isValidString(data.reason, 1, 1000) &&
+        data.status in ['open', 'resolved', 'dismissed'] &&
+        data.createdAt is timestamp;
+    }
+
+    // ========================================================================
+    // Collection Rules
+    // ========================================================================
+
+    // 1. User Profiles (PII-protected: strictly owner-only get, never listable)
+    match /users/{userId} {
+      allow get: if isOwner(userId);
+      allow list: if false;
+      allow create: if isOwner(userId) &&
+        uidUnchanged() &&
+        request.resource.data.role in ['creator', 'participant'] &&
+        isRecent(request.resource.data.createdAt) &&
+        isValidUser(request.resource.data, userId);
+      allow update: if isOwner(userId) &&
+        uidNotModified() &&
+        areImmutableFieldsUnchanged(['uid', 'email', 'role', 'createdAt']) &&
+        request.resource.data.role == resource.data.role &&
+        isValidUser(request.resource.data, userId);
+      allow delete: if false;
+    }
+
+    // 2. Question Banks & Subcollection Questions (Owner CRUD + public read)
+    match /banks/{bankId} {
+      allow read: if isAuthenticated() &&
+        (resource.data.ownerUid == request.auth.uid || resource.data.visibility == 'public');
+      allow create: if isAuthenticated() &&
+        request.resource.data.ownerUid == request.auth.uid &&
+        isRecent(request.resource.data.createdAt) &&
+        isValidBank(request.resource.data, bankId);
+      allow update: if isAuthenticated() &&
+        resource.data.ownerUid == request.auth.uid &&
+        request.resource.data.ownerUid == resource.data.ownerUid &&
+        areImmutableFieldsUnchanged(['id', 'ownerUid']) &&
+        isCreatedAtPreservedOrNow() &&
+        isValidBank(request.resource.data, bankId);
+      allow delete: if isAuthenticated() &&
+        resource.data.ownerUid == request.auth.uid;
+
+      match /questions/{questionId} {
+        allow read: if isAuthenticated() &&
+          (isBankOwner(bankId) || isBankPublic(bankId));
+        allow create: if isBankOwner(bankId) &&
+          request.resource.data.ownerUid == request.auth.uid &&
+          isValidBankQuestion(request.resource.data, bankId, questionId);
+        allow update: if isBankOwner(bankId) &&
+          resource.data.ownerUid == request.auth.uid &&
+          request.resource.data.ownerUid == resource.data.ownerUid &&
+          areImmutableFieldsUnchanged(['id', 'bankId', 'ownerUid']) &&
+          isCreatedAtPreservedOrNow() &&
+          isValidBankQuestion(request.resource.data, bankId, questionId);
+        allow delete: if isBankOwner(bankId) &&
+          resource.data.ownerUid == request.auth.uid;
+      }
+    }
+
+    // 3. Import Batches (Strict owner-only read/write)
+    match /imports/{importId} {
+      allow read: if isAuthenticated() &&
+        resource.data.ownerUid == request.auth.uid;
+      allow create: if isAuthenticated() &&
+        request.resource.data.ownerUid == request.auth.uid &&
+        isRecent(request.resource.data.createdAt) &&
+        isValidImport(request.resource.data, importId);
+      allow update: if isAuthenticated() &&
+        resource.data.ownerUid == request.auth.uid &&
+        request.resource.data.ownerUid == resource.data.ownerUid &&
+        areImmutableFieldsUnchanged(['id', 'ownerUid', 'createdAt']) &&
+        isValidImport(request.resource.data, importId);
+      allow delete: if isAuthenticated() &&
+        resource.data.ownerUid == request.auth.uid;
+    }
+
+    // 4. Quizzes & Protected Key Subcollections
+    match /quizzes/{quizId} {
+      allow get: if isAuthenticated();
+      allow list: if isAuthenticated() &&
+        (resource.data.ownerUid == request.auth.uid || resource.data.visibility == 'public');
+      allow create: if isAuthenticated() &&
+        request.resource.data.ownerUid == request.auth.uid &&
+        isRecent(request.resource.data.createdAt) &&
+        isValidQuiz(request.resource.data, quizId);
+      allow update: if isAuthenticated() &&
+        resource.data.ownerUid == request.auth.uid &&
+        request.resource.data.ownerUid == resource.data.ownerUid &&
+        areImmutableFieldsUnchanged(['id', 'ownerUid']) &&
+        isCreatedAtPreservedOrNow() &&
+        isValidQuiz(request.resource.data, quizId);
+      allow delete: if isAuthenticated() &&
+        resource.data.ownerUid == request.auth.uid;
+
+      // Private answer keys (`answerKeys`): Strictly owner-only read/write
+      match /private/{docId} {
+        allow read: if isQuizOwner(quizId) &&
+          resource.data.ownerUid == request.auth.uid;
+        allow create: if isQuizOwnerAfter(quizId) &&
+          request.resource.data.ownerUid == request.auth.uid &&
+          isValidQuizPrivateAnswerKeys(request.resource.data);
+        allow update: if isQuizOwnerAfter(quizId) &&
+          resource.data.ownerUid == request.auth.uid &&
+          request.resource.data.ownerUid == resource.data.ownerUid &&
+          areImmutableFieldsUnchanged(['ownerUid']) &&
+          isValidQuizPrivateAnswerKeys(request.resource.data);
+        allow delete: if isQuizOwner(quizId) ||
+          (isAuthenticated() && resource.data.ownerUid == request.auth.uid);
+      }
+
+      // Public review keys (`reviewKeys`): Owner write; authenticated read ONLY for practice or allowReview == true
+      match /public/{docId} {
+        allow read: if isAuthenticated() && (
+          (isQuizOwner(quizId) && resource.data.ownerUid == request.auth.uid) ||
+          (
+            (resource.data.quizMode == 'practice' || resource.data.allowReview == true) &&
+            exists(/databases/$(database)/documents/quizzes/$(quizId)) &&
+            (
+              get(/databases/$(database)/documents/quizzes/$(quizId)).data.mode == 'practice' ||
+              get(/databases/$(database)/documents/quizzes/$(quizId)).data.allowReview == true
+            )
+          )
+        );
+        allow create: if isQuizOwnerAfter(quizId) &&
+          request.resource.data.ownerUid == request.auth.uid &&
+          isValidQuizPublicReviewKeys(request.resource.data);
+        allow update: if isQuizOwnerAfter(quizId) &&
+          resource.data.ownerUid == request.auth.uid &&
+          request.resource.data.ownerUid == resource.data.ownerUid &&
+          areImmutableFieldsUnchanged(['ownerUid']) &&
+          isValidQuizPublicReviewKeys(request.resource.data);
+        allow delete: if isQuizOwner(quizId) ||
+          (isAuthenticated() && resource.data.ownerUid == request.auth.uid);
+      }
+    }
+
+    // 5. Join Codes (Authenticated get for PIN lookup, never listable, owner-only write)
+    match /joinCodes/{code} {
+      allow get: if isAuthenticated();
+      allow list: if false;
+      allow create: if isAuthenticated() &&
+        request.resource.data.ownerUid == request.auth.uid &&
+        isQuizOwnerAfter(request.resource.data.quizId) &&
+        isRecent(request.resource.data.createdAt) &&
+        isValidJoinCode(request.resource.data, code);
+      allow update: if isAuthenticated() &&
+        resource.data.ownerUid == request.auth.uid &&
+        request.resource.data.ownerUid == resource.data.ownerUid &&
+        areImmutableFieldsUnchanged(['code', 'quizId', 'ownerUid']) &&
+        isCreatedAtPreservedOrNow() &&
+        isValidJoinCode(request.resource.data, code);
+      allow delete: if isAuthenticated() &&
+        resource.data.ownerUid == request.auth.uid;
+    }
+
+    // 6. Live Sessions, Participants & Host-Authoritative Grades
+    match /liveSessions/{code} {
+      allow get: if isAuthenticated();
+      allow list: if false;
+      allow create: if isAuthenticated() &&
+        request.resource.data.hostUid == request.auth.uid &&
+        request.resource.data.status == 'lobby' &&
+        isValidLiveSession(request.resource.data, code);
+      allow update: if isAuthenticated() &&
+        resource.data.hostUid == request.auth.uid &&
+        request.resource.data.hostUid == resource.data.hostUid &&
+        areImmutableFieldsUnchanged(['code', 'quizId', 'hostUid']) &&
+        isValidLiveSession(request.resource.data, code);
+      allow delete: if isAuthenticated() &&
+        resource.data.hostUid == request.auth.uid;
+
+      match /participants/{uid} {
+        allow read: if isAuthenticated() &&
+          (request.auth.uid == uid || isLiveSessionHost(code));
+        allow create: if isOwner(uid) &&
+          uidUnchanged() &&
+          exists(/databases/$(database)/documents/liveSessions/$(code)) &&
+          isRecent(request.resource.data.joinedAt) &&
+          isValidLiveParticipant(request.resource.data, code, uid);
+        allow update: if isOwner(uid) &&
+          uidNotModified() &&
+          exists(/databases/$(database)/documents/liveSessions/$(code)) &&
+          areImmutableFieldsUnchanged(['uid', 'joinedAt']) &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'displayName', 'answers', 'tabSwitches', 'lastSeenAt'
+          ]) &&
+          isValidLiveParticipant(request.resource.data, code, uid);
+        allow delete: if isLiveSessionHost(code);
+      }
+
+      match /grades/{uid} {
+        allow read: if isAuthenticated() &&
+          (request.auth.uid == uid || isLiveSessionHost(code));
+        allow create: if isLiveSessionHost(code) &&
+          isValidLiveGrade(request.resource.data, uid);
+        allow update: if isLiveSessionHost(code) &&
+          areImmutableFieldsUnchanged(['uid']) &&
+          isValidLiveGrade(request.resource.data, uid);
+        allow delete: if isLiveSessionHost(code);
+      }
+    }
+
+    // 7. Quiz Attempts & Creator Regrade Overrides
+    match /attempts/{attemptId} {
+      allow read: if isAuthenticated() &&
+        (resource.data.ownerUid == request.auth.uid ||
+         resource.data.participantUid == request.auth.uid);
+      allow create: if isAuthenticated() &&
+        request.resource.data.participantUid == request.auth.uid &&
+        exists(/databases/$(database)/documents/quizzes/$(request.resource.data.quizId)) &&
+        get(/databases/$(database)/documents/quizzes/$(request.resource.data.quizId)).data.ownerUid == request.resource.data.ownerUid &&
+        isValidAttempt(request.resource.data, attemptId);
+      allow update: if isAuthenticated() &&
+        resource.data.ownerUid == request.auth.uid &&
+        areImmutableFieldsUnchanged([
+          'id', 'quizId', 'quizTitle', 'ownerUid', 'participantUid', 'participantName',
+          'isGuest', 'mode', 'maxScore', 'durationSec', 'answersByQuestionId',
+          'topicBreakdown', 'tabSwitchCount', 'suspiciousLog', 'submittedAt'
+        ]) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'manualOverrides', 'score', 'rawScore', 'accuracyPct', 'correctCount',
+          'incorrectCount', 'unansweredCount', 'passed', 'results', 'status'
+        ]) &&
+        request.resource.data.status == 'graded' &&
+        isValidAttempt(request.resource.data, attemptId);
+      allow delete: if false;
+    }
+
+    // 8. Moderation & Abuse Reports
+    match /reports/{reportId} {
+      allow get: if isAuthenticated() &&
+        (resource.data.reporterUid == request.auth.uid || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isAuthenticated() &&
+        request.resource.data.reporterUid == request.auth.uid &&
+        request.resource.data.status == 'open' &&
+        isRecent(request.resource.data.createdAt) &&
+        isValidReport(request.resource.data, reportId);
+      allow update: if isAdmin() &&
+        areImmutableFieldsUnchanged([
+          'id', 'reporterUid', 'targetType', 'targetId', 'reason', 'createdAt'
+        ]) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']) &&
+        isValidReport(request.resource.data, reportId);
+      allow delete: if false;
+    }
+
+    // Default Deny Fallback
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -1,0 +1,1693 @@
+/* ==========================================================================
+   QuizPilot — Quiz Builder, Live Multiplayer Host, Game Arena Runner,
+   Examination Engine, Analytics, Regrading & Exports (arena-runner.js)
+   ========================================================================== */
+(function (root) {
+  'use strict';
+
+  const E = root.QuizPilotEngine;
+  const AI = root.QuizPilotAI;
+  const FB = root.QuizPilotFirebase;
+  const S = root.QPState;
+
+  const SHAPE_SVGS = [
+    '<svg viewBox="0 0 24 24" width="20" height="20" fill="#fff"><path d="M12 4L21 20H3L12 4Z"/></svg>',
+    '<svg viewBox="0 0 24 24" width="20" height="20" fill="#fff"><path d="M12 2L22 12L12 22L2 12L12 2Z"/></svg>',
+    '<svg viewBox="0 0 24 24" width="20" height="20" fill="#fff"><circle cx="12" cy="12" r="8"/></svg>',
+    '<svg viewBox="0 0 24 24" width="20" height="20" fill="#fff"><rect x="4" y="4" width="16" height="16" rx="2"/></svg>',
+    '<svg viewBox="0 0 24 24" width="20" height="20" fill="#fff"><polygon points="12,2 15,9 22,9 16.5,14 18.5,21 12,17 5.5,21 7.5,14 2,9 9,9"/></svg>',
+    '<svg viewBox="0 0 24 24" width="20" height="20" fill="#fff"><polygon points="12,3 21,8 21,16 12,21 3,16 3,8"/></svg>'
+  ];
+
+  let liveUnsubHostRoom = null;
+  let liveUnsubHostPlayers = null;
+  let liveUnsubRunnerRoom = null;
+  let liveUnsubRunnerGrade = null;
+  let hostTimerHandle = null;
+  let runnerTimerHandle = null;
+
+  // ========================================================================
+  // 1. Quizzes Main Tabs & Quiz Builder
+  // ========================================================================
+  function renderQuizzesSection() {
+    const sec = document.getElementById('quizzesSection');
+    if (!sec) return;
+    sec.innerHTML = `
+      <div class="arena-subtabs">
+        <button class="arena-subtab-btn ${S.quizzesSubTab==='builder'?'active':''}" onclick="navigateTo('quizzes','builder')">⚡ My Quizzes (${(S.workspace.quizzes||[]).length})</button>
+        <button class="arena-subtab-btn ${S.quizzesSubTab==='live'?'active':''}" onclick="navigateTo('quizzes','live')">📡 Live Host Console</button>
+        <button class="arena-subtab-btn ${S.quizzesSubTab==='join'?'active':''}" onclick="navigateTo('quizzes','join')">🎫 Join / Resume</button>
+        <button class="arena-subtab-btn ${S.quizzesSubTab==='analytics'?'active':''}" onclick="navigateTo('quizzes','analytics')">📊 Analytics &amp; Reports</button>
+      </div>
+      <div id="quizzesSubContainer" style="display:flex; flex-direction:column; gap:16px;"></div>
+    `;
+    if (S.quizzesSubTab === 'builder') renderQuizzesBuilderList();
+    else if (S.quizzesSubTab === 'live') renderLiveHostConsole();
+    else if (S.quizzesSubTab === 'join') renderJoinAndResumeView();
+    else renderAnalyticsView();
+  }
+
+  function renderQuizzesBuilderList() {
+    const wrap = document.getElementById('quizzesSubContainer');
+    if (!wrap) return;
+    const quizzes = S.workspace.quizzes || [];
+
+    wrap.innerHTML = `
+      <div class="game-card" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+        <div>
+          <h2 style="font-size:1.35rem;">⚡ Quizzes &amp; Examinations</h2>
+          <p style="font-size:0.86rem; color:var(--text-sub);">Create Live Game Shows, Scheduled Examinations, or Self-Paced Practice Decks with random pools &amp; protected keys.</p>
+        </div>
+        <button class="btn-arcade btn-arcade-indigo" onclick="openQuizBuilderModal()">+ Build New Quiz</button>
+      </div>
+      <div class="cards-grid-2">
+        ${quizzes.map(q => `
+          <div class="quiz-deck-card">
+            <div>
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px;">
+                <span class="game-pill ${q.mode==='live'?'pill-live':q.mode==='exam'?'pill-exam':'pill-practice'}">${q.mode.toUpperCase()}</span>
+                <span class="game-pill pill-neutral">PIN: ${E.escapeHtml(q.joinCode)}</span>
+              </div>
+              <h3 style="font-size:1.15rem; margin-bottom:4px;">${E.escapeHtml(q.title)}</h3>
+              <p style="font-size:0.84rem; color:var(--text-sub);">${q.questionCount} Qs · ${q.totalMarks} marks · ${q.durationMinutes} min · Neg: ${q.negativeMarking?'Yes':'No'}</p>
+            </div>
+            <div style="display:flex; gap:6px; flex-wrap:wrap; padding-top:10px; border-top:1px solid var(--border-color);">
+              <button class="btn-arcade btn-arcade-emerald btn-sm-arcade" onclick="startLocalOrRemoteQuiz('${E.escapeAttr(q.id)}','practice')">▶ Practice</button>
+              <button class="btn-arcade btn-arcade-indigo btn-sm-arcade" onclick="startLocalOrRemoteQuiz('${E.escapeAttr(q.id)}','exam')">📝 Exam</button>
+              <button class="btn-arcade btn-arcade-gold btn-sm-arcade" onclick="launchHostLiveRoom('${E.escapeAttr(q.id)}')">📡 Host Live</button>
+              <button class="btn-arcade btn-arcade-surface btn-sm-arcade" onclick="S.selectedAnalyticsQuizId='${E.escapeAttr(q.id)}'; navigateTo('quizzes','analytics')">📊 Stats</button>
+              ${!String(q.id).startsWith('demo_') ? `<button class="btn-arcade btn-arcade-crimson btn-sm-arcade" onclick="handleDeleteQuiz('${E.escapeAttr(q.id)}','${E.escapeAttr(q.joinCode)}')">🗑</button>` : ''}
+            </div>
+          </div>
+        `).join('')}
+      </div>`;
+  }
+
+  async function openQuizBuilderModal() {
+    const banks = S.workspace.banks || [];
+    if (!banks.length) {
+      return root.showAppPrompt({ title: 'Create or Import Questions First', message: 'Add at least one Question Bank before building a quiz.' });
+    }
+
+    // Ensure bank questions loaded
+    for (const b of banks) {
+      if (!S.workspace.questionsByBank[b.id]) {
+        S.workspace.questionsByBank[b.id] = await FB.loadBankQuestions(b.id, S.user?.uid);
+      }
+    }
+
+    const allQuestions = [];
+    banks.forEach(b => {
+      (S.workspace.questionsByBank[b.id] || []).forEach(q => allQuestions.push({ ...q, _bankTitle: b.title }));
+    });
+
+    root.openCustomModal(`
+      <h2 style="font-size:1.35rem; margin-bottom:10px;">⚡ Quiz &amp; Exam Builder</h2>
+      <div style="max-height:72vh; overflow-y:auto; padding-right:4px;">
+        <label class="field-label">Quiz Title</label>
+        <input id="qbTitle" class="arcade-input" style="margin-bottom:10px;" placeholder="e.g. Midterm Physics Challenge">
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:10px;">
+          <div>
+            <label class="field-label">Mode</label>
+            <select id="qbMode" class="arcade-select">
+              <option value="live">Live Multiplayer Game</option>
+              <option value="exam">Scheduled Exam</option>
+              <option value="practice">Self-Paced Practice</option>
+            </select>
+          </div>
+          <div>
+            <label class="field-label">Subject</label>
+            <input id="qbSubject" class="arcade-input" value="${E.escapeAttr(banks[0]?.subject || 'General')}">
+          </div>
+        </div>
+        <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:8px; margin-bottom:10px;">
+          <div><label class="field-label">Exam Mins</label><input id="qbDur" type="number" class="arcade-input" value="15" min="1"></div>
+          <div><label class="field-label">Live Sec/Q</label><input id="qbLiveSec" type="number" class="arcade-input" value="25" min="5"></div>
+          <div><label class="field-label">Pass %</label><input id="qbPass" type="number" class="arcade-input" value="50" min="0" max="100"></div>
+        </div>
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:10px;">
+          <div><label class="field-label">Start Window (Optional)</label><input id="qbStartAt" type="datetime-local" class="arcade-input"></div>
+          <div><label class="field-label">End Window (Optional)</label><input id="qbEndAt" type="datetime-local" class="arcade-input"></div>
+        </div>
+        <div style="display:flex; flex-wrap:wrap; gap:10px; font-size:0.84rem; margin-bottom:12px;">
+          <label><input type="checkbox" id="qbShuffleQ"> Shuffle Questions</label>
+          <label><input type="checkbox" id="qbShuffleOpt"> Shuffle Options</label>
+          <label><input type="checkbox" id="qbNegMark"> Negative Marking</label>
+          <label><input type="checkbox" id="qbLockNav"> Lock Navigation</label>
+          <label><input type="checkbox" id="qbAllowRev" checked> Allow Review &amp; Explanations</label>
+          <label><input type="checkbox" id="qbShowLb" checked> Show Leaderboard</label>
+        </div>
+
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:12px;">
+          <div>
+            <label class="field-label">Multi-Select Partial Credit</label>
+            <select id="qbPartial" class="arcade-select">
+              <option value="none">None (Exact match)</option>
+              <option value="proportional_no_penalty">Proportional (No Penalty)</option>
+              <option value="proportional_with_penalty">Proportional (With Penalty)</option>
+            </select>
+          </div>
+          <div>
+            <label class="field-label">Pool Random Draw Count (0 = All selected)</label>
+            <input id="qbPoolCount" type="number" min="0" class="arcade-input" value="0">
+          </div>
+        </div>
+
+        <label class="field-label">Select Questions (${allQuestions.length} available)</label>
+        <div style="display:flex; flex-direction:column; gap:6px; max-height:200px; overflow-y:auto; padding:8px; border-radius:12px; background:var(--bg-inset); border:1px solid var(--border-color); margin-bottom:14px;">
+          ${allQuestions.map((q, idx) => `
+            <label style="display:flex; gap:8px; align-items:flex-start; font-size:0.84rem; cursor:pointer;">
+              <input type="checkbox" class="qb-q-chk" value="${E.escapeAttr(q.id)}" data-bank="${E.escapeAttr(q.bankId)}" ${idx < 8 ? 'checked' : ''}>
+              <span><strong>[${E.escapeHtml(q._bankTitle)}]</strong> ${E.escapeHtml(q.stemMd.slice(0, 90))}</span>
+            </label>`).join('')}
+        </div>
+
+        <button class="btn-arcade btn-arcade-indigo" style="width:100%;" onclick="commitSaveQuizFromModal()">🚀 Publish Quiz &amp; Generate PIN</button>
+      </div>
+    `);
+  }
+
+  async function commitSaveQuizFromModal() {
+    const title = document.getElementById('qbTitle').value.trim();
+    if (!title) return root.showAppPrompt({ title: 'Title Required', message: 'Enter a quiz title.' });
+
+    const picked = [];
+    document.querySelectorAll('.qb-q-chk:checked').forEach(chk => {
+      const bankId = chk.dataset.bank;
+      const q = (S.workspace.questionsByBank[bankId] || []).find(x => x.id === chk.value);
+      if (q) picked.push({ ...q });
+    });
+    if (!picked.length) return root.showAppPrompt({ title: 'No Questions', message: 'Select at least 1 question.' });
+
+    const poolDraw = parseInt(document.getElementById('qbPoolCount').value, 10) || 0;
+    const pools = poolDraw > 0 && poolDraw < picked.length ? [{ group: 'main_pool', count: poolDraw }] : [];
+    const prepared = pools.length ? picked.map(q => ({ ...q, poolGroup: 'main_pool' })) : picked;
+
+    const uid = S.user && !S.user.isAnonymous ? S.user.uid : 'local_creator';
+    const quizInput = {
+      title,
+      subject: document.getElementById('qbSubject').value.trim() || 'General',
+      mode: document.getElementById('qbMode').value,
+      status: 'published',
+      durationMinutes: Number(document.getElementById('qbDur').value) || 15,
+      questionDurationSec: Number(document.getElementById('qbLiveSec').value) || 25,
+      passingPercent: Number(document.getElementById('qbPass').value) || 50,
+      startAt: document.getElementById('qbStartAt').value || null,
+      endAt: document.getElementById('qbEndAt').value || null,
+      shuffleQuestions: document.getElementById('qbShuffleQ').checked,
+      shuffleOptions: document.getElementById('qbShuffleOpt').checked,
+      negativeMarking: document.getElementById('qbNegMark').checked,
+      lockNavigation: document.getElementById('qbLockNav').checked,
+      allowReview: document.getElementById('qbAllowRev').checked,
+      showExplanations: document.getElementById('qbAllowRev').checked,
+      showLeaderboard: document.getElementById('qbShowLb').checked,
+      partialCreditMode: document.getElementById('qbPartial').value,
+      pools
+    };
+
+    const saved = await FB.saveQuiz(quizInput, prepared, uid, S.profile.displayName);
+    S.workspace.quizzes.unshift(saved);
+    root.forceCloseModal();
+    navigateTo('quizzes', 'builder');
+    root.showToast(`Quiz published! Share PIN: ${saved.joinCode}`);
+  }
+
+  async function handleDeleteQuiz(quizId, joinCode) {
+    const ok = await root.showAppPrompt({ kind: 'confirm', danger: true, title: 'Delete Quiz?', message: 'This removes the quiz and invalidates its join PIN.', confirmText: 'Delete' });
+    if (!ok) return;
+    await FB.deleteQuiz(quizId, joinCode, S.user?.uid);
+    S.workspace.quizzes = S.workspace.quizzes.filter(q => q.id !== quizId);
+    renderQuizzesBuilderList();
+    root.showToast('Quiz deleted.');
+  }
+
+  function copyShareLink(code) {
+    const url = `${window.location.origin}${window.location.pathname}?join=${encodeURIComponent(code)}`;
+    if (navigator.clipboard) navigator.clipboard.writeText(url).catch(() => {});
+    root.showToast(`Copied invite link for PIN ${code}!`);
+  }
+
+  // ========================================================================
+  // 2. Join / Resume Screen
+  // ========================================================================
+  function renderJoinAndResumeView() {
+    const wrap = document.getElementById('quizzesSubContainer');
+    if (!wrap) return;
+    let recovery = null;
+    try { recovery = JSON.parse(localStorage.getItem(root.CRASH_RECOVERY_KEY) || 'null'); } catch {}
+
+    wrap.innerHTML = `
+      <div class="game-card">
+        <h2 style="font-size:1.35rem; margin-bottom:6px;">🎫 Join Any Quiz or Live Arena</h2>
+        <p style="font-size:0.88rem; color:var(--text-sub); margin-bottom:14px;">Enter a quiz code (e.g. <strong>QP-4821</strong>, <strong>SPACE24</strong>, or <strong>CALC101</strong>) to participate as a guest or signed-in student.</p>
+        <div style="display:flex; gap:10px; flex-wrap:wrap;">
+          <input id="joinTabPin" class="pin-input-arcade" style="flex:1 1 200px;" placeholder="ENTER PIN">
+          <input id="joinTabName" class="arcade-input" style="flex:1 1 200px;" value="${E.escapeAttr(S.profile.nickname || S.profile.displayName || '')}" placeholder="Nickname">
+          <button class="btn-arcade btn-arcade-gold" onclick="joinQuizByPin(document.getElementById('joinTabPin').value, document.getElementById('joinTabName').value)">🚀 Enter Room</button>
+        </div>
+      </div>
+      ${recovery ? `
+        <div class="game-card" style="border-color:var(--gold);">
+          <h3 style="font-size:1.1rem;">⏱ Unfinished Examination Detected</h3>
+          <p style="font-size:0.86rem; color:var(--text-sub); margin:6px 0 12px;">You have autosaved answers for <strong>${E.escapeHtml(recovery.quizTitle)}</strong>.</p>
+          <div style="display:flex; gap:8px;">
+            <button class="btn-arcade btn-arcade-emerald btn-sm-arcade" onclick="resumeSavedExam()">Resume Attempt</button>
+            <button class="btn-arcade btn-arcade-surface btn-sm-arcade" onclick="localStorage.removeItem('${root.CRASH_RECOVERY_KEY}'); renderJoinAndResumeView();">Discard</button>
+          </div>
+        </div>` : ''}
+    `;
+  }
+
+  // ========================================================================
+  // 3. Live Quiz Host Console (Firestore Realtime `liveSessions/{code}`)
+  // ========================================================================
+  function cleanupHostListeners() {
+    if (liveUnsubHostRoom) { liveUnsubHostRoom(); liveUnsubHostRoom = null; }
+    if (liveUnsubHostPlayers) { liveUnsubHostPlayers(); liveUnsubHostPlayers = null; }
+    clearInterval(hostTimerHandle);
+  }
+
+  async function launchHostLiveRoom(quizId) {
+    cleanupHostListeners();
+    const loaded = await FB.loadQuizWithKeysForCreator(quizId);
+    if (!loaded || !loaded.quiz.questions?.length) {
+      return root.showAppPrompt({ title: 'Cannot Host Empty Quiz', message: 'Add questions to this quiz before launching a Live Arena.' });
+    }
+    if (!S.user) await FB.ensureAnonymousGuest('Host');
+    const hostUid = S.user?.uid || FB.auth?.currentUser?.uid || 'local_host';
+    const session = await FB.createOrResetLiveSession(loaded.quiz, hostUid, S.profile.displayName, 'host');
+
+    S.liveHost = {
+      code: session.code,
+      quiz: loaded.quiz,
+      fullQuestions: loaded.fullQuestions,
+      session,
+      participants: {},
+      bots: [],
+      gradedSet: new Set()
+    };
+
+    if (FB.db && !String(quizId).startsWith('demo_') && hostUid !== 'local_host') {
+      liveUnsubHostRoom = FB.db.collection('liveSessions').doc(session.code).onSnapshot(snap => {
+        if (snap.exists && S.liveHost) {
+          S.liveHost.session = snap.data();
+          renderLiveHostConsole();
+        }
+      });
+      liveUnsubHostPlayers = FB.db.collection('liveSessions').doc(session.code).collection('participants').onSnapshot(snap => {
+        if (!S.liveHost) return;
+        const map = {};
+        snap.docs.forEach(d => { map[d.id] = d.data(); });
+        S.liveHost.participants = map;
+        hostRecomputeScoresAndLeaderboard();
+        renderLiveHostConsole();
+      });
+    }
+
+    navigateTo('quizzes', 'live');
+    root.showToast(`Live Room ${session.code} opened!`);
+  }
+
+  async function hostRecomputeScoresAndLeaderboard() {
+    const H = S.liveHost;
+    if (!H) return;
+    const qs = H.fullQuestions;
+    const allPlayers = [
+      ...Object.values(H.participants).map(p => ({ ...p, isBot: false })),
+      ...H.bots
+    ];
+    const rankings = [];
+
+    for (const pl of allPlayers) {
+      let score = 0;
+      let streak = 0;
+      let bestStreak = 0;
+      let correctCount = 0;
+      let lastDelta = 0;
+      let lastCorrect = null;
+
+      qs.forEach((q, idx) => {
+        const sub = pl.answers?.[idx];
+        if (!sub) { streak = 0; return; }
+        const g = E.gradeQuestion(q, sub.answer);
+        if (g.isCorrect) {
+          correctCount++;
+          streak++;
+          if (streak > bestStreak) bestStreak = streak;
+          const speedBonus = Math.max(0, 500 - Math.round((sub.elapsedMs || 4000) / 30));
+          const pts = 1000 + speedBonus + Math.min(streak - 1, 5) * 150;
+          score += pts;
+          if (idx === H.session.currentQuestionIndex) { lastDelta = pts; lastCorrect = true; }
+        } else {
+          streak = 0;
+          if (idx === H.session.currentQuestionIndex) { lastDelta = 0; lastCorrect = false; }
+        }
+      });
+
+      rankings.push({
+        uid: pl.uid,
+        name: pl.displayName || 'Player',
+        score,
+        streak,
+        bestStreak,
+        correctCount,
+        lastQuestionCorrect: lastCorrect,
+        lastPointsDelta: lastDelta,
+        isBot: Boolean(pl.isBot)
+      });
+    }
+
+    rankings.sort((a, b) => b.score - a.score || b.correctCount - a.correctCount);
+    H.session.leaderboard = rankings.slice(0, 10);
+    H.session.participantCount = rankings.length;
+
+    if (FB.db && H.session.hostUid !== 'local_host' && !String(H.quiz.id).startsWith('demo_')) {
+      for (let i = 0; i < rankings.length; i++) {
+        const r = rankings[i];
+        if (!r.isBot) {
+          FB.writeLiveGradeForParticipant(H.code, r.uid, { ...r, rank: i + 1 }).catch(() => {});
+        }
+      }
+      FB.updateLiveSessionHost(H.code, {
+        leaderboard: H.session.leaderboard,
+        participantCount: rankings.length
+      }).catch(() => {});
+    }
+  }
+
+  function addDemoBotsToHostRoom() {
+    const H = S.liveHost;
+    if (!H) return;
+    const botNames = ['Orion Bot', 'Lyra Bot', 'Vega Bot', 'Nova Bot'];
+    botNames.forEach((name, idx) => {
+      if (H.bots.some(b => b.displayName === name)) return;
+      H.bots.push({ uid: `bot_${idx}`, displayName: name, isBot: true, answers: {} });
+    });
+    if (H.session.status === 'active') simulateBotAnswersForCurrentQ();
+    hostRecomputeScoresAndLeaderboard();
+    renderLiveHostConsole();
+    AI.gameSounds.join();
+  }
+
+  function simulateBotAnswersForCurrentQ() {
+    const H = S.liveHost;
+    if (!H || !H.bots.length) return;
+    const idx = H.session.currentQuestionIndex;
+    const q = H.fullQuestions[idx];
+    if (!q) return;
+    H.bots.forEach(bot => {
+      if (bot.answers[idx]) return;
+      let ans;
+      const accurate = Math.random() < 0.72;
+      if (q.type === 'single_mcq' && q.options?.length) {
+        const chosen = accurate && q.answerKey?.correctOptionId
+          ? q.answerKey.correctOptionId
+          : q.options[Math.floor(Math.random() * q.options.length)].id;
+        ans = { type: 'single_mcq', optionId: chosen };
+      } else if (q.type === 'true_false') {
+        ans = { type: 'true_false', value: accurate ? Boolean(q.answerKey?.correctBoolean) : !q.answerKey?.correctBoolean };
+      } else {
+        ans = null;
+      }
+      if (ans) bot.answers[idx] = { answer: ans, elapsedMs: 1800 + Math.round(Math.random() * 5500) };
+    });
+  }
+
+  async function hostTransitionRoom(action) {
+    const H = S.liveHost;
+    if (!H) return;
+    const idx = H.session.currentQuestionIndex;
+    const qs = H.fullQuestions;
+
+    if (action === 'start') {
+      H.session.status = 'active';
+      H.session.currentQuestionIndex = 0;
+      H.session.questionStartedAtMs = Date.now();
+      H.session.currentQuestion = H.quiz.questions[0];
+      H.session.revealedAnswerKey = null;
+      simulateBotAnswersForCurrentQ();
+      AI.gameSounds.join();
+    } else if (action === 'pause') {
+      H.session.status = H.session.status === 'paused' ? 'active' : 'paused';
+    } else if (action === 'reveal') {
+      H.session.status = 'revealed';
+      H.session.revealedAnswerKey = qs[idx]?.answerKey || null;
+      H.session.revealedExplanation = qs[idx]?.explanationMd || null;
+      simulateBotAnswersForCurrentQ();
+      await hostRecomputeScoresAndLeaderboard();
+    } else if (action === 'next') {
+      const nextIdx = idx + 1;
+      if (nextIdx >= qs.length) {
+        return hostTransitionRoom('end');
+      }
+      H.session.status = 'active';
+      H.session.currentQuestionIndex = nextIdx;
+      H.session.questionStartedAtMs = Date.now();
+      H.session.currentQuestion = H.quiz.questions[nextIdx];
+      H.session.revealedAnswerKey = null;
+      H.session.revealedExplanation = null;
+      simulateBotAnswersForCurrentQ();
+    } else if (action === 'end') {
+      H.session.status = 'ended';
+      await hostRecomputeScoresAndLeaderboard();
+      AI.gameSounds.podium();
+      AI.launchConfetti(2800);
+    }
+
+    if (FB.db && H.session.hostUid !== 'local_host' && !String(H.quiz.id).startsWith('demo_')) {
+      await FB.updateLiveSessionHost(H.code, {
+        status: H.session.status,
+        currentQuestionIndex: H.session.currentQuestionIndex,
+        questionStartedAtMs: H.session.questionStartedAtMs,
+        currentQuestion: H.session.currentQuestion,
+        revealedAnswerKey: H.session.revealedAnswerKey || null,
+        revealedExplanation: H.session.revealedExplanation || null,
+        leaderboard: H.session.leaderboard || []
+      });
+    }
+    renderLiveHostConsole();
+  }
+
+  function renderLiveHostConsole() {
+    const wrap = document.getElementById('quizzesSubContainer');
+    if (!wrap) return;
+    const H = S.liveHost;
+    if (!H) {
+      wrap.innerHTML = `
+        <div class="game-card" style="text-align:center; padding:34px 20px;">
+          <h2 style="font-size:1.4rem; margin-bottom:8px;">📡 Live Multiplayer Host Console</h2>
+          <p style="color:var(--text-sub); margin-bottom:18px;">Pick any quiz in "My Quizzes" and click <strong>📡 Host Live</strong> to open a real-time Firestore Game Show Room.</p>
+          <button class="btn-arcade btn-arcade-indigo" onclick="navigateTo('quizzes','builder')">Choose a Quiz to Host</button>
+        </div>`;
+      return;
+    }
+
+    const st = H.session;
+    const q = H.fullQuestions[st.currentQuestionIndex];
+    const lb = st.leaderboard || [];
+    const totalSubmitted = [
+      ...Object.values(H.participants),
+      ...H.bots
+    ].filter(p => p.answers?.[st.currentQuestionIndex]).length;
+
+    wrap.innerHTML = `
+      <div class="game-hero-banner" style="padding:22px 24px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+          <div>
+            <div class="hero-kicker"><span class="live-pulse-dot"></span> HOSTING LIVE · ${E.escapeHtml(st.status.toUpperCase())}</div>
+            <h2 style="font-size:1.7rem; margin-top:8px;">${E.escapeHtml(st.title)}</h2>
+            <p style="margin-top:4px; opacity:0.9;">Share PIN: <strong style="font-size:1.4rem; color:#fde047; letter-spacing:0.12em;">${E.escapeHtml(st.code)}</strong> · ${st.participantCount || 0} players</p>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button class="btn-arcade btn-arcade-surface btn-sm-arcade" onclick="copyShareLink('${E.escapeAttr(st.code)}')">🔗 Copy Link</button>
+            <button class="btn-arcade btn-arcade-surface btn-sm-arcade" onclick="addDemoBotsToHostRoom()">🤖 + Demo Bots</button>
+            <button class="btn-arcade btn-arcade-gold btn-sm-arcade" onclick="joinQuizByPin('${E.escapeAttr(st.code)}', 'Host Preview')">👁 Test Player View</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="cards-grid-2">
+        <div class="game-card">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+            <span class="game-pill pill-exam">Question ${st.currentQuestionIndex + 1} / ${st.totalQuestions}</span>
+            <span class="game-pill pill-practice">${totalSubmitted} answered</span>
+          </div>
+          ${q ? `<div style="font-size:1.08rem; font-weight:700; margin-bottom:14px;">${E.renderMathHtml(q.stemMd)}</div>` : ''}
+          <div style="display:flex; flex-wrap:wrap; gap:8px;">
+            ${st.status === 'lobby' ? `<button class="btn-arcade btn-arcade-emerald" onclick="hostTransitionRoom('start')">🚀 Start Match</button>` : ''}
+            ${st.status === 'active' || st.status === 'paused' ? `
+              <button class="btn-arcade btn-arcade-surface" onclick="hostTransitionRoom('pause')">${st.status==='paused'?'▶ Resume':'⏸ Pause'}</button>
+              <button class="btn-arcade btn-arcade-gold" onclick="hostTransitionRoom('reveal')">👁 Reveal Answer</button>
+            ` : ''}
+            ${st.status === 'revealed' ? `<button class="btn-arcade btn-arcade-indigo" onclick="hostTransitionRoom('next')">${st.currentQuestionIndex+1>=st.totalQuestions?'🏁 Show Final Podium':'⏭ Next Question'}</button>` : ''}
+            ${st.status !== 'ended' && st.status !== 'lobby' ? `<button class="btn-arcade btn-arcade-crimson btn-sm-arcade" onclick="hostTransitionRoom('end')">End Now</button>` : ''}
+          </div>
+        </div>
+
+        <div class="game-card">
+          <h3 style="font-size:1.15rem; margin-bottom:10px;">🏆 Live Leaderboard</h3>
+          <div style="display:flex; flex-direction:column; gap:8px;">
+            ${lb.map((p, rank) => `
+              <div style="display:flex; justify-content:space-between; align-items:center; padding:10px 14px; border-radius:12px; background:var(--bg-inset); border:1px solid var(--border-color);">
+                <div style="display:flex; align-items:center; gap:10px;">
+                  <strong style="width:24px; color:var(--gold);">#${rank + 1}</strong>
+                  <span style="font-weight:800;">${E.escapeHtml(p.name)}</span>
+                  ${p.streak >= 2 ? `<span class="game-pill pill-warn">🔥 ${p.streak}x</span>` : ''}
+                </div>
+                <strong style="font-family:'Outfit',sans-serif; font-size:1.05rem;">${p.score} pts</strong>
+              </div>
+            `).join('') || '<p style="color:var(--text-sub); font-size:0.88rem;">Waiting for players to join via PIN or click "+ Demo Bots".</p>'}
+          </div>
+        </div>
+      </div>`;
+  }
+
+  // ========================================================================
+  // 4. Fullscreen Participant Runner (Live Arena + Exam + Practice Modes!)
+  // ========================================================================
+  async function joinQuizByPin(rawPin, rawName) {
+    const code = String(rawPin || '').trim().toUpperCase();
+    const playerName = String(rawName || '').trim() || 'Player';
+    if (!code) return root.showAppPrompt({ title: 'PIN Required', message: 'Enter a Room PIN (like SPACE24 or CALC101).' });
+
+    root.showToast(`Joining ${code}...`);
+    const found = await FB.lookupQuizByPin(code);
+    if (!found || !found.quiz) {
+      return root.showAppPrompt({ title: 'Quiz Not Found', message: `No quiz or live room matches PIN "${code}". Check the code and try again.` });
+    }
+
+    AI.gameSounds.join();
+    if (found.liveSession || found.quiz.mode === 'live') {
+      return startLiveParticipantRunner(found.quiz, found.liveSession, code, playerName);
+    }
+    return openExamRunner(found.quiz, found.quiz.mode === 'exam' ? 'exam' : 'practice', playerName);
+  }
+
+  async function startLocalOrRemoteQuiz(quizId, mode) {
+    const qz = (S.workspace.quizzes || []).find(q => q.id === quizId);
+    if (!qz) return root.showToast('Quiz not found.');
+    return openExamRunner(qz, mode, S.profile.nickname || S.profile.displayName || 'Player');
+  }
+
+  function cleanupRunner() {
+    if (liveUnsubRunnerRoom) { liveUnsubRunnerRoom(); liveUnsubRunnerRoom = null; }
+    if (liveUnsubRunnerGrade) { liveUnsubRunnerGrade(); liveUnsubRunnerGrade = null; }
+    clearInterval(runnerTimerHandle);
+    document.removeEventListener('visibilitychange', onRunnerVisibilityChange);
+    S.runner = null;
+    const ov = document.getElementById('runnerOverlay');
+    if (ov) { ov.style.display = 'none'; ov.innerHTML = ''; }
+    document.body.classList.remove('scroll-locked');
+  }
+
+  async function startLiveParticipantRunner(quiz, initialLiveSession, code, playerName) {
+    cleanupRunner();
+    const user = await FB.ensureAnonymousGuest(playerName);
+    const uid = user.uid;
+
+    // Local simulated room if demo PIN or offline host preview
+    const isSimulated = String(quiz.id).startsWith('demo_') || !FB.db;
+    const liveSession = initialLiveSession || await FB.createOrResetLiveSession(quiz, 'demo', 'QuizPilot Arena', 'timed');
+
+    S.runner = {
+      type: 'live',
+      code,
+      uid,
+      playerName,
+      quiz,
+      session: liveSession,
+      myGrade: { score: 0, streak: 0, rank: 1, correctCount: 0 },
+      localSubmittedIdx: -1,
+      selectedChoice: null,
+      isSimulated,
+      bots: isSimulated ? [
+        { uid: 'b1', name: 'AstroBot', score: 0, streak: 0 },
+        { uid: 'b2', name: 'CosmoBot', score: 0, streak: 0 },
+        { uid: 'b3', name: 'NovaBot', score: 0, streak: 0 }
+      ] : []
+    };
+
+    if (!isSimulated && FB.db) {
+      await FB.joinLiveSessionAsParticipant(code, playerName, uid).catch(() => {});
+      liveUnsubRunnerRoom = FB.db.collection('liveSessions').doc(code).onSnapshot(snap => {
+        if (!snap.exists || !S.runner) return;
+        const next = snap.data();
+        const prevIdx = S.runner.session.currentQuestionIndex;
+        S.runner.session = next;
+        if (next.currentQuestionIndex !== prevIdx) {
+          S.runner.localSubmittedIdx = -1;
+          S.runner.selectedChoice = null;
+        }
+        if (next.status === 'ended') {
+          AI.gameSounds.podium();
+          AI.launchConfetti(2800);
+        }
+        renderLiveParticipantOverlay();
+      });
+      liveUnsubRunnerGrade = FB.db.collection('liveSessions').doc(code).collection('grades').doc(uid).onSnapshot(snap => {
+        if (snap.exists && S.runner) {
+          S.runner.myGrade = snap.data();
+          renderLiveParticipantOverlay();
+        }
+      });
+    }
+
+    document.body.classList.add('scroll-locked');
+    const ov = document.getElementById('runnerOverlay');
+    ov.style.display = 'flex';
+    clearInterval(runnerTimerHandle);
+    runnerTimerHandle = setInterval(() => {
+      if (S.runner?.type === 'live' && S.runner.session.status === 'active') updateLiveRunnerTimerDom();
+    }, 250);
+    renderLiveParticipantOverlay();
+  }
+
+  function updateLiveRunnerTimerDom() {
+    const R = S.runner;
+    if (!R) return;
+    const dur = Math.max(5, Number(R.session.questionDurationSec) || 25);
+    const elapsed = (Date.now() - (R.session.questionStartedAtMs || Date.now())) / 1000;
+    const rem = Math.max(0, Math.ceil(dur - elapsed));
+    const txt = document.getElementById('liveTimerText');
+    const circle = document.getElementById('liveTimerRing');
+    if (txt) txt.textContent = `${rem}s`;
+    if (circle) {
+      const circ = 2 * Math.PI * 26;
+      const frac = Math.max(0, Math.min(1, (dur - elapsed) / dur));
+      circle.setAttribute('stroke-dashoffset', String(circ * (1 - frac)));
+      circle.setAttribute('stroke', rem <= 5 ? '#f43f5e' : '#fbbf24');
+    }
+  }
+
+  function advanceSimulatedLiveDemo(step) {
+    const R = S.runner;
+    if (!R || !R.isSimulated) return;
+    const st = R.session;
+    if (step === 'start') {
+      st.status = 'active';
+      st.currentQuestionIndex = 0;
+      st.currentQuestion = R.quiz.questions[0];
+      st.questionStartedAtMs = Date.now();
+      st.revealedAnswerKey = null;
+    } else if (step === 'next') {
+      const next = st.currentQuestionIndex + 1;
+      if (next >= R.quiz.questions.length) {
+        st.status = 'ended';
+        st.leaderboard = buildSimLeaderboard(R);
+        AI.gameSounds.podium();
+        AI.launchConfetti(2800);
+        // Save attempt stats cleanly
+        awardXpAndAttemptFromSimLive(R);
+      } else {
+        st.status = 'active';
+        st.currentQuestionIndex = next;
+        st.currentQuestion = R.quiz.questions[next];
+        st.questionStartedAtMs = Date.now();
+        st.revealedAnswerKey = null;
+        R.localSubmittedIdx = -1;
+        R.selectedChoice = null;
+      }
+    }
+    renderLiveParticipantOverlay();
+  }
+
+  function buildSimLeaderboard(R) {
+    const list = [
+      { name: R.playerName, score: R.myGrade.score, streak: R.myGrade.streak },
+      ...R.bots
+    ].sort((a, b) => b.score - a.score);
+    return list;
+  }
+
+  async function awardXpAndAttemptFromSimLive(R) {
+    const earnedXp = Math.max(50, Math.round((R.myGrade.score || 0) / 15));
+    S.profile.xp = (S.profile.xp || 0) + earnedXp;
+    S.profile.streak = Math.max(S.profile.streak || 0, R.myGrade.streak || 0);
+    if (S.user) await FB.updateUserProfile(S.user.uid, { xp: S.profile.xp, streak: S.profile.streak });
+    root.updateHud();
+  }
+
+  async function selectLiveTileAnswer(optionIdOrBool, explicitObj = null) {
+    const R = S.runner;
+    if (!R || R.session.status !== 'active' || R.localSubmittedIdx === R.session.currentQuestionIndex) return;
+    const q = R.session.currentQuestion;
+    const qIdx = R.session.currentQuestionIndex;
+    const elapsedMs = Date.now() - (R.session.questionStartedAtMs || Date.now());
+    let answerObj = explicitObj;
+    if (!answerObj) {
+      if (q.type === 'true_false') answerObj = { type: 'true_false', value: Boolean(optionIdOrBool) };
+      else if (q.type === 'single_mcq') answerObj = { type: 'single_mcq', optionId: String(optionIdOrBool) };
+      else if (q.type === 'multi_mcq') {
+        const picked = Array.from(R.multiLiveSelection || []);
+        if (!picked.length) return root.showToast('Pick at least one option first.');
+        answerObj = { type: 'multi_mcq', optionIds: picked };
+      } else if (q.type === 'numeric') {
+        const val = parseFloat(document.getElementById('liveNumInput')?.value);
+        if (!Number.isFinite(val)) return root.showToast('Enter a valid number.');
+        answerObj = { type: 'numeric', value: val };
+      } else if (q.type === 'short_answer') {
+        const txt = (document.getElementById('liveShortInput')?.value || '').trim();
+        if (!txt) return root.showToast('Type your answer first.');
+        answerObj = { type: 'short_answer', text: txt };
+      } else return;
+    }
+
+    R.selectedChoice = optionIdOrBool;
+    R.localSubmittedIdx = qIdx;
+    AI.gameSounds.click();
+
+    if (R.isSimulated) {
+      const fullQ = (R.quiz._localKeys || [])[qIdx] || q;
+      const g = E.gradeQuestion(fullQ, answerObj);
+      if (g.isCorrect || g.awardedMarks > 0) {
+        R.myGrade.streak = (R.myGrade.streak || 0) + 1;
+        R.myGrade.correctCount = (R.myGrade.correctCount || 0) + 1;
+        const pts = 1000 + Math.max(0, 500 - Math.round(elapsedMs / 25)) + Math.min(R.myGrade.streak - 1, 5) * 150;
+        R.myGrade.score = (R.myGrade.score || 0) + pts;
+        R.myGrade.lastQuestionCorrect = true;
+        R.myGrade.lastPointsDelta = pts;
+        AI.gameSounds.correct();
+        if (R.myGrade.streak >= 2) AI.launchConfetti(1400);
+      } else {
+        R.myGrade.streak = 0;
+        R.myGrade.lastQuestionCorrect = false;
+        R.myGrade.lastPointsDelta = 0;
+        AI.gameSounds.wrong();
+      }
+      R.bots.forEach(b => {
+        if (Math.random() < 0.72) b.score += 950 + Math.floor(Math.random() * 450);
+      });
+      R.session.status = 'revealed';
+      R.session.revealedAnswerKey = fullQ.answerKey;
+      R.session.revealedExplanation = fullQ.explanationMd;
+      R.session.leaderboard = buildSimLeaderboard(R);
+    } else if (FB.db) {
+      await FB.submitLiveAnswerAsParticipant(R.code, R.uid, qIdx, answerObj, elapsedMs);
+    }
+    R.multiLiveSelection = new Set();
+    renderLiveParticipantOverlay();
+  }
+
+  function toggleLiveMultiChoice(optId) {
+    const R = S.runner;
+    if (!R || R.session.status !== 'active') return;
+    if (!R.multiLiveSelection) R.multiLiveSelection = new Set();
+    if (R.multiLiveSelection.has(optId)) R.multiLiveSelection.delete(optId);
+    else R.multiLiveSelection.add(optId);
+    renderLiveParticipantOverlay();
+  }
+
+  function renderLiveParticipantOverlay() {
+    const ov = document.getElementById('runnerOverlay');
+    const R = S.runner;
+    if (!ov || !R) return;
+    const st = R.session;
+    const circ = 2 * Math.PI * 26;
+
+    if (st.status === 'lobby') {
+      ov.innerHTML = `
+        <div class="runner-hud">
+          <strong>🎮 QuizPilot Live Room · ${E.escapeHtml(st.code)}</strong>
+          <button class="btn-arcade btn-arcade-surface btn-sm-arcade" onclick="cleanupRunner()">Exit</button>
+        </div>
+        <div class="runner-body" style="text-align:center; padding-top:40px;">
+          <div class="game-card" style="padding:36px 24px;">
+            <span class="game-pill pill-live" style="margin-bottom:12px;">⏳ PLAYER WAITING ROOM</span>
+            <h1 style="font-size:2rem; margin-bottom:8px;">${E.escapeHtml(st.title)}</h1>
+            <p style="color:var(--text-sub); margin-bottom:20px;">You’re in as <strong>${E.escapeHtml(R.playerName)}</strong>! ${R.isSimulated ? 'Ready to start this interactive demo arena.' : 'Waiting for the host to launch question 1...'}</p>
+            ${R.isSimulated ? `<button class="btn-arcade btn-arcade-gold" onclick="advanceSimulatedLiveDemo('start')">🚀 Launch Arena Now</button>` : '<div class="game-pill pill-exam">Synced Realtime via Cloud Firestore</div>'}
+          </div>
+        </div>`;
+      return;
+    }
+
+    if (st.status === 'ended') {
+      const lb = st.leaderboard || [];
+      const top3 = [lb[1], lb[0], lb[2]]; // visual silver - gold - bronze
+      ov.innerHTML = `
+        <div class="runner-hud">
+          <strong>🏆 Final Podium · ${E.escapeHtml(st.title)}</strong>
+          <button class="btn-arcade btn-arcade-indigo btn-sm-arcade" onclick="cleanupRunner()">Back to Studio</button>
+        </div>
+        <div class="runner-body">
+          <div class="game-card" style="text-align:center;">
+            <span class="game-pill pill-warn">🎉 MATCH COMPLETE</span>
+            <h1 style="font-size:2rem; margin-top:8px;">Your Score: ${R.myGrade.score || 0} pts</h1>
+            <p style="color:var(--text-sub); margin-top:4px;">Correct Answers: ${R.myGrade.correctCount || 0} / ${st.totalQuestions}</p>
+            <div class="podium-stage">
+              ${[1, 0, 2].map((lbIdx, slotIdx) => {
+                const entry = lb[lbIdx];
+                const rank = lbIdx + 1;
+                if (!entry) return `<div></div>`;
+                return `
+                  <div class="podium-slot podium-${rank}">
+                    <div style="font-weight:900; font-size:0.95rem;">${rank===1?'🥇':rank===2?'🥈':'🥉'} ${E.escapeHtml(entry.name)}</div>
+                    <div class="podium-pedestal">
+                      <div style="font-size:1.3rem;">#${rank}</div>
+                      <div style="font-size:0.86rem; opacity:0.9;">${entry.score} pts</div>
+                    </div>
+                  </div>`;
+              }).join('')}
+            </div>
+          </div>
+          <div class="game-card">
+            <h3 style="margin-bottom:10px;">Full Standings</h3>
+            ${lb.map((p, i) => `<div style="display:flex; justify-content:space-between; padding:10px 12px; border-bottom:1px solid var(--border-color);"><span><strong>#${i+1}</strong> ${E.escapeHtml(p.name)}</span><strong>${p.score} pts</strong></div>`).join('')}
+          </div>
+        </div>`;
+      return;
+    }
+
+    const q = st.currentQuestion;
+    const isRevealed = st.status === 'revealed';
+    const isAnswered = R.localSubmittedIdx === st.currentQuestionIndex;
+    const opts = q?.type === 'true_false'
+      ? [{ id: true, textMd: 'True' }, { id: false, textMd: 'False' }]
+      : (q?.options || []);
+
+    ov.innerHTML = `
+      <div class="runner-hud">
+        <div style="display:flex; align-items:center; gap:10px;">
+          <span class="game-pill pill-exam">Q${st.currentQuestionIndex + 1}/${st.totalQuestions}</span>
+          <span class="game-pill pill-warn">🔥 ${R.myGrade.streak || 0}x · ${R.myGrade.score || 0} pts</span>
+        </div>
+        <div style="display:flex; align-items:center; gap:10px;">
+          <div class="circular-timer-wrap">
+            <svg viewBox="0 0 68 68">
+              <circle cx="34" cy="34" r="26" fill="none" stroke="rgba(255,255,255,0.16)" stroke-width="6"/>
+              <circle id="liveTimerRing" cx="34" cy="34" r="26" fill="none" stroke="#fbbf24" stroke-width="6" stroke-linecap="round" stroke-dasharray="${circ}" stroke-dashoffset="0"/>
+            </svg>
+            <span id="liveTimerText" class="circular-timer-text">${st.questionDurationSec || 25}s</span>
+          </div>
+          <button class="btn-arcade btn-arcade-surface btn-sm-arcade" onclick="cleanupRunner()">Exit</button>
+        </div>
+      </div>
+
+      <div class="runner-body">
+        ${isRevealed ? `
+          <div class="game-card" style="background:${R.myGrade.lastQuestionCorrect ? 'var(--emerald-soft)' : 'var(--crimson-soft)'}; border-color:${R.myGrade.lastQuestionCorrect ? 'var(--emerald)' : 'var(--crimson)'}; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+            <div>
+              <strong style="font-size:1.15rem;">${R.myGrade.lastQuestionCorrect ? `🎉 Correct! +${R.myGrade.lastPointsDelta || 1000} pts` : isAnswered ? '❌ Missed this round!' : '⏱ Time Up!'}</strong>
+              ${st.revealedExplanation ? `<div style="font-size:0.88rem; margin-top:4px; color:var(--text-main);">${E.renderMathHtml(st.revealedExplanation)}</div>` : ''}
+            </div>
+            ${R.isSimulated ? `<button class="btn-arcade btn-arcade-indigo" onclick="advanceSimulatedLiveDemo('next')">${st.currentQuestionIndex+1>=st.totalQuestions?'🏁 View Podium':'Next Question →'}</button>` : ''}
+          </div>` : ''}
+
+        <div class="game-card" style="padding:26px;">
+          <div style="font-size:1.25rem; font-weight:800; line-height:1.5;">${E.renderMathHtml(q?.stemMd || 'Waiting for next question...')}</div>
+          ${q?.cropDataUrl ? `<img src="${q.cropDataUrl}" class="crop-thumb" style="margin-top:14px;" alt="Question visual">` : ''}
+        </div>
+
+        ${q?.type === 'multi_mcq' ? `
+          <div class="arena-tiles-grid">
+            ${opts.map((o, idx) => {
+              const sel = Boolean(R.multiLiveSelection?.has(o.id));
+              const corrIds = st.revealedAnswerKey?.correctOptionIds || [];
+              let stateCls = sel ? 'selected' : '';
+              if (isRevealed) {
+                if (corrIds.includes(o.id)) stateCls = 'is-correct';
+                else if (sel) stateCls = 'is-wrong';
+                else stateCls = 'is-dimmed';
+              }
+              return `<button type="button" class="arena-tile tile-theme-${idx % 6} ${stateCls}" ${isRevealed || isAnswered ? 'disabled' : ''} onclick="toggleLiveMultiChoice('${E.escapeAttr(o.id)}')">
+                <span class="arena-shape-icon">${sel ? '✓' : SHAPE_SVGS[idx % 6]}</span>
+                <span style="flex:1;">${E.renderMathHtml(o.textMd, true)}</span>
+              </button>`;
+            }).join('')}
+          </div>
+          ${!isRevealed && !isAnswered ? `<button class="btn-arcade btn-arcade-emerald" onclick="selectLiveTileAnswer('multi')">✓ Lock In Selected Options</button>` : ''}
+        ` : (q?.type === 'numeric' || q?.type === 'short_answer') ? `
+          <div class="game-card" style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
+            ${q.type === 'numeric'
+              ? `<input id="liveNumInput" type="number" step="any" class="arcade-input" style="flex:1 1 200px;" placeholder="Enter numeric answer...">`
+              : `<input id="liveShortInput" type="text" class="arcade-input" style="flex:1 1 200px;" placeholder="Type your answer...">`}
+            <button class="btn-arcade btn-arcade-emerald" ${isRevealed || isAnswered ? 'disabled' : ''} onclick="selectLiveTileAnswer('text')">🚀 Submit Answer</button>
+          </div>
+          ${isRevealed && st.revealedAnswerKey ? `<div class="game-card"><strong>Accepted Answer:</strong> ${E.escapeHtml(root.formatAnswerKeySummary({ answerKey: st.revealedAnswerKey }))}</div>` : ''}
+        ` : `
+          <div class="arena-tiles-grid">
+            ${opts.map((o, idx) => {
+              const selected = R.selectedChoice === o.id;
+              const correctId = st.revealedAnswerKey?.correctOptionId ?? st.revealedAnswerKey?.correctBoolean;
+              let stateCls = '';
+              if (isRevealed) {
+                if (o.id === correctId) stateCls = 'is-correct';
+                else if (selected) stateCls = 'is-wrong';
+                else stateCls = 'is-dimmed';
+              } else if (selected) stateCls = 'selected';
+              return `
+                <button type="button" class="arena-tile tile-theme-${idx % 6} ${stateCls}" ${isRevealed || isAnswered ? 'disabled' : ''} onclick="selectLiveTileAnswer(${typeof o.id === 'boolean' ? o.id : `'${E.escapeAttr(o.id)}'`})">
+                  <span class="arena-shape-icon">${SHAPE_SVGS[idx % 6]}</span>
+                  <span style="flex:1;">${E.renderMathHtml(o.textMd, true)}</span>
+                </button>`;
+            }).join('')}
+          </div>
+        `}
+      </div>`;
+    updateLiveRunnerTimerDom();
+  }
+
+  // ========================================================================
+  // 5. Scheduled Examination & Self-Paced Practice Runner (Crash Recovery!)
+  // ========================================================================
+  async function openExamRunner(quiz, mode, playerName) {
+    cleanupRunner();
+    const user = await FB.ensureAnonymousGuest(playerName);
+
+    // Check attempt limit and schedule window for Exams
+    const prevAttempts = (S.workspace.attempts || []).filter(a => a.quizId === quiz.id && a.participantUid === user.uid);
+    if (mode === 'exam') {
+      if (quiz.maxAttempts && prevAttempts.length >= quiz.maxAttempts) {
+        return root.showAppPrompt({ title: 'Attempt Limit Reached', message: `You have already used all ${quiz.maxAttempts} allowed attempt(s) for this examination.` });
+      }
+      const nowIso = new Date().toISOString();
+      if (quiz.startAt && nowIso < new Date(quiz.startAt).toISOString()) {
+        return root.showAppPrompt({ title: 'Exam Not Open Yet', message: `Scheduled start: ${new Date(quiz.startAt).toLocaleString()}` });
+      }
+      if (quiz.endAt && nowIso > new Date(quiz.endAt).toISOString()) {
+        return root.showAppPrompt({ title: 'Exam Window Closed', message: `Closed on ${new Date(quiz.endAt).toLocaleString()}` });
+      }
+    }
+
+    const sampledQuestions = E.sampleQuizQuestions(quiz.questions || [], {
+      pools: quiz.pools,
+      shuffleQuestions: quiz.shuffleQuestions,
+      seed: `${quiz.id}_${user.uid}_${Date.now()}`
+    });
+
+    S.runner = {
+      type: 'exam',
+      mode,
+      uid: user.uid,
+      isGuest: Boolean(user.isAnonymous),
+      playerName,
+      quiz,
+      questions: sampledQuestions,
+      phase: 'instructions', // 'instructions' | 'active' | 'results'
+      currentIndex: 0,
+      answers: {},
+      flagged: {},
+      tabSwitchCount: 0,
+      suspiciousLog: [],
+      startedAtMs: null,
+      remainingSec: (Number(quiz.durationMinutes) || 15) * 60,
+      practiceChecked: {},
+      reviewKeys: null,
+      gradedResult: null,
+      calcOpen: false
+    };
+
+    document.body.classList.add('scroll-locked');
+    document.getElementById('runnerOverlay').style.display = 'flex';
+    document.addEventListener('visibilitychange', onRunnerVisibilityChange);
+    renderExamRunnerOverlay();
+  }
+
+  function resumeSavedExam() {
+    let saved = null;
+    try { saved = JSON.parse(localStorage.getItem(root.CRASH_RECOVERY_KEY) || 'null'); } catch {}
+    if (!saved) return;
+    cleanupRunner();
+    S.runner = { ...saved, phase: 'active' };
+    document.body.classList.add('scroll-locked');
+    document.getElementById('runnerOverlay').style.display = 'flex';
+    document.addEventListener('visibilitychange', onRunnerVisibilityChange);
+    startExamTimerLoop();
+    renderExamRunnerOverlay();
+  }
+
+  function onRunnerVisibilityChange() {
+    const R = S.runner;
+    if (!R || R.type !== 'exam' || R.phase !== 'active') return;
+    if (document.visibilityState === 'hidden') {
+      R.tabSwitchCount = (R.tabSwitchCount || 0) + 1;
+      R.suspiciousLog.push({ event: 'tab_hidden', at: new Date().toISOString() });
+      persistExamAutosave();
+    }
+  }
+
+  function persistExamAutosave() {
+    const R = S.runner;
+    if (!R || R.type !== 'exam' || R.phase !== 'active') return;
+    try { localStorage.setItem(root.CRASH_RECOVERY_KEY, JSON.stringify({ ...R, quizTitle: R.quiz.title })); } catch {}
+  }
+
+  async function beginActiveExamPhase() {
+    const R = S.runner;
+    if (!R) return;
+    R.phase = 'active';
+    R.startedAtMs = Date.now();
+    if (R.mode === 'practice') {
+      R.reviewKeys = await FB.fetchReviewKeysForParticipant(R.quiz);
+    }
+    if (R.mode === 'exam' && document.documentElement.requestFullscreen) {
+      document.documentElement.requestFullscreen().catch(() => {});
+    }
+    persistExamAutosave();
+    startExamTimerLoop();
+    renderExamRunnerOverlay();
+  }
+
+  function startExamTimerLoop() {
+    clearInterval(runnerTimerHandle);
+    runnerTimerHandle = setInterval(() => {
+      const R = S.runner;
+      if (!R || R.type !== 'exam' || R.phase !== 'active') return;
+      if (R.mode === 'exam') {
+        R.remainingSec = Math.max(0, R.remainingSec - 1);
+        const pill = document.getElementById('examTimerPill');
+        if (pill) {
+          const m = Math.floor(R.remainingSec / 60);
+          const s = R.remainingSec % 60;
+          pill.textContent = `⏱ ${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+        }
+        if (R.remainingSec % 5 === 0) persistExamAutosave();
+        if (R.remainingSec <= 0) submitActiveExam(true);
+      }
+    }, 1000);
+  }
+
+  function setExamAnswer(qId, ansObj) {
+    const R = S.runner;
+    if (!R) return;
+    R.answers[qId] = ansObj;
+    persistExamAutosave();
+    renderExamRunnerOverlay();
+  }
+
+  function toggleFlagQuestion(qId) {
+    const R = S.runner;
+    if (!R) return;
+    R.flagged[qId] = !R.flagged[qId];
+    persistExamAutosave();
+    renderExamRunnerOverlay();
+  }
+
+  function checkPracticeInstantAnswer(qId) {
+    const R = S.runner;
+    if (!R || !R.reviewKeys) return;
+    R.practiceChecked[qId] = true;
+    const q = R.questions.find(x => x.id === qId);
+    const key = R.reviewKeys.keysByQuestionId?.[qId];
+    if (q && key) {
+      const g = E.gradeQuestion({ ...q, answerKey: key }, R.answers[qId]);
+      if (g.isCorrect) AI.gameSounds.correct();
+      else AI.gameSounds.wrong();
+    }
+    renderExamRunnerOverlay();
+  }
+
+  async function submitActiveExam(autoTimeout = false) {
+    const R = S.runner;
+    if (!R || R.phase === 'results') return;
+    if (!autoTimeout) {
+      const ok = await root.showAppPrompt({ kind: 'confirm', title: 'Submit Assessment?', message: `You answered ${Object.keys(R.answers).length} of ${R.questions.length} questions.`, confirmText: 'Submit Final Answers' });
+      if (!ok) return;
+    }
+
+    clearInterval(runnerTimerHandle);
+    localStorage.removeItem(root.CRASH_RECOVERY_KEY);
+    if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(() => {});
+
+    // Fetch review keys if allowed or creator is testing own quiz
+    let keyData = R.reviewKeys || await FB.fetchReviewKeysForParticipant(R.quiz);
+    if (!keyData && S.user && S.user.uid === R.quiz.ownerUid) {
+      const full = await FB.loadQuizWithKeysForCreator(R.quiz.id);
+      if (full) {
+        const keysByQuestionId = {};
+        const explanationsByQuestionId = {};
+        full.fullQuestions.forEach(q => { keysByQuestionId[q.id] = q.answerKey; explanationsByQuestionId[q.id] = q.explanationMd; });
+        keyData = { keysByQuestionId, explanationsByQuestionId };
+      }
+    }
+
+    const durationSec = Math.max(1, Math.round((Date.now() - (R.startedAtMs || Date.now())) / 1000));
+    let attemptPayload;
+
+    if (keyData?.keysByQuestionId) {
+      const qsWithKeys = R.questions.map(q => ({
+        ...q,
+        answerKey: keyData.keysByQuestionId[q.id] || null,
+        shortAnswerRules: keyData.shortRulesByQuestionId?.[q.id] || q.shortAnswerRules || null
+      }));
+      const graded = E.gradeAttempt({
+        questions: qsWithKeys,
+        answersByQuestionId: R.answers,
+        negativeMarkingFloorZero: true,
+        partialCreditMode: R.quiz.partialCreditMode || 'none'
+      });
+      const pct = graded.maxScore > 0 ? Math.round((graded.score / graded.maxScore) * 100) : graded.accuracyPct;
+      attemptPayload = {
+        quizId: R.quiz.id,
+        quizTitle: R.quiz.title,
+        ownerUid: R.quiz.ownerUid,
+        participantUid: R.uid,
+        participantName: R.playerName,
+        isGuest: R.isGuest,
+        mode: R.mode,
+        status: 'graded',
+        ...graded,
+        passed: pct >= (R.quiz.passingPercent || 50),
+        durationSec,
+        answersByQuestionId: R.answers,
+        tabSwitchCount: R.tabSwitchCount,
+        suspiciousLog: R.suspiciousLog
+      };
+    } else {
+      attemptPayload = {
+        quizId: R.quiz.id,
+        quizTitle: R.quiz.title,
+        ownerUid: R.quiz.ownerUid,
+        participantUid: R.uid,
+        participantName: R.playerName,
+        isGuest: R.isGuest,
+        mode: R.mode,
+        status: 'submitted_pending_grade',
+        score: 0,
+        rawScore: 0,
+        maxScore: R.quiz.totalMarks || R.questions.length,
+        accuracyPct: 0,
+        correctCount: 0,
+        incorrectCount: 0,
+        unansweredCount: R.questions.length - Object.keys(R.answers).length,
+        passed: false,
+        durationSec,
+        answersByQuestionId: R.answers,
+        tabSwitchCount: R.tabSwitchCount,
+        suspiciousLog: R.suspiciousLog
+      };
+    }
+
+    const savedAttempt = await FB.saveAttempt(attemptPayload);
+    S.workspace.attempts = [savedAttempt, ...(S.workspace.attempts || []).filter(a => a.id !== savedAttempt.id)];
+    S.runner.gradedResult = savedAttempt;
+    S.runner.reviewKeys = keyData;
+    S.runner.phase = 'results';
+
+    if (savedAttempt.accuracyPct >= 70) {
+      AI.gameSounds.correct();
+      AI.launchConfetti(2200);
+    }
+    const gainedXp = 40 + savedAttempt.correctCount * 25;
+    S.profile.xp = (S.profile.xp || 0) + gainedXp;
+    if (S.user) await FB.updateUserProfile(S.user.uid, { xp: S.profile.xp });
+    root.updateHud();
+    renderExamRunnerOverlay();
+  }
+
+  function renderExamRunnerOverlay() {
+    const ov = document.getElementById('runnerOverlay');
+    const R = S.runner;
+    if (!ov || !R) return;
+
+    if (R.phase === 'instructions') {
+      ov.innerHTML = `
+        <div class="runner-hud">
+          <strong>${R.mode === 'exam' ? '📝 Examination Instructions' : '🎮 Practice Briefing'}</strong>
+          <button class="btn-arcade btn-arcade-surface btn-sm-arcade" onclick="cleanupRunner()">Cancel</button>
+        </div>
+        <div class="runner-body">
+          <div class="game-card" style="padding:30px;">
+            <span class="game-pill ${R.mode==='exam'?'pill-exam':'pill-practice'}">${R.mode.toUpperCase()}</span>
+            <h1 style="font-size:1.85rem; margin:10px 0 6px;">${E.escapeHtml(R.quiz.title)}</h1>
+            <p style="color:var(--text-sub); margin-bottom:18px;">${E.escapeHtml(R.quiz.description || 'Answer all questions carefully. Progress autosaves locally.')}</p>
+            <div class="hud-stats-grid" style="margin-bottom:20px;">
+              <div class="hud-stat-card"><div><div class="game-stat-num">${R.questions.length}</div><div class="game-stat-label">Questions</div></div></div>
+              <div class="hud-stat-card"><div><div class="game-stat-num">${R.quiz.durationMinutes}m</div><div class="game-stat-label">Duration</div></div></div>
+              <div class="hud-stat-card"><div><div class="game-stat-num">${R.quiz.passingPercent}%</div><div class="game-stat-label">Pass Mark</div></div></div>
+              <div class="hud-stat-card"><div><div class="game-stat-num">${R.quiz.negativeMarking ? 'ON' : 'OFF'}</div><div class="game-stat-label">Neg Marking</div></div></div>
+            </div>
+            <p style="font-size:0.84rem; color:var(--text-muted); margin-bottom:18px;">
+              ${R.mode === 'exam' ? 'ℹ️ Fullscreen mode and tab-switch telemetry are logged for creator review only (never treated automatically as misconduct).' : 'ℹ️ Self-paced Practice: check answers & read step-by-step explanations immediately.'}
+            </p>
+            <button class="btn-arcade btn-arcade-indigo" style="width:100%;" onclick="beginActiveExamPhase()">🚀 Begin Assessment</button>
+          </div>
+        </div>`;
+      return;
+    }
+
+    if (R.phase === 'results') {
+      const a = R.gradedResult;
+      const isPending = a.status === 'submitted_pending_grade';
+      ov.innerHTML = `
+        <div class="runner-hud">
+          <strong>📊 Assessment Complete</strong>
+          <button class="btn-arcade btn-arcade-indigo btn-sm-arcade" onclick="cleanupRunner(); renderCurrentView();">Return to Studio</button>
+        </div>
+        <div class="runner-body">
+          <div class="game-card" style="text-align:center; padding:30px;">
+            <span class="game-pill ${isPending ? 'pill-warn' : a.passed ? 'pill-practice' : 'pill-live'}">${isPending ? '⏳ AWAITING CREATOR GRADING' : a.passed ? '🏆 PASSED' : 'TRY AGAIN'}</span>
+            <h1 style="font-size:2.3rem; margin-top:10px;">${isPending ? 'Submitted Safely' : `${a.score} / ${a.maxScore} Marks (${a.accuracyPct}%)`}</h1>
+            <p style="color:var(--text-sub); margin-top:6px;">
+              ${isPending ? 'Answer keys are protected by the creator for this exam. Your score will appear once released.' : `Correct: ${a.correctCount} · Incorrect: ${a.incorrectCount} · Unanswered: ${a.unansweredCount} · Time: ${a.durationSec}s`}
+            </p>
+          </div>
+
+          ${!isPending && R.quiz.allowReview !== false ? `
+            <div class="game-card">
+              <h3 style="margin-bottom:12px;">Answer Breakdown &amp; Explanations</h3>
+              <div style="display:flex; flex-direction:column; gap:12px;">
+                ${R.questions.map((q, i) => {
+                  const resItem = (a.results || []).find(r => r.questionId === q.id);
+                  const exp = R.reviewKeys?.explanationsByQuestionId?.[q.id] || q.explanationMd;
+                  return `
+                    <div style="padding:14px; border-radius:14px; background:var(--bg-inset); border-left:4px solid ${resItem?.isCorrect ? 'var(--emerald)' : resItem?.isUnanswered ? 'var(--gold)' : 'var(--crimson)'};">
+                      <div style="font-weight:800; margin-bottom:6px;">Q${i+1}. ${E.renderMathHtml(q.stemMd)}</div>
+                      <div style="font-size:0.84rem; color:${resItem?.isCorrect?'var(--emerald)':'var(--crimson)'}; font-weight:800;">
+                        ${resItem?.isCorrect ? `✓ Correct (+${resItem.effectiveMarks})` : resItem?.isUnanswered ? '— Unanswered (0)' : `✕ Incorrect (${resItem?.effectiveMarks ?? 0})`}
+                      </div>
+                      ${exp && R.quiz.showExplanations !== false ? `<div style="font-size:0.84rem; color:var(--text-sub); margin-top:6px;">💡 ${E.renderMathHtml(exp)}</div>` : ''}
+                    </div>`;
+                }).join('')}
+              </div>
+            </div>` : ''}
+        </div>`;
+      return;
+    }
+
+    // Active Question Screen
+    const q = R.questions[R.currentIndex];
+    const m = Math.floor(R.remainingSec / 60);
+    const s = R.remainingSec % 60;
+    const myAns = R.answers[q.id];
+    const checkedNow = Boolean(R.practiceChecked[q.id]);
+    const practiceKey = R.reviewKeys?.keysByQuestionId?.[q.id];
+
+    ov.innerHTML = `
+      <div class="runner-hud">
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          <strong>${E.escapeHtml(R.quiz.title)}</strong>
+          <span class="game-pill pill-exam">Q${R.currentIndex + 1} / ${R.questions.length}</span>
+          ${R.tabSwitchCount > 0 ? `<span class="game-pill pill-warn">Tab Switches: ${R.tabSwitchCount}</span>` : ''}
+        </div>
+        <div style="display:flex; align-items:center; gap:8px;">
+          <button class="btn-arcade btn-arcade-surface btn-sm-arcade" onclick="S.runner.calcOpen=!S.runner.calcOpen; renderExamRunnerOverlay();">🧮 Calc</button>
+          <span id="examTimerPill" class="game-pill ${R.remainingSec<60?'pill-live':'pill-neutral'}" style="font-size:0.9rem;">⏱ ${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}</span>
+          <button class="btn-arcade btn-arcade-emerald btn-sm-arcade" onclick="submitActiveExam(false)">✓ Submit</button>
+        </div>
+      </div>
+
+      <div class="runner-body">
+        ${R.calcOpen ? `
+          <div class="game-card" style="padding:14px;">
+            <div style="display:flex; gap:8px; align-items:center;">
+              <input id="qpCalcExpr" class="arcade-input" placeholder="e.g. (12 * 4.5) / Math.sqrt(9) or Math.sin(Math.PI/6)">
+              <button class="btn-arcade btn-arcade-indigo btn-sm-arcade" onclick="evalScientificCalc()">=</button>
+              <strong id="qpCalcOut" style="min-width:90px; color:var(--gold);">0</strong>
+            </div>
+          </div>` : ''}
+
+        <div class="game-card" style="padding:26px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+            <span class="game-pill pill-neutral">${q.marks || 1} Marks${q.negativeMarks ? ` · -${q.negativeMarks}` : ''}</span>
+            <button class="btn-arcade btn-arcade-surface btn-sm-arcade" onclick="toggleFlagQuestion('${E.escapeAttr(q.id)}')">${R.flagged[q.id] ? '🚩 Flagged' : '🏳 Mark Review'}</button>
+          </div>
+          <div style="font-size:1.18rem; font-weight:700; line-height:1.55;">${E.renderMathHtml(q.stemMd)}</div>
+          ${q.cropDataUrl ? `<img src="${q.cropDataUrl}" class="crop-thumb" style="margin-top:12px;" alt="Figure">` : ''}
+        </div>
+
+        ${renderExamInputControls(q, myAns, checkedNow, practiceKey)}
+
+        ${checkedNow && practiceKey ? `
+          <div class="game-card" style="background:var(--bg-elevated);">
+            <strong>Answer Key:</strong> ${E.escapeHtml(root.formatAnswerKeySummary({ answerKey: practiceKey }))}
+            ${(R.reviewKeys?.explanationsByQuestionId?.[q.id] || q.explanationMd) ? `<div style="margin-top:6px; color:var(--text-sub);">${E.renderMathHtml(R.reviewKeys?.explanationsByQuestionId?.[q.id] || q.explanationMd)}</div>` : ''}
+          </div>` : ''}
+
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+          <div style="display:flex; gap:8px;">
+            <button class="btn-arcade btn-arcade-surface" ${R.currentIndex===0 || R.quiz.lockNavigation ? 'disabled' : ''} onclick="S.runner.currentIndex--; renderExamRunnerOverlay();">← Prev</button>
+            ${R.mode === 'practice' ? `<button class="btn-arcade btn-arcade-gold" onclick="checkPracticeInstantAnswer('${E.escapeAttr(q.id)}')">💡 Check Answer</button>` : ''}
+            <button class="btn-arcade btn-arcade-indigo" ${R.currentIndex>=R.questions.length-1 ? 'disabled' : ''} onclick="S.runner.currentIndex++; renderExamRunnerOverlay();">Next →</button>
+          </div>
+          ${!R.quiz.lockNavigation ? `
+            <div class="palette-grid">
+              ${R.questions.map((pq, idx) => `
+                <button class="palette-pill ${R.answers[pq.id] ? 'is-answered' : ''} ${R.flagged[pq.id] ? 'is-flagged' : ''} ${idx === R.currentIndex ? 'is-current' : ''}" onclick="S.runner.currentIndex=${idx}; renderExamRunnerOverlay();">${idx + 1}</button>
+              `).join('')}
+            </div>` : ''}
+        </div>
+      </div>`;
+  }
+
+  function renderExamInputControls(q, myAns, checkedNow, practiceKey) {
+    if (q.type === 'single_mcq') {
+      return `<div class="arena-tiles-grid">${(q.options || []).map((o, idx) => {
+        const sel = myAns?.optionId === o.id;
+        let cls = sel ? 'selected' : '';
+        if (checkedNow && practiceKey) {
+          if (o.id === practiceKey.correctOptionId) cls = 'is-correct';
+          else if (sel) cls = 'is-wrong';
+        }
+        return `<button type="button" class="arena-tile tile-theme-${idx % 6} ${cls}" onclick="setExamAnswer('${E.escapeAttr(q.id)}', {type:'single_mcq', optionId:'${E.escapeAttr(o.id)}'})">
+          <span class="arena-shape-icon">${SHAPE_SVGS[idx % 6]}</span>
+          <span style="flex:1;">${E.renderMathHtml(o.textMd, true)}</span>
+        </button>`;
+      }).join('')}</div>`;
+    }
+    if (q.type === 'multi_mcq') {
+      const chosen = myAns?.optionIds || [];
+      return `<div class="arena-tiles-grid">${(q.options || []).map((o, idx) => {
+        const sel = chosen.includes(o.id);
+        return `<button type="button" class="arena-tile tile-theme-${idx % 6} ${sel ? 'selected' : ''}" onclick="toggleMultiMcqOption('${E.escapeAttr(q.id)}','${E.escapeAttr(o.id)}')">
+          <span class="arena-shape-icon">${sel ? '✓' : SHAPE_SVGS[idx % 6]}</span>
+          <span style="flex:1;">${E.renderMathHtml(o.textMd, true)}</span>
+        </button>`;
+      }).join('')}</div>`;
+    }
+    if (q.type === 'true_false') {
+      return `<div class="arena-tiles-grid">
+        <button type="button" class="arena-tile tile-theme-3 ${myAns?.value===true?'selected':''}" onclick="setExamAnswer('${E.escapeAttr(q.id)}',{type:'true_false', value:true})"><span class="arena-shape-icon">✓</span>True</button>
+        <button type="button" class="arena-tile tile-theme-0 ${myAns?.value===false?'selected':''}" onclick="setExamAnswer('${E.escapeAttr(q.id)}',{type:'true_false', value:false})"><span class="arena-shape-icon">✕</span>False</button>
+      </div>`;
+    }
+    if (q.type === 'numeric') {
+      const val = Number.isFinite(myAns?.value) ? myAns.value : '';
+      return `<div class="game-card"><label class="field-label">Numeric Answer ${q.shortAnswerRules?.unit ? `(${E.escapeHtml(q.shortAnswerRules.unit)})` : ''}</label>
+        <input type="number" step="any" class="arcade-input" value="${E.escapeAttr(val)}" onchange="const v=parseFloat(this.value); setExamAnswer('${E.escapeAttr(q.id)}', Number.isFinite(v)?{type:'numeric', value:v}:null)" placeholder="Enter number"></div>`;
+    }
+    return `<div class="game-card"><label class="field-label">Your Short Answer</label>
+      <input type="text" class="arcade-input" value="${E.escapeAttr(myAns?.text || '')}" onchange="setExamAnswer('${E.escapeAttr(q.id)}',{type:'short_answer', text:this.value})" placeholder="Type your answer..."></div>`;
+  }
+
+  function toggleMultiMcqOption(qId, optId) {
+    const cur = S.runner?.answers?.[qId]?.optionIds || [];
+    const next = cur.includes(optId) ? cur.filter(x => x !== optId) : [...cur, optId];
+    setExamAnswer(qId, next.length ? { type: 'multi_mcq', optionIds: next } : null);
+  }
+
+  function safeEvalMathExpr(input) {
+    // Pure recursive-descent math parser (zero eval / zero new Function -> strict CSP compliant)
+    const tokens = [];
+    const s = String(input || '').replace(/Math\./g, '');
+    let i = 0;
+    while (i < s.length) {
+      if (/\s/.test(s[i])) { i++; continue; }
+      if (/[0-9.]/.test(s[i])) {
+        let numStr = '';
+        while (i < s.length && /[0-9.]/.test(s[i])) numStr += s[i++];
+        const val = parseFloat(numStr);
+        if (!Number.isFinite(val)) throw new Error('Bad number');
+        tokens.push({ t: 'num', v: val });
+        continue;
+      }
+      if (/[a-zA-Z]/.test(s[i])) {
+        let id = '';
+        while (i < s.length && /[a-zA-Z]/.test(s[i])) id += s[i++];
+        const low = id.toLowerCase();
+        if (low === 'pi') tokens.push({ t: 'num', v: Math.PI });
+        else if (low === 'e') tokens.push({ t: 'num', v: Math.E });
+        else tokens.push({ t: 'fn', v: low });
+        continue;
+      }
+      if ('+-*/^()'.includes(s[i])) {
+        tokens.push({ t: 'op', v: s[i++] });
+        continue;
+      }
+      throw new Error('Unsupported char');
+    }
+    let pos = 0;
+    const peek = () => tokens[pos];
+    const next = () => tokens[pos++];
+    function parseExpr() {
+      let left = parseTerm();
+      while (peek()?.t === 'op' && (peek().v === '+' || peek().v === '-')) {
+        const op = next().v;
+        const right = parseTerm();
+        left = op === '+' ? left + right : left - right;
+      }
+      return left;
+    }
+    function parseTerm() {
+      let left = parsePower();
+      while (peek()?.t === 'op' && (peek().v === '*' || peek().v === '/')) {
+        const op = next().v;
+        const right = parsePower();
+        left = op === '*' ? left * right : left / right;
+      }
+      return left;
+    }
+    function parsePower() {
+      let base = parseUnary();
+      if (peek()?.t === 'op' && peek().v === '^') {
+        next();
+        return Math.pow(base, parsePower());
+      }
+      return base;
+    }
+    function parseUnary() {
+      if (peek()?.t === 'op' && peek().v === '-') { next(); return -parseUnary(); }
+      if (peek()?.t === 'op' && peek().v === '+') { next(); return parseUnary(); }
+      return parsePrimary();
+    }
+    function parsePrimary() {
+      const tok = next();
+      if (!tok) throw new Error('Unexpected end');
+      if (tok.t === 'num') return tok.v;
+      if (tok.t === 'op' && tok.v === '(') {
+        const v = parseExpr();
+        if (next()?.v !== ')') throw new Error('Unmatched )');
+        return v;
+      }
+      if (tok.t === 'fn') {
+        if (next()?.v !== '(') throw new Error('Expected (');
+        const arg = parseExpr();
+        if (next()?.v !== ')') throw new Error('Expected )');
+        const fns = { sqrt: Math.sqrt, sin: Math.sin, cos: Math.cos, tan: Math.tan, log: Math.log10, ln: Math.log, abs: Math.abs };
+        if (!fns[tok.v]) throw new Error('Unknown fn');
+        return fns[tok.v](arg);
+      }
+      throw new Error('Unexpected token');
+    }
+    const result = parseExpr();
+    if (pos !== tokens.length) throw new Error('Trailing tokens');
+    return result;
+  }
+
+  function evalScientificCalc() {
+    const raw = (document.getElementById('qpCalcExpr')?.value || '').trim();
+    const out = document.getElementById('qpCalcOut');
+    if (!out) return;
+    try {
+      const res = safeEvalMathExpr(raw);
+      out.textContent = Number.isFinite(res) ? String(Math.round(res * 1e6) / 1e6) : 'NaN';
+    } catch {
+      out.textContent = 'Error';
+    }
+  }
+
+  // ========================================================================
+  // 6. Analytics, Creator Regrade & CSV/Excel/PDF Exports
+  // ========================================================================
+  function renderAnalyticsView() {
+    const wrap = document.getElementById('quizzesSubContainer');
+    if (!wrap) return;
+    const attempts = S.workspace.attempts || [];
+    const quizzes = S.workspace.quizzes || [];
+    const selectedQuizId = S.selectedAnalyticsQuizId || quizzes[0]?.id || '';
+    const filteredAtts = selectedQuizId ? attempts.filter(a => a.quizId === selectedQuizId) : attempts;
+
+    const avgAcc = filteredAtts.length ? Math.round(filteredAtts.reduce((s, a) => s + (a.accuracyPct || 0), 0) / filteredAtts.length) : 0;
+    const highAcc = filteredAtts.length ? Math.max(...filteredAtts.map(a => a.accuracyPct || 0)) : 0;
+    const passCount = filteredAtts.filter(a => a.passed).length;
+
+    // Topic Mastery aggregation
+    const topicAgg = {};
+    filteredAtts.forEach(a => {
+      (a.topicBreakdown || []).forEach(tb => {
+        if (!topicAgg[tb.topic]) topicAgg[tb.topic] = { topic: tb.topic, correct: 0, total: 0 };
+        topicAgg[tb.topic].correct += tb.correct || 0;
+        topicAgg[tb.topic].total += tb.total || 0;
+      });
+    });
+
+    wrap.innerHTML = `
+      <div class="game-card">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+          <div>
+            <h2 style="font-size:1.35rem;">📊 Performance Analytics &amp; Exports</h2>
+            <p style="font-size:0.84rem; color:var(--text-sub);">Grounded insights, manual regrade overrides, tab-switch audit logs, and CSV / Excel / Print PDF exports.</p>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <select class="arcade-select" style="width:auto;" onchange="S.selectedAnalyticsQuizId=this.value; renderAnalyticsView();">
+              <option value="">All Quizzes</option>
+              ${quizzes.map(q => `<option value="${E.escapeAttr(q.id)}" ${q.id===selectedQuizId?'selected':''}>${E.escapeHtml(q.title)}</option>`).join('')}
+            </select>
+            <button class="btn-arcade btn-arcade-emerald btn-sm-arcade" onclick="exportAnalyticsCsv()">📊 CSV</button>
+            <button class="btn-arcade btn-arcade-indigo btn-sm-arcade" onclick="exportAnalyticsXlsx()">📗 Excel</button>
+            <button class="btn-arcade btn-arcade-surface btn-sm-arcade" onclick="window.print()">📄 Print PDF</button>
+            <button class="btn-arcade btn-arcade-gold btn-sm-arcade" onclick="runAiAnalyticsCoaching()">✨ AI Coach</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="hud-stats-grid">
+        <div class="hud-stat-card"><div><div class="game-stat-num">${filteredAtts.length}</div><div class="game-stat-label">Submissions</div></div></div>
+        <div class="hud-stat-card"><div><div class="game-stat-num">${avgAcc}%</div><div class="game-stat-label">Cohort Avg</div></div></div>
+        <div class="hud-stat-card"><div><div class="game-stat-num">${highAcc}%</div><div class="game-stat-label">Highest Score</div></div></div>
+        <div class="hud-stat-card"><div><div class="game-stat-num">${filteredAtts.length ? Math.round((passCount/filteredAtts.length)*100) : 0}%</div><div class="game-stat-label">Pass Rate</div></div></div>
+      </div>
+
+      ${S.aiPerfInsight ? `
+        <div class="game-card" style="border-color:var(--gold);">
+          <h3 style="margin-bottom:6px;">✨ AI Learning Coach (Data-Grounded)</h3>
+          <p style="font-weight:700; margin-bottom:8px;">${E.escapeHtml(S.aiPerfInsight.headline || '')}</p>
+          <ul style="padding-left:18px; color:var(--text-sub); font-size:0.88rem;">
+            ${(S.aiPerfInsight.revisionPlan || S.aiPerfInsight.creatorInsights || []).map(x => `<li>${E.escapeHtml(x)}</li>`).join('')}
+          </ul>
+        </div>` : ''}
+
+      <div class="cards-grid-2">
+        <div class="game-card">
+          <h3 style="margin-bottom:12px;">Topic Mastery Breakdown</h3>
+          ${Object.values(topicAgg).map(t => {
+            const pct = t.total ? Math.round((t.correct / t.total) * 100) : 0;
+            return `<div style="margin-bottom:10px;">
+              <div style="display:flex; justify-content:space-between; font-size:0.84rem; font-weight:800; margin-bottom:4px;"><span>${E.escapeHtml(t.topic)}</span><span>${pct}% (${t.correct}/${t.total})</span></div>
+              <div class="progress-track"><div class="progress-fill" style="width:${pct}%;"></div></div>
+            </div>`;
+          }).join('') || '<p style="color:var(--text-sub); font-size:0.88rem;">Complete a quiz attempt to view topic mastery.</p>'}
+        </div>
+
+        <div class="game-card">
+          <h3 style="margin-bottom:12px;">Submissions &amp; Regrade Review</h3>
+          <div style="display:flex; flex-direction:column; gap:8px; max-height:320px; overflow-y:auto;">
+            ${filteredAtts.map(a => `
+              <div style="padding:10px 12px; border-radius:12px; background:var(--bg-inset); display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+                <div>
+                  <strong>${E.escapeHtml(a.participantName)}</strong> · <small style="color:var(--text-sub);">${E.escapeHtml(a.quizTitle)}</small>
+                  <div style="font-size:0.78rem; color:var(--text-sub);">Score: ${a.score}/${a.maxScore} (${a.accuracyPct}%) · Tabs: ${a.tabSwitchCount || 0}</div>
+                </div>
+                <button class="btn-arcade btn-arcade-surface btn-sm-arcade" onclick="openRegradeModal('${E.escapeAttr(a.id)}')">✏️ Review / Override</button>
+              </div>`).join('') || '<p style="color:var(--text-sub); font-size:0.88rem;">No attempts recorded yet.</p>'}
+          </div>
+        </div>
+      </div>`;
+  }
+
+  async function openRegradeModal(attemptId) {
+    const att = (S.workspace.attempts || []).find(a => a.id === attemptId);
+    if (!att) return;
+    const loaded = await FB.loadQuizWithKeysForCreator(att.quizId);
+    const qs = loaded?.fullQuestions || [];
+
+    root.openCustomModal(`
+      <h2 style="font-size:1.3rem; margin-bottom:8px;">✏️ Review &amp; Manual Override</h2>
+      <p style="font-size:0.86rem; color:var(--text-sub); margin-bottom:12px;">Player: <strong>${E.escapeHtml(att.participantName)}</strong> · Current Score: ${att.score}/${att.maxScore} · Tab Switches: ${att.tabSwitchCount || 0}</p>
+      <div style="max-height:52vh; overflow-y:auto; display:flex; flex-direction:column; gap:10px; margin-bottom:14px;">
+        ${qs.map((q, i) => {
+          const r = (att.results || []).find(x => x.questionId === q.id);
+          const curOverride = att.manualOverrides?.[q.id] ?? '';
+          return `<div style="padding:10px; border-radius:12px; background:var(--bg-inset);">
+            <div style="font-weight:800; font-size:0.88rem; margin-bottom:4px;">Q${i+1}. ${E.escapeHtml(q.stemMd.slice(0, 80))}</div>
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+              <small>Awarded: ${r?.effectiveMarks ?? 0} / ${q.marks || 1}</small>
+              <input type="number" step="0.5" class="arcade-input regrade-inp" data-qid="${E.escapeAttr(q.id)}" value="${E.escapeAttr(curOverride)}" style="width:110px; padding:6px 8px;" placeholder="Override">
+            </div>
+          </div>`;
+        }).join('') || '<p>Questions metadata unavailable for override.</p>'}
+      </div>
+      <button class="btn-arcade btn-arcade-emerald" style="width:100%;" onclick="commitRegrade('${E.escapeAttr(attemptId)}')">✓ Save Regraded Score</button>
+    `);
+  }
+
+  async function commitRegrade(attemptId) {
+    const att = (S.workspace.attempts || []).find(a => a.id === attemptId);
+    const loaded = await FB.loadQuizWithKeysForCreator(att?.quizId);
+    if (!att || !loaded) return;
+    const overrides = { ...(att.manualOverrides || {}) };
+    document.querySelectorAll('.regrade-inp').forEach(inp => {
+      const val = parseFloat(inp.value);
+      if (Number.isFinite(val)) overrides[inp.dataset.qid] = val;
+    });
+    const graded = E.gradeAttempt({
+      questions: loaded.fullQuestions,
+      answersByQuestionId: att.answersByQuestionId || {},
+      manualOverrides: overrides,
+      negativeMarkingFloorZero: true,
+      partialCreditMode: loaded.quiz.partialCreditMode || 'none'
+    });
+    const updated = {
+      ...att,
+      manualOverrides: overrides,
+      ...graded,
+      passed: graded.maxScore > 0 ? Math.round((graded.score / graded.maxScore) * 100) >= (loaded.quiz.passingPercent || 50) : false
+    };
+    await FB.updateAttemptManualRegrade(attemptId, updated);
+    const idx = S.workspace.attempts.findIndex(x => x.id === attemptId);
+    if (idx >= 0) S.workspace.attempts[idx] = updated;
+    root.forceCloseModal();
+    renderAnalyticsView();
+    root.showToast('Regraded score saved!');
+  }
+
+  function exportAnalyticsCsv() {
+    const atts = S.workspace.attempts || [];
+    if (!atts.length) return root.showToast('No attempts to export.');
+    const headers = ['Participant', 'Quiz', 'Mode', 'Score', 'Max Score', 'Accuracy %', 'Passed', 'Tab Switches', 'Submitted At'];
+    const rows = atts.map(a => [
+      a.participantName, a.quizTitle, a.mode, a.score, a.maxScore, a.accuracyPct, a.passed ? 'Yes' : 'No', a.tabSwitchCount || 0, a.submittedAt
+    ].map(E.escapeCsvCell).join(','));
+    root.downloadBlob('\uFEFF' + [headers.join(','), ...rows].join('\r\n'), 'quizpilot_analytics.csv', 'text/csv;charset=utf-8');
+  }
+
+  function exportAnalyticsXlsx() {
+    const atts = S.workspace.attempts || [];
+    if (!atts.length) return root.showToast('No attempts to export.');
+    const data = atts.map(a => ({
+      Participant: a.participantName,
+      Quiz: a.quizTitle,
+      Mode: a.mode,
+      Score: a.score,
+      MaxScore: a.maxScore,
+      AccuracyPct: a.accuracyPct,
+      Passed: a.passed ? 'Yes' : 'No',
+      TabSwitches: a.tabSwitchCount || 0,
+      SubmittedAt: a.submittedAt
+    }));
+    if (typeof XLSX !== 'undefined' && XLSX.utils) {
+      const ws = XLSX.utils.json_to_sheet(data);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'Attempts');
+      XLSX.writeFile(wb, 'quizpilot_analytics.xlsx');
+      return;
+    }
+    exportAnalyticsCsv();
+  }
+
+  async function runAiAnalyticsCoaching() {
+    const cfg = AI.loadAiConfig();
+    if (cfg.provider === 'none') {
+      return root.showAppPrompt({ title: 'AI Provider Needed', message: 'Connect Gemini/OpenAI/Ollama in AI Studio first to generate AI study recommendations.' });
+    }
+    const atts = S.workspace.attempts || [];
+    if (!atts.length) return root.showToast('Record at least 1 quiz attempt first.');
+    try {
+      root.showToast('Analyzing real attempt metrics...');
+      S.aiPerfInsight = await AI.analyzePerformanceWithAI({
+        totalAttempts: atts.length,
+        recentScores: atts.slice(0, 10).map(a => ({ quiz: a.quizTitle, accuracyPct: a.accuracyPct, topics: a.topicBreakdown }))
+      });
+      renderAnalyticsView();
+    } catch (err) {
+      root.showAppPrompt({ title: 'AI Coach Error', message: err?.message || 'Failed to analyze performance.' });
+    }
+  }
+
+  Object.assign(root, {
+    renderQuizzesSection,
+    renderQuizzesBuilderList,
+    openQuizBuilderModal,
+    commitSaveQuizFromModal,
+    handleDeleteQuiz,
+    copyShareLink,
+    renderJoinAndResumeView,
+    launchHostLiveRoom,
+    addDemoBotsToHostRoom,
+    hostTransitionRoom,
+    joinQuizByPin,
+    startLocalOrRemoteQuiz,
+    cleanupRunner,
+    advanceSimulatedLiveDemo,
+    selectLiveTileAnswer,
+    toggleLiveMultiChoice,
+    resumeSavedExam,
+    beginActiveExamPhase,
+    setExamAnswer,
+    toggleFlagQuestion,
+    checkPracticeInstantAnswer,
+    submitActiveExam,
+    toggleMultiMcqOption,
+    evalScientificCalc,
+    renderExamRunnerOverlay,
+    renderAnalyticsView,
+    openRegradeModal,
+    commitRegrade,
+    exportAnalyticsCsv,
+    exportAnalyticsXlsx,
+    runAiAnalyticsCoaching
+  });
+
+  // Boot the application now that all 4 scripts are loaded!
+  root.bootstrapAuthAndApp();
+})(typeof globalThis !== 'undefined' ? globalThis : this);

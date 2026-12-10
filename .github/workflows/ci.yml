@@ -1,37 +1,28 @@
-name: CI
+name: QuizPilot CI
 
 on:
   push:
-    branches: [main, master]
+    branches: [main]
   pull_request:
-    branches: [main, master]
+    branches: [main]
 
 jobs:
-  verify:
+  test:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/setup-node@v4
         with:
-          node-version: "22"
-          cache: "npm"
+          node-version: '22'
 
-      - name: Install dependencies
-        run: npm ci
+      - name: JS syntax check
+        run: |
+          node --check parser.js
+          node --check ai-studio.js
+          node --check firebase-sync.js
+          node --check script.js
+          node --check arena-runner.js
 
-      - name: Typecheck all workspaces
-        run: npm run typecheck
-
-      - name: Apply local D1 migrations (smoke check)
-        run: npm run db:migrate:local
-
-      - name: Run unit & API integration tests
-        run: npm run test
-
-      - name: Build web & verify worker bundle
-        run: npm run build
+      - name: Run unit tests
+        run: node --test tests/core.test.mjs

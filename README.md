@@ -1,42 +1,41 @@
-# QuizPilot
+<p align="center"><img src="icon.svg" alt="QuizPilot emblem" width="84" height="84" /></p>
+<h1 align="center">QuizPilot</h1>
+<p align="center"><strong>Turn any question paper or topic into a live game show, timed exam, or practice arena.</strong></p>
 
-Free-first, open-source interactive quiz game show, examination, and universal question-bank platform built with React, Vite, Tailwind CSS, KaTeX, Hono, Cloudflare Workers, D1, and Durable Objects.
+<p align="center">
+  <a href="https://quizpilot-2419.web.app"><strong>🚀 Open Firebase App</strong></a> ·
+  <a href="https://coder-2419.github.io/QuizPilot/"><strong>🌐 GitHub Pages Mirror</strong></a>
+</p>
 
-## Key Capabilities
+---
 
-- **Wayground-Inspired Game UI:** 4-color tactile 3D answer tiles, live streak multipliers, countdown bars, synthesized Web Audio sound effects (with mute toggle), celebration podiums, and Comfort Reading (`Lexend`) font mode.
-- **Universal Question Bank Import:** Client-side Web Workers (`pdfjs-dist`, `mammoth` + OMML math, `tesseract.js` OCR) + visual bounding-box diagram cropper + mandatory human review workspace + combined or separate bank creation.
-- **Optional AI Studio:** Works 100% manually with AI disabled. Supports optional Cloud BYOK (AES-GCM ephemeral cookie or encrypted D1) and browser-direct local Ollama.
-- **Three Quiz Modes:** Live multiplayer game rooms (`LiveQuizRoom` Durable Object with WebSocket Hibernation + DO SQLite buffering), Scheduled Examinations, and Self-Paced Practice (`IndexedDB` offline autosave).
-- **Analytics & Exports:** Pool-aware `servedCount` question accuracy, topic breakdowns, badges, client-side Excel (`.xlsx`) & PDF reports, and streaming CSV export.
-- **GitHub Pages + Cloudflare Ready:** Deploys directly to GitHub Pages with an automatic browser Demo Engine (no backend needed), or connects to a Cloudflare Worker API via `VITE_API_BASE_URL`.
+## Architecture
 
-## Local Development
+QuizPilot is a zero-build, offline-ready PWA written in **vanilla HTML5, CSS3, and modular JavaScript**, backed by **Firebase Authentication** and **Cloud Firestore** (`quizpilot-2419`):
+
+- **`index.html` & `styles.css`**: Game-show interface inspired by modern interactive quiz platforms—Midnight & Daylight themes, `Outfit` + `Plus Jakarta Sans` typography, tactile 3D beveled answer tiles with custom SVG shape markers, circular countdown timers, celebratory confetti, and Comfort Reading (`Lexend`) mode.
+- **`parser.js`**: Deterministic client-side Universal Question Bank extraction (`PDF.js` multi-column layout reconstruction, `Word DOCX` + `<m:oMath>` OMML-to-LaTeX equation converter, `Tesseract.js` OCR for scanned papers/images, CSV & JSON import, SHA-256 + n-gram duplicate scanner, seeded pool sampler, and deterministic auto-grading engine).
+- **`ai-studio.js`**: Optional Bring-Your-Own-Key (Gemini, OpenAI, Groq, OpenRouter) + browser-direct Local Ollama integration, plus synthesized Web Audio arcade sound effects and canvas confetti. Works 100% manually with AI disabled.
+- **`firebase-sync.js`**: Firebase Auth (Google Sign-In, Email/Password, and automatic Anonymous Auth for frictionless PIN joining) + Cloud Firestore persistence (`users`, `banks/{id}/questions`, `imports`, `quizzes/{id}/private/answerKeys`, `joinCodes`, `liveSessions/{code}`, `attempts`, `reports`).
+- **`script.js` & `arena-runner.js`**: Arena Lobby, Question Bank Vault (paginated for 300+ questions), Split-Screen Interactive Diagram Cropper, Mandatory Extraction Review Workspace, Quiz Builder, Live Multiplayer Host Console, Fullscreen Live/Exam/Practice Runner with Crash Recovery & Scientific Calculator, Analytics, Manual Regrading, and CSV/Excel/Print PDF exports.
+- **`firestore.rules`**: Strict owner/host-isolated Cloud Firestore Security Rules.
+
+## Local Development in VS Code
+
+Because there is no build step or bundler, open the project folder directly in VS Code and run any static server:
 
 ```powershell
-npm install
-npm run db:migrate:local
-npm run dev
+# Using Node's built-in serve / npx
+npx serve . -l 5000
+
+# Or using Firebase Hosting Emulator
+npx -y firebase-tools@latest emulators:start --only hosting
 ```
 
-- **Dev UI:** `http://localhost:5173` (proxies `/api` and `/ws` to Wrangler on `:8787`)
-- **Single Worker Preview:** `npm run dev:api` → `http://localhost:8787`
-- Visit `/login` and use **Local Development Login** (`Quick Sign In`) to sign in locally.
+Then open **`http://localhost:5000`**.
 
-## Deploying to GitHub Pages
-
-The repository includes [`.github/workflows/deploy-pages.yml`](.github/workflows/deploy-pages.yml):
-
-1. Push to `main` on GitHub and enable **Settings → Pages → Source: GitHub Actions**.
-2. The workflow automatically builds `apps/web` with `VITE_BASE_PATH=/<repo>/` and `VITE_ROUTER_MODE=hash` and deploys `apps/web/dist`.
-3. **Standalone Static Demo Mode (Default):** Without a backend configured, visitors can immediately test Question Banks, Quiz Builder, Practice/Exam grading, and the Live Game Arena (`SPACE24`, `CALC101`, `EXAM99`) using browser storage and simulated bot opponents.
-4. **Optional Cloud Backend:** To connect a deployed Cloudflare Worker API, set repository variable `VITE_API_BASE_URL` in **Settings → Secrets and variables → Actions → Variables** (or configure it in **Settings** inside the app).
-
-## Verification Commands
+To run the automated unit tests:
 
 ```powershell
-npm run typecheck
-npm run test
-npm run build
-npm run test:e2e
+node --test tests/core.test.mjs
 ```
