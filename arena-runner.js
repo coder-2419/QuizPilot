@@ -617,7 +617,7 @@
               ${Av ? Av.renderAvatarHtml(avCfg, { mode: 'full', animate: true }) : ''}
               <div class="aaa-pedestal-floor" aria-hidden="true"></div>
               <strong style="margin-top:8px; font-family:var(--font-display); font-size:1.1rem; letter-spacing:0.05em; text-transform:uppercase;">${E.escapeHtml(p.displayName || 'Player')}</strong>
-              <span class="aaa-ready-tag ${ready ? 'is-ready' : 'is-preparing'}">${ready ? '● READY' : '◌ PREPARING...'}</span>
+              <span class="aaa-ready-tag ${ready ? 'is-ready' : 'is-preparing'}">${ready ? 'READY' : 'NOT READY'}</span>
             </div>`;
         }).join('')}
       </div>
@@ -1483,13 +1483,11 @@
     return `
       <div class="runner-hud">
         <div style="display:flex; align-items:center; gap:10px;">
-          <span class="game-pill pill-warn">🏆 MATCH COMPLETE</span>
+          <span class="game-pill pill-warn">MATCH COMPLETE</span>
           <strong style="font-family:var(--font-display); font-size:1.25rem; letter-spacing:0.05em;">${E.escapeHtml(title)}</strong>
         </div>
         <div style="display:flex; gap:8px; flex-wrap:wrap;">
-          ${canPlayAgain ? `<button class="btn-aaa btn-aaa-gold btn-sm-aaa" onclick="advanceSimulatedLiveDemo('lobby')">↻ PLAY AGAIN (LOBBY)</button>` : ''}
-          <button class="btn-aaa btn-aaa-ghost btn-sm-aaa" onclick="cleanupRunner(); switchTab('locker');">🛡️ CUSTOMIZE AVATAR</button>
-          <button class="btn-aaa btn-aaa-primary btn-sm-aaa" onclick="cleanupRunner(); switchTab('studio');">🏠 HOME</button>
+          <button class="btn-tier-3" onclick="cleanupRunner(); switchTab('studio');">EXIT</button>
         </div>
       </div>
 
@@ -1503,7 +1501,7 @@
               const entry = leaderboard[lbIdx];
               const rank = lbIdx + 1;
               if (!entry) return `<div></div>`;
-              const medal = rank === 1 ? '👑 #1' : rank === 2 ? '🥈 #2' : '🥉 #3';
+              const medal = `#${rank}`;
               const avCfg = entry.avatarConfig || (Av ? Av.generateBotAvatarConfig(entry.uid || entry.name) : null);
               return `
                 <div class="podium-slot podium-${rank}">
@@ -1511,7 +1509,7 @@
                   <div class="podium-pedestal">
                     <div style="font-family:var(--font-display); font-size:1.35rem; font-weight:800; color:${rank === 1 ? 'var(--gold)' : 'var(--focus-white)'};">${medal}</div>
                     <div style="font-weight:700; font-size:0.95rem; margin:2px 0;">${E.escapeHtml(entry.name)}</div>
-                    <div style="font-size:0.84rem; color:var(--text-sub);">${entry.score} PTS</div>
+                    <div style="font-size:0.84rem; font-family:var(--font-mono); color:var(--text-sub);">${entry.score} PTS</div>
                   </div>
                 </div>`;
             }).join('')}
@@ -1524,7 +1522,7 @@
               <span class="aaa-kicker">CAREER PROGRESSION</span>
               <h3 style="font-size:1.35rem;">+${earnedXp} XP EARNED · LEVEL ${newLvInfo.level}</h3>
             </div>
-            ${leveledUp ? `<span class="game-pill pill-warn">⚡ LEVEL UP UNLOCKED!</span>` : `<span class="game-pill pill-neutral">${newLvInfo.within} / 500 TO LV.${newLvInfo.level + 1}</span>`}
+            ${leveledUp ? `<span class="game-pill pill-warn">LEVEL UP UNLOCKED</span>` : `<span class="game-pill pill-neutral">${newLvInfo.within} / 500 TO LV.${newLvInfo.level + 1}</span>`}
           </div>
           <div class="progress-track">
             <div id="podiumXpBar" class="progress-fill" style="width:${startBarPct}%;"></div>
@@ -1536,21 +1534,23 @@
           <div class="aaa-leaderboard-table">
             ${leaderboard.map((p, i) => `
               <div class="aaa-lb-row ${p.uid === selfUid ? 'is-self' : ''}">
-                <strong style="font-family:var(--font-display); font-size:1.15rem; color:${i === 0 ? 'var(--gold)' : 'var(--text-main)'};">#${i + 1}</strong>
+                <strong style="font-family:var(--font-mono); font-size:1.05rem; color:${i === 0 ? 'var(--gold)' : 'var(--text-main)'};">#${i + 1}</strong>
                 <div class="aaa-lb-portrait">${Av ? Av.renderAvatarHtml(p.avatarConfig || (Av ? Av.generateBotAvatarConfig(p.name) : null), { mode: 'portrait', animate: false }) : ''}</div>
                 <strong style="font-size:0.95rem;">${E.escapeHtml(p.name)}</strong>
-                <span class="aaa-lb-col-hide-sm" style="color:var(--text-sub); font-size:0.84rem;">${p.accuracyPct ?? 0}% ACC</span>
-                <span class="aaa-lb-col-hide-sm" style="color:var(--gold); font-size:0.84rem; font-weight:700;">🔥 ${p.bestStreak ?? p.streak ?? 0}</span>
-                <strong style="font-family:var(--font-display); font-size:1.15rem; text-align:right;">${p.score} PTS</strong>
+                <span class="aaa-lb-col-hide-sm" style="font-family:var(--font-mono); color:var(--text-sub); font-size:0.82rem;">${p.accuracyPct ?? 0}% ACC</span>
+                <span class="aaa-lb-col-hide-sm" style="font-family:var(--font-mono); color:var(--gold); font-size:0.82rem; font-weight:700;">STREAK ${p.bestStreak ?? p.streak ?? 0}</span>
+                <strong style="font-family:var(--font-mono); font-size:1.05rem; text-align:right;">${p.score} PTS</strong>
               </div>
             `).join('')}
           </div>
         </div>
 
-        <div style="display:flex; justify-content:center; gap:12px; flex-wrap:wrap; padding-bottom:16px;">
-          ${canPlayAgain ? `<button class="btn-aaa btn-aaa-gold" onclick="advanceSimulatedLiveDemo('lobby')">↻ PLAY AGAIN (LOBBY)</button>` : ''}
-          <button class="btn-aaa btn-aaa-ghost" onclick="cleanupRunner(); switchTab('locker');">🛡️ CUSTOMIZE AVATAR</button>
-          <button class="btn-aaa btn-aaa-primary" onclick="cleanupRunner(); switchTab('studio');">🏠 HOME</button>
+        <div class="aaa-squad-action-bar">
+          <div style="display:flex; gap:10px; flex-wrap:wrap;">
+            ${canPlayAgain ? `<button class="btn-tier-2" onclick="advanceSimulatedLiveDemo('lobby')">RETURN TO LOBBY</button>` : ''}
+            <button class="btn-tier-2" onclick="cleanupRunner(); switchTab('locker');">CUSTOMIZE AVATAR</button>
+          </div>
+          <button class="btn-tier-1" onclick="${canPlayAgain ? `advanceSimulatedLiveDemo('lobby')` : `cleanupRunner(); switchTab('studio');`}">${canPlayAgain ? 'PLAY AGAIN' : 'RETURN HOME'}</button>
         </div>
       </div>
 
@@ -1686,36 +1686,37 @@
         <div class="runner-hud">
           <div style="display:flex; align-items:center; gap:10px;">
             <span class="game-pill pill-live">SQUAD READY ROOM</span>
-            <strong style="font-family:var(--font-display); font-size:1.25rem; letter-spacing:0.06em;">${E.escapeHtml(st.code)}</strong>
+            <strong style="font-family:var(--font-mono); font-size:0.95rem; letter-spacing:0.08em;">${E.escapeHtml(st.code)}</strong>
           </div>
-          <button class="btn-aaa btn-aaa-ghost btn-sm-aaa" onclick="cleanupRunner()">EXIT LOBBY</button>
+          <button class="btn-tier-3" onclick="cleanupRunner()">LEAVE</button>
         </div>
 
         <div class="runner-body">
           <div class="aaa-squad-header">
             <div>
               <span class="aaa-kicker">PRE-MATCH LOBBY</span>
-              <h1 style="font-size:2.2rem; margin-top:4px;">${E.escapeHtml(st.title)}</h1>
+              <h1 style="font-size:2.1rem; margin-top:4px;">${E.escapeHtml(st.title)}</h1>
               <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px;">
-                <span class="game-pill pill-exam">${st.totalQuestions} ROUNDS • ${R.isSimulated ? 'SOLO SCRIMMAGE' : 'RANKED LIVE'}</span>
+                <span class="game-pill pill-exam">${st.totalQuestions} ROUNDS · ${R.isSimulated ? 'SOLO SCRIMMAGE' : 'RANKED LIVE'}</span>
                 <span class="game-pill pill-warn">${roster.length} / ${maxCap} PLAYERS</span>
               </div>
             </div>
-            <button type="button" class="btn-aaa btn-aaa-ghost btn-sm-aaa" onclick="copyShareLink('${E.escapeAttr(st.code)}')">ROOM CODE: ${E.escapeHtml(st.code)} 📋</button>
+            <button type="button" class="btn-tier-2 btn-tier-sm" style="font-family:var(--font-mono);" onclick="copyShareLink('${E.escapeAttr(st.code)}')">CODE: ${E.escapeHtml(st.code)} · COPY</button>
           </div>
 
           ${renderPedestalStageHtml(roster, R.uid, maxCap)}
 
           <div class="aaa-squad-action-bar">
-            <div style="display:flex; gap:10px; flex-wrap:wrap;">
-              <button type="button" class="btn-aaa btn-aaa-ghost" onclick="openAvatarEditModal(() => renderLiveParticipantOverlay())">🛡️ EDIT AVATAR</button>
-              <button type="button" class="btn-aaa ${R.myReady ? 'btn-aaa-emerald' : 'btn-aaa-primary'}" onclick="toggleLiveReadyState()">
-                ${R.myReady ? '✓ READY LOCKED' : '⚡ READY UP'}
+            <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
+              <button type="button" class="btn-tier-3" onclick="cleanupRunner()">LEAVE</button>
+              <button type="button" class="btn-tier-2" onclick="openAvatarEditModal(() => renderLiveParticipantOverlay())">EDIT AVATAR</button>
+              <button type="button" class="btn-tier-2 ${R.myReady ? 'is-ready-btn' : ''}" style="${R.myReady ? 'border-color:var(--emerald); color:var(--emerald);' : ''}" onclick="toggleLiveReadyState()">
+                ${R.myReady ? 'READY LOCKED' : 'READY UP'}
               </button>
             </div>
             ${R.isSimulated
-              ? `<button type="button" class="btn-aaa btn-aaa-gold" onclick="launchSimulatedSquadCountdown()">🚀 START MATCH</button>`
-              : `<div class="game-pill pill-exam">SYNCED · WAITING FOR HOST START</div>`}
+              ? `<button type="button" class="btn-tier-1" onclick="launchSimulatedSquadCountdown()">START MATCH</button>`
+              : `<div class="game-pill pill-exam">WAITING FOR HOST START</div>`}
           </div>
         </div>`;
       return;
@@ -1748,90 +1749,96 @@
     const liveRank = R.myGrade.rank || ((st.leaderboard || []).findIndex(x => x.uid === R.uid) + 1) || 1;
     const myAv = S.profile?.avatarConfig || (Av ? Av.loadLocalAvatarConfig() : null);
 
+    const qNumPad = String(st.currentQuestionIndex + 1).padStart(2, '0');
+    const qTotPad = String(st.totalQuestions || 1).padStart(2, '0');
+
     ov.innerHTML = `
       <div class="runner-hud">
         <div class="aaa-live-player-strip">
           <div class="aaa-live-player-mini">${Av ? Av.renderAvatarHtml(myAv, { mode: 'portrait', animate: false }) : ''}</div>
           <div>
             <strong style="font-family:var(--font-display); font-size:0.95rem;">#${liveRank} ${E.escapeHtml(R.playerName)}</strong>
-            <div style="font-size:0.75rem; color:var(--gold); font-weight:700;">${R.myGrade.score || 0} PTS · ${comboMult} COMBO</div>
+            <div style="font-family:var(--font-mono); font-size:0.72rem; color:var(--gold); font-weight:700;">${R.myGrade.score || 0} PTS · ${comboMult}</div>
           </div>
         </div>
         <div style="display:flex; align-items:center; gap:10px;">
-          <span class="game-pill pill-warn">ROUND ${st.currentQuestionIndex + 1} / ${st.totalQuestions}</span>
-          <strong id="liveTimerText" style="font-family:var(--font-display); font-size:1.45rem; color:var(--gold); min-width:44px; text-align:right;">${st.questionDurationSec || 25}s</strong>
-          ${!isFullscreenActive() ? `<button class="btn-aaa btn-aaa-gold btn-sm-aaa" onclick="enterTestFullscreen()" title="Enter Fullscreen Test Mode">⛶ FULLSCREEN</button>` : ''}
-          <button class="btn-aaa btn-aaa-ghost btn-sm-aaa" onclick="cleanupRunner()">EXIT</button>
+          <span class="game-pill pill-neutral" style="font-family:var(--font-mono);">QUESTION ${qNumPad} // ${qTotPad}</span>
+          <strong id="liveTimerText" style="font-family:var(--font-mono); font-size:1.35rem; color:var(--gold); min-width:44px; text-align:right;">${st.questionDurationSec || 25}s</strong>
+          ${!isFullscreenActive() ? `<button class="btn-tier-2 btn-tier-sm" onclick="enterTestFullscreen()" title="Enter Fullscreen Test Mode">FULLSCREEN</button>` : ''}
+          <button class="btn-tier-3" onclick="cleanupRunner()">EXIT</button>
         </div>
       </div>
 
       <div class="runner-body">
-        <div class="aaa-match-progress-segments">
-          ${Array.from({ length: st.totalQuestions || 1 }).map((_, idx) => `
-            <span class="aaa-prog-seg ${idx < st.currentQuestionIndex ? 'is-done' : idx === st.currentQuestionIndex ? 'is-current' : ''}"></span>
-          `).join('')}
-        </div>
-        <div class="aaa-shrinking-timer-track"><div id="liveTimerBar" class="aaa-shrinking-timer-fill"></div></div>
-
-        ${isRevealed ? `
-          <div class="game-card" style="background:${R.myGrade.lastQuestionCorrect ? 'var(--emerald-soft)' : 'var(--crimson-soft)'}; border-color:${R.myGrade.lastQuestionCorrect ? 'var(--emerald)' : 'var(--crimson)'}; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
-            <div>
-              <strong style="font-size:1.15rem;">${R.myGrade.lastQuestionCorrect ? `✓ ROUND CLEARED! +${R.myGrade.lastPointsDelta || 1000} PTS` : isAnswered ? '✕ INCORRECT CHOICE' : '⏱ TIME EXPIRED'}</strong>
-              ${st.revealedExplanation ? `<div style="font-size:0.88rem; margin-top:4px; color:var(--text-main);">${E.renderMathHtml(st.revealedExplanation)}</div>` : ''}
-            </div>
-            ${R.isSimulated ? `<button class="btn-aaa btn-aaa-gold" onclick="advanceSimulatedLiveDemo('next')">${st.currentQuestionIndex+1>=st.totalQuestions?'🏆 VIEW VICTORY PODIUM':'NEXT ROUND →'}</button>` : ''}
-          </div>` : ''}
-
-        <div class="game-card" style="padding:26px;">
-          <div style="font-size:1.25rem; font-weight:700; line-height:1.55;">${E.renderMathHtml(q?.stemMd || 'Waiting for next round...')}</div>
-          ${E.sanitizeImageDataUrl(q?.cropDataUrl) ? `<img src="${E.sanitizeImageDataUrl(q.cropDataUrl)}" class="crop-thumb" style="margin-top:14px;" alt="Question visual">` : ''}
-        </div>
-
-        ${q?.type === 'multi_mcq' ? `
-          <div class="arena-tiles-grid">
-            ${opts.map((o, idx) => {
-              const sel = Boolean(R.multiLiveSelection?.has(o.id));
-              const corrIds = st.revealedAnswerKey?.correctOptionIds || [];
-              let stateCls = sel ? 'selected' : '';
-              if (isRevealed) {
-                if (corrIds.includes(o.id)) stateCls = 'is-correct';
-                else if (sel) stateCls = 'is-wrong';
-                else stateCls = 'is-dimmed';
-              }
-              return `<button type="button" class="arena-tile ${stateCls}" ${isRevealed || isAnswered ? 'disabled' : ''} onclick="toggleLiveMultiChoice('${E.escapeAttr(o.id)}')">
-                <span class="arena-key-badge">${sel ? '✓' : (KEY_LETTERS[idx] || idx + 1)}</span>
-                <span style="flex:1;">${E.renderMathHtml(o.textMd, true)}</span>
-              </button>`;
-            }).join('')}
+        <div class="arena-centered-wrap">
+          <div class="aaa-match-progress-segments">
+            ${Array.from({ length: st.totalQuestions || 1 }).map((_, idx) => `
+              <span class="aaa-prog-seg ${idx < st.currentQuestionIndex ? 'is-done' : idx === st.currentQuestionIndex ? 'is-current' : ''}"></span>
+            `).join('')}
           </div>
-          ${!isRevealed && !isAnswered ? `<button class="btn-aaa btn-aaa-emerald" onclick="selectLiveTileAnswer('multi')">✓ LOCK IN SELECTION</button>` : ''}
-        ` : (q?.type === 'numeric' || q?.type === 'short_answer') ? `
-          <div class="game-card" style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
-            ${q.type === 'numeric'
-              ? `<input id="liveNumInput" type="number" step="any" class="arcade-input" style="flex:1 1 200px;" placeholder="Enter numeric answer...">`
-              : `<input id="liveShortInput" type="text" class="arcade-input" style="flex:1 1 200px;" placeholder="Type your answer...">`}
-            <button class="btn-aaa btn-aaa-emerald" ${isRevealed || isAnswered ? 'disabled' : ''} onclick="selectLiveTileAnswer('text')">🚀 SUBMIT</button>
+          <div class="aaa-shrinking-timer-track"><div id="liveTimerBar" class="aaa-shrinking-timer-fill"></div></div>
+
+          ${isRevealed ? `
+            <div class="game-card" style="background:${R.myGrade.lastQuestionCorrect ? 'var(--emerald-soft)' : 'var(--crimson-soft)'}; border-color:${R.myGrade.lastQuestionCorrect ? 'var(--emerald)' : 'var(--crimson)'}; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+              <div>
+                <strong style="font-size:1.1rem;">${R.myGrade.lastQuestionCorrect ? `CORRECT +${R.myGrade.lastPointsDelta || 1000} PTS` : isAnswered ? 'INCORRECT CHOICE' : 'TIME EXPIRED'}</strong>
+                ${st.revealedExplanation ? `<div style="font-size:0.88rem; margin-top:4px; color:var(--text-main);">${E.renderMathHtml(st.revealedExplanation)}</div>` : ''}
+              </div>
+              ${R.isSimulated ? `<button class="btn-tier-1 btn-tier-sm" onclick="advanceSimulatedLiveDemo('next')">${st.currentQuestionIndex+1>=st.totalQuestions?'VIEW PODIUM':'NEXT ROUND'}</button>` : ''}
+            </div>` : ''}
+
+          <div class="game-card" style="padding:32px;">
+            <div class="field-label" style="margin-bottom:10px; font-family:var(--font-mono);">QUESTION ${qNumPad} // ${qTotPad}</div>
+            <div style="font-size:1.25rem; font-weight:600; line-height:1.55;">${E.renderMathHtml(q?.stemMd || 'Waiting for next round...')}</div>
+            ${E.sanitizeImageDataUrl(q?.cropDataUrl) ? `<img src="${E.sanitizeImageDataUrl(q.cropDataUrl)}" class="crop-thumb" style="margin-top:14px;" alt="Question visual">` : ''}
           </div>
-          ${isRevealed && st.revealedAnswerKey ? `<div class="game-card"><strong>Accepted Answer:</strong> ${E.escapeHtml(root.formatAnswerKeySummary({ answerKey: st.revealedAnswerKey }))}</div>` : ''}
-        ` : `
-          <div class="arena-tiles-grid">
-            ${opts.map((o, idx) => {
-              const selected = R.selectedChoice === o.id;
-              const correctId = st.revealedAnswerKey?.correctOptionId ?? st.revealedAnswerKey?.correctBoolean;
-              let stateCls = '';
-              if (isRevealed) {
-                if (o.id === correctId) stateCls = 'is-correct';
-                else if (selected) stateCls = 'is-wrong';
-                else stateCls = 'is-dimmed';
-              } else if (selected) stateCls = 'selected';
-              return `
-                <button type="button" class="arena-tile ${stateCls}" ${isRevealed || isAnswered ? 'disabled' : ''} onclick="selectLiveTileAnswer(${typeof o.id === 'boolean' ? o.id : `'${E.escapeAttr(o.id)}'`})">
-                  <span class="arena-key-badge">${KEY_LETTERS[idx] || idx + 1}</span>
+
+          ${q?.type === 'multi_mcq' ? `
+            <div class="arena-tiles-grid">
+              ${opts.map((o, idx) => {
+                const sel = Boolean(R.multiLiveSelection?.has(o.id));
+                const corrIds = st.revealedAnswerKey?.correctOptionIds || [];
+                let stateCls = sel ? 'selected' : '';
+                if (isRevealed) {
+                  if (corrIds.includes(o.id)) stateCls = 'is-correct';
+                  else if (sel) stateCls = 'is-wrong';
+                  else stateCls = 'is-dimmed';
+                }
+                return `<button type="button" class="arena-tile ${stateCls}" ${isRevealed || isAnswered ? 'disabled' : ''} onclick="toggleLiveMultiChoice('${E.escapeAttr(o.id)}')">
+                  <span class="arena-key-badge">${sel ? 'OK' : (KEY_LETTERS[idx] || idx + 1)}</span>
                   <span style="flex:1;">${E.renderMathHtml(o.textMd, true)}</span>
                 </button>`;
-            }).join('')}
-          </div>
-        `}
+              }).join('')}
+            </div>
+            ${!isRevealed && !isAnswered ? `<button class="btn-tier-1" style="align-self:flex-end;" onclick="selectLiveTileAnswer('multi')">LOCK ANSWER</button>` : ''}
+          ` : (q?.type === 'numeric' || q?.type === 'short_answer') ? `
+            <div class="game-card" style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
+              ${q.type === 'numeric'
+                ? `<input id="liveNumInput" type="number" step="any" class="arcade-input" style="flex:1 1 200px;" placeholder="Enter numeric answer...">`
+                : `<input id="liveShortInput" type="text" class="arcade-input" style="flex:1 1 200px;" placeholder="Type your answer...">`}
+              <button class="btn-tier-1" ${isRevealed || isAnswered ? 'disabled' : ''} onclick="selectLiveTileAnswer('text')">LOCK ANSWER</button>
+            </div>
+            ${isRevealed && st.revealedAnswerKey ? `<div class="game-card"><strong>Accepted Answer:</strong> ${E.escapeHtml(root.formatAnswerKeySummary({ answerKey: st.revealedAnswerKey }))}</div>` : ''}
+          ` : `
+            <div class="arena-tiles-grid">
+              ${opts.map((o, idx) => {
+                const selected = R.selectedChoice === o.id;
+                const correctId = st.revealedAnswerKey?.correctOptionId ?? st.revealedAnswerKey?.correctBoolean;
+                let stateCls = '';
+                if (isRevealed) {
+                  if (o.id === correctId) stateCls = 'is-correct';
+                  else if (selected) stateCls = 'is-wrong';
+                  else stateCls = 'is-dimmed';
+                } else if (selected) stateCls = 'selected';
+                return `
+                  <button type="button" class="arena-tile ${stateCls}" ${isRevealed || isAnswered ? 'disabled' : ''} onclick="selectLiveTileAnswer(${typeof o.id === 'boolean' ? o.id : `'${E.escapeAttr(o.id)}'`})">
+                    <span class="arena-key-badge">${KEY_LETTERS[idx] || idx + 1}</span>
+                    <span style="flex:1;">${E.renderMathHtml(o.textMd, true)}</span>
+                  </button>`;
+              }).join('')}
+            </div>
+          `}
+        </div>
       </div>`;
     updateLiveRunnerTimerDom();
   }

@@ -19,10 +19,10 @@
   <meta property="og:description" content="Create, customize avatars, launch squad lobbies, and compete in real-time multiplayer quizzes.">
   <meta property="og:image" content="https://github.com/coder-2419.png">
 
-  <!-- Clean Geometric UI & Display Fonts: Plus Jakarta Sans + Inter + JetBrains Mono + Lexend -->
+  <!-- Tactical Broadcast Fonts: Barlow Condensed + Inter + JetBrains Mono + Lexend -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@600;700&family=Lexend:wght@400;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@700;800&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@500;700&family=Lexend:wght@400;600&display=swap" rel="stylesheet">
 
   <!-- KaTeX Math Rendering -->
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" crossorigin="anonymous">
@@ -39,12 +39,13 @@
   <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore-compat.js"></script>
 
-  <link rel="stylesheet" href="styles.css?v=3">
+  <link rel="stylesheet" href="theme.css?v=4">
+  <link rel="stylesheet" href="styles.css?v=4">
   <link rel="manifest" href="manifest.json">
   <link rel="icon" type="image/svg+xml" href="icon.svg">
-  <meta name="theme-color" content="#F5F7FB">
+  <meta name="theme-color" content="#0E0E10">
 </head>
-<body class="studio-daylight">
+<body>
 
   <!-- AAA Boot / Loading Page (triggers immediately on site open) -->
   <div id="aaaBootLoader" class="aaa-boot-loader" role="status" aria-live="polite" aria-label="Loading QuizPilot">
@@ -76,8 +77,13 @@
     }, 3400);
   </script>
 
-  <!-- Dynamic Radial Ambient Spotlight (shifts to match active mode or equipped player aura) -->
-  <div id="aaaAmbientSpotlight" class="aaa-ambient-spotlight" aria-hidden="true"></div>
+  <!-- Continuous Matte Studio Stage Environment -->
+  <div class="studio-stage-env" aria-hidden="true">
+    <div class="studio-drafting-grid"></div>
+    <div class="studio-spotlight-cone"></div>
+    <div class="studio-perspective-floor"></div>
+    <div class="studio-vignette"></div>
+  </div>
 
   <!-- Faint SVG Film Grain Overlay (opacity: 0.03) -->
   <svg class="aaa-film-grain" aria-hidden="true" width="100%" height="100%">
@@ -100,28 +106,29 @@
         </button>
         <div class="brand-logo" onclick="switchTab('studio')" role="button" tabindex="0">
           <div class="brand-badge-3d" aria-hidden="true">
-            <svg viewBox="0 0 32 32" width="22" height="22" fill="none">
-              <polygon points="16,2 29,9.5 29,22.5 16,30 3,22.5 3,9.5" stroke="#F8FAFC" stroke-width="2.2" fill="rgba(245,158,11,0.12)"/>
-              <path d="M11 16.5L14.5 20L21.5 12" stroke="#F59E0B" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+            <svg viewBox="0 0 32 32" width="18" height="18" fill="none">
+              <polygon points="4,4 28,4 28,22 22,28 4,28" stroke="#ECE8E1" stroke-width="2.2"/>
+              <path d="M11 16.5L14.5 20L21.5 12" stroke="#FF4655" stroke-width="2.6" stroke-linecap="square"/>
             </svg>
           </div>
           <div class="brand-text">
             <span class="brand-title">QUIZPILOT</span>
-            <span class="brand-sub">QUIZ &amp; EXAM PLATFORM</span>
+            <span class="brand-sub">QUIZ &amp; EXAM STUDIO</span>
           </div>
         </div>
+        <span id="hudRoomPill" class="game-pill pill-live" style="display:none;">ROOM LIVE</span>
       </div>
 
-      <!-- Desktop Client Tabs with Sliding Active Indicator -->
+      <!-- Zone A Center: Flat Client Tabs with 2px Active Indicator -->
       <nav class="top-game-nav" id="topGameNav" aria-label="Client Navigation">
         <span class="top-nav-indicator" id="topNavIndicator" aria-hidden="true"></span>
-        <button class="top-nav-pill active" id="top-nav-play" onclick="switchTab('studio')">Home</button>
-        <button class="top-nav-pill" id="top-nav-locker" onclick="switchTab('locker')">Avatar Locker</button>
-        <button class="top-nav-pill" id="top-nav-leaderboard" onclick="switchTab('leaderboard')">Leaderboard</button>
-        <button class="top-nav-pill" id="top-nav-creator" onclick="navigateTo('quizzes','builder')">Quiz Studio</button>
+        <button class="top-nav-pill active" id="top-nav-play" onclick="switchTab('studio')">PLAY</button>
+        <button class="top-nav-pill" id="top-nav-locker" onclick="switchTab('locker')">LOCKER</button>
+        <button class="top-nav-pill" id="top-nav-leaderboard" onclick="switchTab('leaderboard')">LEADERBOARD</button>
+        <button class="top-nav-pill" id="top-nav-creator" onclick="navigateTo('quizzes','builder')">STUDIO</button>
       </nav>
 
-      <!-- Right Player Identity Plate -->
+      <!-- Zone A Right: Compact Identity Module & Quiet Utilities -->
       <div class="hud-controls">
         <div class="player-identity-plate" title="Open Avatar Locker or Player Card">
           <button type="button" class="identity-avatar-btn" id="hudAvatarPortrait" onclick="switchTab('locker')" aria-label="Customize Avatar"></button>
@@ -135,17 +142,12 @@
               <span id="hudXpVal" class="identity-xp-label">0 XP</span>
             </div>
           </div>
-          <span class="identity-streak-pill" id="hudStreakPill" title="Current Best Streak">🔥 <span id="hudStreakVal">0</span></span>
         </div>
 
-        <button type="button" class="icon-circle-btn" id="themeToggleBtn" onclick="toggleStudioTheme()" title="Switch Light / Dark Theme" aria-label="Switch Theme">
-          <span id="themeToggleIcon">🌙</span>
-        </button>
         <button type="button" class="icon-circle-btn" id="soundToggleBtn" onclick="toggleSoundFx()" title="Mute / Unmute Audio" aria-label="Toggle Sound Effects">
           <span id="soundToggleIcon">🔊</span>
         </button>
-        <button type="button" class="btn-aaa btn-aaa-gold btn-sm-aaa" onclick="openQuickJoinModal()">PIN</button>
-        <button type="button" class="btn-aaa btn-aaa-glass btn-sm-aaa" id="headerAuthBtn" onclick="openModal('authModal')">SIGN IN</button>
+        <button type="button" class="btn-tier-3" id="headerAuthBtn" onclick="openModal('authModal')">SIGN IN</button>
       </div>
     </div>
   </header>
@@ -238,29 +240,29 @@
   <!-- Mobile Bottom Tactical Dock -->
   <nav class="bottom-nav" aria-label="Mobile Navigation">
     <button class="nav-btn active" id="nav-studio" onclick="switchTab('studio')">
-      <span class="nav-icon" aria-hidden="true">🎮</span>
+      <span class="nav-icon" aria-hidden="true">▸</span>
       <span>PLAY</span>
     </button>
     <button class="nav-btn" id="nav-locker" onclick="switchTab('locker')">
-      <span class="nav-icon" aria-hidden="true">🛡️</span>
+      <span class="nav-icon" aria-hidden="true">◈</span>
       <span>LOCKER</span>
     </button>
     <button class="nav-btn" id="nav-leaderboard" onclick="switchTab('leaderboard')">
-      <span class="nav-icon" aria-hidden="true">🏆</span>
+      <span class="nav-icon" aria-hidden="true">▲</span>
       <span>RANKS</span>
     </button>
     <button class="nav-btn" id="nav-quizzes" onclick="navigateTo('quizzes','builder')">
-      <span class="nav-icon" aria-hidden="true">⚡</span>
+      <span class="nav-icon" aria-hidden="true">⊞</span>
       <span>STUDIO</span>
     </button>
   </nav>
 
-  <script src="soundEngine.js?v=3"></script>
-  <script src="avatar.js?v=3"></script>
-  <script src="parser.js?v=3"></script>
-  <script src="ai-studio.js?v=3"></script>
-  <script src="firebase-sync.js?v=3"></script>
-  <script src="script.js?v=3"></script>
-  <script src="arena-runner.js?v=3"></script>
+  <script src="soundEngine.js?v=4"></script>
+  <script src="avatar.js?v=4"></script>
+  <script src="parser.js?v=4"></script>
+  <script src="ai-studio.js?v=4"></script>
+  <script src="firebase-sync.js?v=4"></script>
+  <script src="script.js?v=4"></script>
+  <script src="arena-runner.js?v=4"></script>
 </body>
 </html>

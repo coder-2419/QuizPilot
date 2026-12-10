@@ -24,36 +24,36 @@
   ];
 
   const HAIR_COLORS = [
-    { id: 'obsidian', name: 'Obsidian', hex: '#181A24' },
+    { id: 'obsidian', name: 'Charcoal', hex: '#18181B' },
     { id: 'espresso', name: 'Espresso', hex: '#3D271E' },
-    { id: 'copper', name: 'Copper', hex: '#B45309' },
-    { id: 'gold', name: 'Solar Gold', hex: '#F59E0B' },
-    { id: 'platinum', name: 'Platinum', hex: '#E2E8F0' },
-    { id: 'cyan', name: 'Cryo Cyan', hex: '#38BDF8' },
-    { id: 'crimson', name: 'Crimson', hex: '#F43F5E' },
-    { id: 'violet', name: 'Void Violet', hex: '#A855F7' }
+    { id: 'copper', name: 'Bronze', hex: '#B45309' },
+    { id: 'gold', name: 'Muted Brass', hex: '#D4A72C' },
+    { id: 'platinum', name: 'Warm Bone', hex: '#ECE8E1' },
+    { id: 'cyan', name: 'Steel Slate', hex: '#71717A' },
+    { id: 'crimson', name: 'Signal Red', hex: '#FF4655' },
+    { id: 'violet', name: 'Tactical Olive', hex: '#3D4A3A' }
   ];
 
   const OUTFIT_PRIMARIES = [
-    { id: 'slate', name: 'Tactical Slate', hex: '#1E2536' },
-    { id: 'carbon', name: 'Carbon Black', hex: '#11131B' },
-    { id: 'cobalt', name: 'Cobalt Navy', hex: '#1D3557' },
-    { id: 'crimson', name: 'Apex Red', hex: '#881337' },
-    { id: 'emerald', name: 'Bio Olive', hex: '#064E3B' },
-    { id: 'violet', name: 'Phantom Plum', hex: '#3B0764' },
-    { id: 'steel', name: 'Titan Silver', hex: '#475569' },
-    { id: 'ivory', name: 'Orbital White', hex: '#CBD5E1' }
+    { id: 'slate', name: 'Matte Black', hex: '#18181B' },
+    { id: 'carbon', name: 'Void Charcoal', hex: '#111114' },
+    { id: 'cobalt', name: 'Tactical Navy', hex: '#1D3557' },
+    { id: 'crimson', name: 'Broadcast Red', hex: '#7F1D1D' },
+    { id: 'emerald', name: 'Field Olive', hex: '#3D4A3A' },
+    { id: 'violet', name: 'Ochre Tan', hex: '#78350F' },
+    { id: 'steel', name: 'Gunmetal', hex: '#3F3F46' },
+    { id: 'ivory', name: 'Studio Bone', hex: '#ECE8E1' }
   ];
 
   const OUTFIT_ACCENTS = [
-    { id: 'gold', name: 'Championship Gold', hex: '#F59E0B' },
-    { id: 'white', name: 'Studio White', hex: '#F8FAFC' },
-    { id: 'cyan', name: 'Cryo Cyan', hex: '#22D3EE' },
-    { id: 'crimson', name: 'Signal Crimson', hex: '#F43F5E' },
-    { id: 'emerald', name: 'Reactor Green', hex: '#10B981' },
-    { id: 'violet', name: 'Psionic Violet', hex: '#A855F7' },
-    { id: 'amber', name: 'Tactical Orange', hex: '#FB923C' },
-    { id: 'rose', name: 'Neon Magenta', hex: '#EC4899' }
+    { id: 'gold', name: 'Muted Brass', hex: '#D4A72C' },
+    { id: 'white', name: 'Studio Bone', hex: '#ECE8E1' },
+    { id: 'cyan', name: 'Steel Grey', hex: '#A1A1AA' },
+    { id: 'crimson', name: 'Signal Red', hex: '#FF4655' },
+    { id: 'emerald', name: 'Tactical Green', hex: '#22C55E' },
+    { id: 'violet', name: 'Field Olive', hex: '#4D5D48' },
+    { id: 'amber', name: 'Amber Ochre', hex: '#B45309' },
+    { id: 'rose', name: 'Crimson Trim', hex: '#EF4444' }
   ];
 
   const HEAD_STYLES = [
@@ -103,24 +103,24 @@
   ];
 
   const BACKDROP_AURAS = [
-    { id: 'cryo_cyan', name: 'Cryo Cyan', hex: '#06B6D4', rgb: '6, 182, 212', rarity: 'RARE' },
-    { id: 'solar_gold', name: 'Solar Gold', hex: '#F59E0B', rgb: '245, 158, 11', rarity: 'LEGENDARY' },
-    { id: 'crimson_apex', name: 'Apex Crimson', hex: '#F43F5E', rgb: '244, 63, 94', rarity: 'EPIC' },
-    { id: 'emerald_surge', name: 'Emerald Surge', hex: '#10B981', rgb: '16, 185, 129', rarity: 'RARE' },
-    { id: 'void_violet', name: 'Void Violet', hex: '#8B5CF6', rgb: '139, 92, 246', rarity: 'EPIC' },
-    { id: 'obsidian_pulse', name: 'Studio Titanium', hex: '#F8FAFC', rgb: '226, 232, 240', rarity: 'COMMON' }
+    { id: 'obsidian_pulse', name: 'Studio Bone', hex: '#ECE8E1', rgb: '236, 232, 225', rarity: 'COMMON' },
+    { id: 'solar_gold', name: 'Muted Brass', hex: '#D4A72C', rgb: '212, 167, 44', rarity: 'LEGENDARY' },
+    { id: 'crimson_apex', name: 'Signal Red', hex: '#FF4655', rgb: '255, 70, 85', rarity: 'EPIC' },
+    { id: 'emerald_surge', name: 'Tactical Green', hex: '#22C55E', rgb: '34, 197, 94', rarity: 'RARE' },
+    { id: 'cryo_cyan', name: 'Steel Slate', hex: '#A1A1AA', rgb: '161, 161, 170', rarity: 'RARE' },
+    { id: 'void_violet', name: 'Field Olive', hex: '#65785E', rgb: '101, 120, 94', rarity: 'EPIC' }
   ];
 
   const DEFAULT_AVATAR_CONFIG = {
     skinTone: 'sand',
     headStyle: 'tactical_fade',
-    hairColor: '#181A24',
+    hairColor: '#18181B',
     faceStyle: 'focused',
     outfitStyle: 'techwear_jacket',
-    outfitPrimary: '#1E2536',
-    outfitAccent: '#F59E0B',
+    outfitPrimary: '#18181B',
+    outfitAccent: '#FF4655',
     backGear: 'none',
-    backdropAura: 'cryo_cyan'
+    backdropAura: 'obsidian_pulse'
   };
 
   function safeHex(val, fallback) {
@@ -615,10 +615,10 @@
   }
 
   const RARITY_LIST = {
-    COMMON: '#94A3B8',
-    RARE: '#38BDF8',
-    EPIC: '#A855F7',
-    LEGENDARY: '#F59E0B'
+    COMMON: '#71717A',
+    RARE: '#ECE8E1',
+    EPIC: '#FF4655',
+    LEGENDARY: '#D4A72C'
   };
 
   function getMiniPreviewTileHtml(tab, item, draft) {
@@ -676,20 +676,16 @@
           </div>
 
           <div class="aaa-hologram-showcase">
-            <div class="aaa-hologram-beam"></div>
             <div class="aaa-locker-avatar-mount">
               ${renderAvatarHtml(draft, { mode: 'full', animate: true })}
             </div>
-            <div class="aaa-hex-pedestal" aria-hidden="true">
-              <div class="aaa-hex-ring"></div>
-              <div class="aaa-hex-core"></div>
-            </div>
+            <div class="tb-studio-disc" aria-hidden="true"></div>
           </div>
 
           <div class="aaa-locker-stage-actions">
-            <button type="button" class="btn-aaa btn-aaa-ghost" data-locker-action="randomize">🎲 Randomize</button>
-            <button type="button" class="btn-aaa btn-aaa-gold" data-locker-action="save">✓ Save Loadout</button>
-            ${isModal ? `<button type="button" class="btn-aaa btn-aaa-ghost" data-locker-action="close">Return to Lobby</button>` : ''}
+            <button type="button" class="btn-tier-2" data-locker-action="randomize">RANDOMIZE</button>
+            <button type="button" class="btn-tier-1" data-locker-action="save">SAVE LOADOUT</button>
+            ${isModal ? `<button type="button" class="btn-tier-3" data-locker-action="close">RETURN TO LOBBY</button>` : ''}
           </div>
         </div>
 
@@ -753,7 +749,7 @@
                   <div class="aaa-aura-grid">
                     ${BACKDROP_AURAS.map(a => `
                       <button type="button" class="aaa-aura-tile ${draft.backdropAura === a.id ? 'active' : ''}" data-locker-prop="backdropAura" data-locker-val="${a.id}" style="--tile-rarity:${RARITY_LIST[a.rarity]};">
-                        <span class="aaa-aura-dot" style="background:${a.hex}; box-shadow:0 0 12px ${a.hex};"></span>
+                        <span class="aaa-aura-dot" style="background:${a.hex};"></span>
                         <span>${a.name}</span>
                       </button>
                     `).join('')}

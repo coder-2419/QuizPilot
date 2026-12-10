@@ -1,0 +1,336 @@
+/* ==========================================================================
+   QuizPilot — Tactical Broadcast Design System (theme.css)
+   Inspired by Valorant, THE FINALS & Arc Raiders
+   Strict 8px Grid · Matte Warm-Charcoal Void · Sharp 2px-4px Geometry
+   ========================================================================== */
+
+:root {
+  color-scheme: dark;
+
+  /* Core Void & Structural Panels */
+  --void: #0E0E10;
+  --panel-base: #161619;
+  --panel-elevated: #1F1F23;
+  --panel-inset: #111114;
+
+  /* Hairlines & Focus */
+  --line-subtle: #2A2A2F;
+  --line-hover: #52525B;
+  --line-active: #ECE8E1;
+
+  /* Typography & Contrast */
+  --bone: #ECE8E1;
+  --bone-ink: #0E0E10;
+  --text-main: #ECE8E1;
+  --text-sub: #A1A1AA;
+  --text-muted: #71717A;
+
+  /* Broadcast Signal & Semantic States */
+  --signal: #FF4655;
+  --signal-hover: #FF5C6A;
+  --ready-green: #22C55E;
+  --wrong-red: #EF4444;
+  --brass: #D4A72C;
+  --silver: #A1A1AA;
+  --bronze: #B45309;
+
+  /* Backward-compatible variable aliases mapped strictly to Tactical Broadcast */
+  --bg-canvas: var(--void);
+  --bg-surface: var(--panel-base);
+  --bg-surface-solid: var(--panel-base);
+  --bg-elevated: var(--panel-elevated);
+  --bg-inset: var(--panel-inset);
+  --glass-border: 1px solid var(--line-subtle);
+  --glass-border-strong: 1px solid var(--line-hover);
+  --focus-white: var(--bone);
+  --gold: var(--brass);
+  --gold-soft: rgba(212, 167, 44, 0.14);
+  --emerald: var(--ready-green);
+  --emerald-soft: rgba(34, 197, 94, 0.14);
+  --crimson: var(--wrong-red);
+  --crimson-soft: rgba(239, 68, 68, 0.14);
+  --indigo: var(--bone);
+  --indigo-soft: rgba(236, 232, 225, 0.08);
+  --amber-soft: rgba(212, 167, 44, 0.14);
+  --amber-text: var(--brass);
+
+  --header-height: 60px;
+  --radius-xs: 2px;
+  --radius-sm: 4px;
+  --chamfer-md: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 10px 100%, 0 calc(100% - 10px));
+
+  --font-display: 'Barlow Condensed', system-ui, sans-serif;
+  --font-body: 'Inter', system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+*::-webkit-scrollbar { display: none; width: 0; height: 0; }
+
+html, body {
+  min-height: 100%;
+  background: var(--void);
+  color: var(--text-main);
+  font-family: var(--font-body);
+  font-variant-numeric: tabular-nums;
+  overflow-x: hidden;
+  -webkit-font-smoothing: antialiased;
+}
+
+body.readable-font, body.readable-font * {
+  font-family: 'Lexend', var(--font-body) !important;
+}
+body.scroll-locked { overflow: hidden; }
+
+h1, h2, h3, .tb-display {
+  font-family: var(--font-display);
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  line-height: 1.02;
+}
+
+.tb-mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+:focus-visible {
+  outline: 2px solid var(--bone);
+  outline-offset: 2px;
+}
+
+/* ==========================================================================
+   CONTINUOUS MATTE STUDIO STAGE ENVIRONMENT
+   ========================================================================== */
+.studio-stage-env {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  background: var(--void);
+  overflow: hidden;
+}
+
+.studio-drafting-grid {
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.025) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.025) 1px, transparent 1px);
+  background-size: 48px 48px;
+}
+
+.studio-spotlight-cone {
+  position: absolute;
+  top: -120px;
+  left: 42%;
+  transform: translateX(-50%);
+  width: min(920px, 100vw);
+  height: 760px;
+  background: radial-gradient(ellipse 52% 62% at 50% 18%, rgba(236, 232, 225, 0.075), rgba(255, 255, 255, 0.015) 55%, transparent 78%);
+}
+
+.studio-perspective-floor {
+  position: absolute;
+  left: -12%;
+  right: -12%;
+  bottom: -40px;
+  height: 280px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  background:
+    linear-gradient(to right, rgba(255, 255, 255, 0.035) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.035) 1px, transparent 1px),
+    linear-gradient(180deg, rgba(22, 22, 25, 0.45), rgba(14, 14, 16, 0.96));
+  background-size: 64px 64px, 64px 64px, 100% 100%;
+  transform: perspective(640px) rotateX(62deg);
+  transform-origin: center bottom;
+}
+
+.studio-vignette {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle at 50% 45%, transparent 52%, rgba(0, 0, 0, 0.58) 100%);
+}
+
+.aaa-film-grain {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  pointer-events: none;
+  z-index: 9000;
+  opacity: 0.025;
+}
+
+/* Corner Bracket Reticles (+) */
+.tb-frame {
+  position: relative;
+  background: var(--panel-base);
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius-xs);
+}
+.tb-frame::before, .tb-frame::after {
+  content: '+';
+  position: absolute;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  line-height: 1;
+  color: var(--text-muted);
+  pointer-events: none;
+}
+.tb-frame::before { top: 4px; left: 6px; }
+.tb-frame::after { bottom: 4px; right: 6px; }
+
+/* ==========================================================================
+   3-TIER BUTTON HIERARCHY
+   ========================================================================== */
+.btn-tier-1, .btn-aaa-gold, .btn-arcade-gold {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 48px;
+  padding: 0 24px;
+  border: none;
+  border-radius: var(--radius-xs);
+  clip-path: var(--chamfer-md);
+  background: var(--signal);
+  color: #FFFFFF;
+  font-family: var(--font-display);
+  font-size: 1.1rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: background-color 0.12s ease, transform 0.08s ease;
+}
+.btn-tier-1:hover:not(:disabled), .btn-aaa-gold:hover:not(:disabled), .btn-arcade-gold:hover:not(:disabled) {
+  background: var(--signal-hover);
+}
+.btn-tier-1:active:not(:disabled), .btn-aaa-gold:active:not(:disabled), .btn-arcade-gold:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.btn-tier-1-bone, .btn-aaa-primary, .btn-arcade-indigo {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 44px;
+  padding: 0 20px;
+  border: 1px solid var(--bone);
+  border-radius: var(--radius-xs);
+  clip-path: var(--chamfer-md);
+  background: var(--bone);
+  color: var(--bone-ink);
+  font-family: var(--font-display);
+  font-size: 1.02rem;
+  font-weight: 800;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: background-color 0.12s ease, transform 0.08s ease;
+}
+.btn-tier-1-bone:hover:not(:disabled), .btn-aaa-primary:hover:not(:disabled), .btn-arcade-indigo:hover:not(:disabled) {
+  background: #FFFFFF;
+}
+.btn-tier-1-bone:active:not(:disabled), .btn-aaa-primary:active:not(:disabled), .btn-arcade-indigo:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.btn-tier-2, .btn-aaa, .btn-arcade, .btn-aaa-ghost, .btn-arcade-surface {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 16px;
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius-xs);
+  background: #1C1C1F;
+  color: var(--bone);
+  font-family: var(--font-display);
+  font-size: 0.96rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease, transform 0.08s ease;
+}
+.btn-tier-2:hover:not(:disabled), .btn-aaa:hover:not(:disabled), .btn-arcade:hover:not(:disabled), .btn-aaa-ghost:hover:not(:disabled), .btn-arcade-surface:hover:not(:disabled) {
+  border-color: #63636B;
+  background: var(--panel-elevated);
+}
+.btn-tier-2:active:not(:disabled), .btn-aaa:active:not(:disabled), .btn-arcade:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.btn-aaa-emerald, .btn-arcade-emerald {
+  background: var(--ready-green);
+  border: 1px solid var(--ready-green);
+  color: var(--bone-ink);
+  font-family: var(--font-display);
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  border-radius: var(--radius-xs);
+  min-height: 40px;
+  padding: 0 16px;
+  cursor: pointer;
+}
+.btn-aaa-crimson, .btn-arcade-crimson {
+  background: var(--wrong-red);
+  border: 1px solid var(--wrong-red);
+  color: #FFFFFF;
+  font-family: var(--font-display);
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  border-radius: var(--radius-xs);
+  min-height: 40px;
+  padding: 0 16px;
+  cursor: pointer;
+}
+
+.btn-tier-3 {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-sub);
+  font-family: var(--font-display);
+  font-size: 0.88rem;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: color 0.12s ease, border-color 0.12s ease, background-color 0.12s ease;
+}
+.btn-tier-3:hover {
+  color: var(--bone);
+  border-color: var(--line-subtle);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.btn-sm-aaa, .btn-sm-arcade {
+  height: auto;
+  min-height: 34px;
+  padding: 0 12px;
+  font-size: 0.86rem;
+}
+
+.btn-aaa:disabled, .btn-arcade:disabled, .btn-tier-1:disabled, .btn-tier-2:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}

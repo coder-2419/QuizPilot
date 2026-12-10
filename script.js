@@ -90,12 +90,12 @@
       if (!overlay) return resolve(kind === 'confirm' ? false : true);
       overlay.innerHTML = `
         <div class="app-prompt-card ${danger ? 'is-danger' : ''}" role="dialog" aria-modal="true">
-          <div class="app-prompt-icon" aria-hidden="true">${danger ? '⚠️' : kind === 'confirm' ? '⚡' : '💡'}</div>
-          <h2 style="font-size:1.2rem; margin-bottom:8px;">${E.escapeHtml(title)}</h2>
-          <p style="font-size:0.94rem; color:var(--text-sub); line-height:1.55; margin-bottom:20px;">${E.escapeHtml(message)}</p>
+          <div class="app-prompt-icon" aria-hidden="true">${danger ? '!' : kind === 'confirm' ? '?' : 'i'}</div>
+          <h2 style="font-size:1.25rem; margin-bottom:8px;">${E.escapeHtml(title)}</h2>
+          <p style="font-size:0.9rem; color:var(--text-sub); line-height:1.55; margin-bottom:20px;">${E.escapeHtml(message)}</p>
           <div style="display:flex; justify-content:flex-end; gap:10px;">
-            ${kind === 'confirm' ? `<button type="button" class="btn-arcade btn-arcade-surface btn-sm-arcade" id="qpPromptCancel">${E.escapeHtml(cancelText)}</button>` : ''}
-            <button type="button" class="btn-arcade ${danger ? 'btn-arcade-crimson' : 'btn-arcade-indigo'} btn-sm-arcade" id="qpPromptOk">${E.escapeHtml(confirmText)}</button>
+            ${kind === 'confirm' ? `<button type="button" class="btn-tier-2 btn-tier-sm" id="qpPromptCancel">${E.escapeHtml(cancelText)}</button>` : ''}
+            <button type="button" class="btn-tier-1 btn-tier-sm" id="qpPromptOk">${E.escapeHtml(confirmText)}</button>
           </div>
         </div>`;
       overlay.classList.add('active');
@@ -114,17 +114,11 @@
   function applyStoredPreferences() {
     const readable = localStorage.getItem(READABLE_KEY) === 'true';
     document.body.classList.toggle('readable-font', readable);
-    const theme = localStorage.getItem(THEME_KEY) || 'light';
-    document.body.classList.toggle('dark-theme', theme === 'dark');
     updateHud();
   }
 
   function toggleStudioTheme() {
-    const nextDark = !document.body.classList.contains('dark-theme');
-    document.body.classList.toggle('dark-theme', nextDark);
-    try { localStorage.setItem(THEME_KEY, nextDark ? 'dark' : 'light'); } catch {}
-    if (Sfx) Sfx.click();
-    updateHud();
+    // Tactical Broadcast uses a fixed matte #0E0E10 studio stage
   }
 
   function applyAmbientAuraRgb() {
@@ -157,14 +151,11 @@
   }
 
   function updateHud() {
-    const isDark = document.body.classList.contains('dark-theme');
-    const tIcon = document.getElementById('themeToggleIcon');
-    if (tIcon) tIcon.textContent = isDark ? '☀️' : '🌙';
     const soundOn = Sfx ? Sfx.isSoundEnabled() : AI.isSoundEnabled();
     const sIcon = document.getElementById('soundToggleIcon');
     const sLabel = document.getElementById('drawerSoundLabel');
-    if (sIcon) sIcon.textContent = soundOn ? '🔊' : '🔇';
-    if (sLabel) sLabel.textContent = soundOn ? '🔊 Audio FX: ON' : '🔇 Audio FX: MUTED';
+    if (sIcon) sIcon.textContent = soundOn ? 'SFX' : 'MUTE';
+    if (sLabel) sLabel.textContent = soundOn ? 'Audio FX: ON' : 'Audio FX: MUTED';
 
     const avCfg = state.profile?.avatarConfig || (Av ? Av.loadLocalAvatarConfig() : null);
     if (Av && avCfg) {
@@ -189,14 +180,14 @@
     const hAuth = document.getElementById('headerAuthBtn');
     const mAuth = document.getElementById('authMenuItem');
     if (state.user && !state.user.isAnonymous) {
-      if (hAuth) hAuth.textContent = callsign.slice(0, 12).toUpperCase();
-      if (mAuth) mAuth.textContent = `👤 ${callsign} (Signed In)`;
+      if (hAuth) hAuth.textContent = 'ACCOUNT';
+      if (mAuth) mAuth.textContent = `${callsign} (Signed In)`;
     } else if (state.user && state.user.isAnonymous) {
-      if (hAuth) hAuth.textContent = 'GUEST · SIGN IN';
-      if (mAuth) mAuth.textContent = '🔑 Sign In / Sync Account';
+      if (hAuth) hAuth.textContent = 'SIGN IN';
+      if (mAuth) mAuth.textContent = 'Sign In / Sync Account';
     } else {
       if (hAuth) hAuth.textContent = 'SIGN IN';
-      if (mAuth) mAuth.textContent = '🔑 Sign In / Creator Account';
+      if (mAuth) mAuth.textContent = 'Sign In / Creator Account';
     }
   }
 
@@ -254,7 +245,7 @@
       activeBtn.classList.add('active');
       if (indicator && navBar && activeBtn.offsetWidth > 0) {
         indicator.style.width = `${activeBtn.offsetWidth}px`;
-        indicator.style.transform = `translateX(${activeBtn.offsetLeft - 4}px)`;
+        indicator.style.transform = `translateX(${activeBtn.offsetLeft}px)`;
       }
     }
   }
@@ -294,37 +285,35 @@
             <h2 style="font-size:1.5rem; margin-bottom:4px;">${E.escapeHtml(state.profile.nickname || state.user.displayName || 'Creator')}</h2>
             <p style="color:var(--text-sub); font-size:0.9rem; margin-bottom:14px;">${E.escapeHtml(state.user.email || '')}</p>
             <span class="game-pill ${state.profile.role === 'admin' ? 'pill-live' : 'pill-exam'}" style="margin-bottom:16px;">
-              ${state.profile.role === 'admin' ? '🛡️ Platform Admin' : '⚡ Creator Studio Account'}
+              ${state.profile.role === 'admin' ? 'PLATFORM ADMIN' : 'CREATOR STUDIO'}
             </span>
             <p style="font-size:0.86rem; color:var(--text-sub); margin-bottom:20px;">Banks, Quizzes, Live Sessions &amp; Attempts sync in real-time via Cloud Firestore.</p>
-            <button class="btn-arcade btn-arcade-crimson" style="width:100%;" onclick="logoutUser()">Sign Out</button>
+            <button class="btn-tier-1" style="width:100%;" onclick="logoutUser()">SIGN OUT</button>
           </div>
         `, 'auth-modal-card');
         return;
       }
       const isReg = state.authMode === 'register';
       openCustomModal(`
-        <div class="auth-brand-badge">
-          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
-        </div>
-        <h2 style="text-align:center; font-size:1.55rem; margin-bottom:6px;">${isReg ? 'Create Studio Account' : 'Welcome Back, Player'}</h2>
-        <p style="text-align:center; color:var(--text-sub); font-size:0.88rem; margin-bottom:20px;">
+        <span class="aaa-kicker">QUIZPILOT // AUTHENTICATION</span>
+        <h2 style="font-size:1.75rem; margin:6px 0 4px;">${isReg ? 'CREATE STUDIO ACCOUNT' : 'OPERATOR SIGN IN'}</h2>
+        <p style="color:var(--text-sub); font-size:0.86rem; margin-bottom:20px;">
           ${isReg ? 'Build question banks, host live matches &amp; track scores' : 'Sign in to access your banks, live games &amp; cloud analytics'}
         </p>
         <button class="btn-google-oauth" onclick="loginWithGoogle()">
           <svg width="18" height="18" viewBox="0 0 18 18"><path fill="#4285F4" d="M17.64 9.2c0-.63-.06-1.25-.16-1.84H9v3.48h4.84a4.14 4.14 0 0 1-1.8 2.71v2.26h2.92a8.78 8.78 0 0 0 2.68-6.61z"/><path fill="#34A853" d="M9 18c2.43 0 4.47-.8 5.96-2.18l-2.92-2.27c-.8.54-1.83.87-3.04.87-2.34 0-4.32-1.58-5.03-3.71H.96v2.33A8.99 8.99 0 0 0 9 18z"/><path fill="#FBBC05" d="M3.97 10.71A5.41 5.41 0 0 1 3.69 9c0-.6.1-1.18.28-1.71V4.96H.96A8.99 8.99 0 0 0 0 9c0 1.45.35 2.82.96 4.04l3.01-2.33z"/><path fill="#EA4335" d="M9 3.58c1.32 0 2.51.45 3.44 1.35l2.58-2.59C13.46.89 11.43 0 9 0A8.99 8.99 0 0 0 .96 4.96l3.01 2.33c.71-2.13 2.69-3.71 5.03-3.71z"/></svg>
-          Continue with Google
+          CONTINUE WITH GOOGLE
         </button>
-        <div class="auth-divider"><span>or continue with email</span></div>
+        <div class="auth-divider"><span>OR CONTINUE WITH EMAIL</span></div>
         ${isReg ? `<div style="margin-bottom:12px;"><label class="field-label">Display Name</label><input id="authName" class="arcade-input" placeholder="e.g. Prof. Nova"></div>` : ''}
         <div style="margin-bottom:12px;"><label class="field-label">Email Address</label><input type="email" id="authEmail" class="arcade-input" placeholder="you@college.edu" autocomplete="email"></div>
         <div style="margin-bottom:16px;"><label class="field-label">Password</label><input type="password" id="authPassword" class="arcade-input" placeholder="Enter password" autocomplete="current-password"></div>
-        <button class="btn-arcade btn-arcade-indigo" style="width:100%;" onclick="${isReg ? 'registerWithEmail()' : 'loginWithEmail()'}">${isReg ? 'Create Account' : 'Sign In'}</button>
-        <div style="margin-top:16px; text-align:center; font-size:0.86rem; color:var(--text-sub);">
-          ${isReg ? `Already have an account? <a style="color:var(--gold); font-weight:800; cursor:pointer;" onclick="switchAuthMode('signin')">Sign In</a>` : `New to QuizPilot? <a style="color:var(--gold); font-weight:800; cursor:pointer;" onclick="switchAuthMode('register')">Sign Up Free</a>`}
+        <button class="btn-tier-1" style="width:100%;" onclick="${isReg ? 'registerWithEmail()' : 'loginWithEmail()'}">${isReg ? 'CREATE ACCOUNT' : 'SIGN IN'}</button>
+        <div style="margin-top:16px; text-align:center; font-size:0.84rem; color:var(--text-sub);">
+          ${isReg ? `Already have an account? <a style="color:var(--text-main); font-weight:700; cursor:pointer; text-decoration:underline;" onclick="switchAuthMode('signin')">Sign In</a>` : `New to QuizPilot? <a style="color:var(--text-main); font-weight:700; cursor:pointer; text-decoration:underline;" onclick="switchAuthMode('register')">Sign Up Free</a>`}
         </div>
         <div style="margin-top:14px; padding-top:14px; border-top:1px solid var(--border-color); text-align:center;">
-          <button type="button" class="btn-arcade btn-arcade-gold btn-sm-arcade" style="width:100%;" onclick="forceCloseModal(); openQuickJoinModal();">🎫 Just Joining a Quiz? Play as Guest with PIN</button>
+          <button type="button" class="btn-tier-2 btn-tier-sm" style="width:100%;" onclick="forceCloseModal(); openQuickJoinModal();">JOIN AS GUEST WITH CODE</button>
         </div>
       `, 'auth-modal-card');
       return;
@@ -631,6 +620,36 @@
       </div>`;
   }
 
+  function setHubPlayMode(mode) {
+    state.hubPlayMode = mode === 'solo' ? 'solo' : 'multiplayer';
+    if (Sfx) Sfx.click();
+    renderStudioSection();
+  }
+
+  function selectHubQuiz(quizId) {
+    state.selectedHubQuizId = quizId;
+    if (Sfx) Sfx.click();
+    renderStudioSection();
+  }
+
+  function launchHubMission() {
+    const mode = state.hubPlayMode || 'multiplayer';
+    const pinVal = document.getElementById('heroPinInput')?.value?.trim();
+    const nameVal = document.getElementById('heroNameInput')?.value?.trim();
+    if (mode === 'multiplayer' && pinVal) {
+      return joinQuizByPin(pinVal, nameVal);
+    }
+    const quizzes = state.workspace.quizzes || [];
+    const selected = quizzes.find(q => q.id === state.selectedHubQuizId) || quizzes[0];
+    if (!selected) {
+      return openQuizBuilderModal();
+    }
+    if (mode === 'multiplayer') {
+      return hostLiveQuiz(selected.id);
+    }
+    return startQuizParticipant(selected.id, selected.mode === 'exam' ? 'exam' : 'practice');
+  }
+
   function renderStudioSection() {
     const sec = document.getElementById('studioSection');
     if (!sec) return;
@@ -642,133 +661,123 @@
     const { xp, level } = getPlayerLevelInfo(state.profile?.xp || 0);
     const callsign = state.profile?.nickname || state.profile?.displayName || 'PLAYER';
     const avCfg = state.profile?.avatarConfig || (Av ? Av.loadLocalAvatarConfig() : null);
+    const hubMode = state.hubPlayMode || 'multiplayer';
+    if (!state.selectedHubQuizId && quizzes.length) state.selectedHubQuizId = quizzes[0].id;
+    const selectedQuiz = quizzes.find(q => q.id === state.selectedHubQuizId) || quizzes[0] || null;
 
     sec.innerHTML = `
-      <div class="aaa-play-hero">
-        <div class="aaa-command-banner surface-3d">
-          <div class="hero-3d-grid" aria-hidden="true"></div>
-          <div style="position:relative; z-index:2; min-width:0;">
-            <span class="aaa-kicker">QUIZ &amp; EXAMINATION STUDIO</span>
-            <h1 class="hero-headline">Turn any paper or topic into a quiz or live exam.</h1>
-            <p class="hero-lead">
-              Upload PDFs, Word documents, or images to build question banks, generate optional AI drafts, and run timed exams or multiplayer quiz rooms.
-            </p>
-            <div class="workflow-strip">
-              <span class="workflow-step-pill">1. Upload or AI Draft</span>
-              <span class="workflow-step-pill">2. Review &amp; Verify</span>
-              <span class="workflow-step-pill">3. Host Live or Exam</span>
+      <div class="tb-hub-layout">
+        <div class="tb-stage-center">
+          <div class="tb-stage-header-meta">
+            <div>
+              <span class="aaa-kicker">QUIZPILOT // STUDIO</span>
+              <div style="font-family:var(--font-mono); font-size:0.74rem; color:var(--text-sub); margin-top:4px; letter-spacing:0.06em;">
+                ${banks.length} BANKS · ${totalQuestions} QUESTIONS · ${stats.avg}% AVG ACCURACY
+              </div>
             </div>
-            <div style="display:flex; gap:10px; flex-wrap:wrap;">
-              <button type="button" class="btn-aaa btn-aaa-gold" onclick="openQuizBuilderModal()">Build a Quiz</button>
-              <button type="button" class="btn-aaa btn-aaa-primary" onclick="navigateTo('banks','import')">Import Paper</button>
-              <button type="button" class="btn-aaa btn-aaa-ghost" onclick="navigateTo('banks','repo')">Question Banks</button>
-              <button type="button" class="btn-aaa btn-aaa-ghost" onclick="switchTab('locker')">Avatar Locker</button>
-              ${isGuest ? `<button type="button" class="btn-aaa btn-aaa-ghost" onclick="openModal('authModal')">Sign In</button>` : ''}
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <button type="button" class="btn-tier-3" onclick="navigateTo('banks','import')">IMPORT PAPER</button>
+              <button type="button" class="btn-tier-3" onclick="navigateTo('banks','ai')">AI STUDIO</button>
+              ${isGuest ? `<button type="button" class="btn-tier-3" onclick="openModal('authModal')">SIGN IN</button>` : ''}
             </div>
           </div>
-          <div class="aaa-hero-avatar-showcase">
-            <div class="hero-pedestal-ring" aria-hidden="true"></div>
+
+          <div class="tb-avatar-hero-wrap">
             ${Av ? Av.renderAvatarHtml(avCfg, { mode: 'full', animate: true }) : ''}
-            <span class="game-pill pill-warn" style="margin-top:4px;">${E.escapeHtml(callsign)} · LV.${level}</span>
-          </div>
-        </div>
-
-        <div class="pin-console-card surface-3d">
-          <div>
-            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; gap:8px;">
-              <span class="game-pill pill-live">ROOM ENTRY</span>
-              <span style="font-size:0.74rem; color:var(--text-sub); font-weight:600;">NO SIGNUP NEEDED</span>
+            <div class="tb-studio-disc" aria-hidden="true"></div>
+            <div class="tb-nameplate">
+              <div>
+                <div class="tb-nameplate-title">${E.escapeHtml(callsign)}</div>
+                <div class="tb-nameplate-meta">LV.${level} · ${xp} XP · STREAK ${state.profile?.streak || 0}</div>
+              </div>
+              <button type="button" class="btn-tier-3" onclick="switchTab('locker')">CUSTOMIZE</button>
             </div>
-            <h2 style="font-size:1.55rem; margin-bottom:4px;">ENTER ROOM CODE</h2>
-            <p style="font-size:0.85rem; color:var(--text-sub); margin-bottom:14px;">Join a live quiz room or scheduled exam directly with a host PIN.</p>
-            <input id="heroPinInput" class="pin-input-arcade" placeholder="QP-XXXX" onkeydown="if(event.key==='Enter') joinQuizByPin(this.value, document.getElementById('heroNameInput').value)">
-            <input id="heroNameInput" class="arcade-input" style="margin-top:10px;" value="${E.escapeAttr(state.profile.nickname || (isGuest ? '' : state.profile.displayName))}" placeholder="Your Name / Callsign">
           </div>
-          <button type="button" class="btn-aaa btn-aaa-gold" style="width:100%;" onclick="joinQuizByPin(document.getElementById('heroPinInput').value, document.getElementById('heroNameInput').value)">Enter Quiz Room</button>
-        </div>
-      </div>
 
-      <div class="mode-cards-grid">
-        <div class="game-card mode-card-3d" onclick="navigateTo('quizzes','live')">
-          <span class="game-pill pill-live" style="margin-bottom:10px;">01 · LIVE ARENA</span>
-          <h3 style="font-size:1.3rem; margin-bottom:6px;">Multiplayer Quiz Rooms</h3>
-          <p style="font-size:0.86rem; color:var(--text-sub); line-height:1.5;">Host synchronized lobbies with avatar pedestals, live leaderboards, and combo multipliers.</p>
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; border-top:1px solid var(--border-color); padding-top:12px; font-size:0.74rem; font-family:var(--font-mono); color:var(--text-muted);">
+            <span>ACTIVE MODE: ${hubMode === 'multiplayer' ? 'MULTIPLAYER LOBBY' : 'SOLO PRACTICE / EXAM'}</span>
+            <span>${selectedQuiz ? `SELECTED: ${E.escapeHtml(selectedQuiz.title).toUpperCase()}` : 'NO QUIZ SELECTED'}</span>
+          </div>
         </div>
-        <div class="game-card mode-card-3d" onclick="navigateTo('quizzes','builder')">
-          <span class="game-pill pill-exam" style="margin-bottom:10px;">02 · TIMED EXAM</span>
-          <h3 style="font-size:1.3rem; margin-bottom:6px;">Scheduled Examinations</h3>
-          <p style="font-size:0.86rem; color:var(--text-sub); line-height:1.5;">Fullscreen test mode, protected answer keys, negative marking, and deterministic grading.</p>
-        </div>
-        <div class="game-card mode-card-3d" onclick="navigateTo('banks','ai')">
-          <span class="game-pill pill-practice" style="margin-bottom:10px;">03 · AI &amp; PRACTICE</span>
-          <h3 style="font-size:1.3rem; margin-bottom:6px;">AI Studio &amp; Self-Paced</h3>
-          <p style="font-size:0.86rem; color:var(--text-sub); line-height:1.5;">Upload notes or PDFs to generate questions, smart-fetch by difficulty, and track mastery.</p>
-        </div>
-      </div>
 
-      <div class="hud-stats-grid">
-        <div class="hud-stat-card surface-3d" onclick="navigateTo('banks','repo')" style="cursor:pointer;">
-          <div class="hud-stat-icon">01</div>
-          <div style="min-width:0;">
-            <div class="game-stat-num">${totalQuestions}</div>
-            <div class="game-stat-label">${banks.length} QUESTION BANK${banks.length === 1 ? '' : 'S'}</div>
-          </div>
-        </div>
-        <div class="hud-stat-card surface-3d" onclick="navigateTo('quizzes','builder')" style="cursor:pointer;">
-          <div class="hud-stat-icon">02</div>
-          <div style="min-width:0;">
-            <div class="game-stat-num">${quizzes.length}</div>
-            <div class="game-stat-label">MY QUIZZES</div>
-          </div>
-        </div>
-        <div class="hud-stat-card surface-3d" onclick="switchTab('leaderboard')" style="cursor:pointer;">
-          <div class="hud-stat-icon">03</div>
-          <div style="min-width:0;">
-            <div class="game-stat-num">${stats.avg}%</div>
-            <div class="game-stat-label">${stats.total} MATCH${stats.total === 1 ? '' : 'ES'} RECORDED</div>
-          </div>
-        </div>
-        <div class="hud-stat-card surface-3d" onclick="switchTab('locker')" style="cursor:pointer;">
-          <div class="hud-stat-icon">04</div>
-          <div style="min-width:0;">
-            <div class="game-stat-num">${xp} <small style="font-size:0.9rem; color:var(--gold);">XP</small></div>
-            <div class="game-stat-label">STREAK ${state.profile.streak || 0} · LV.${level}</div>
-          </div>
-        </div>
-      </div>
+        <aside class="tb-command-dock">
+          <div class="tb-frame" style="padding:18px; display:flex; flex-direction:column; gap:14px; flex:1; justify-content:space-between;">
+            <div style="display:flex; flex-direction:column; gap:14px;">
+              <div class="tb-dock-header">
+                <span class="aaa-kicker">COMMAND DOCK</span>
+                <button type="button" class="btn-tier-3" onclick="openQuizBuilderModal()">+ NEW QUIZ</button>
+              </div>
 
-      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
-        <h2 style="font-size:1.55rem;">Your Quizzes &amp; Examinations</h2>
-        <div style="display:flex; gap:8px; flex-wrap:wrap;">
-          <button type="button" class="btn-aaa btn-aaa-ghost btn-sm-aaa" onclick="navigateTo('banks','repo')">Manage Banks</button>
-          <button type="button" class="btn-aaa btn-aaa-primary btn-sm-aaa" onclick="openQuizBuilderModal()">+ New Quiz</button>
-        </div>
-      </div>
+              <div class="tb-segmented" role="tablist" aria-label="Play Mode">
+                <button type="button" class="${hubMode === 'multiplayer' ? 'active' : ''}" onclick="setHubPlayMode('multiplayer')">MULTIPLAYER</button>
+                <button type="button" class="${hubMode === 'solo' ? 'active' : ''}" onclick="setHubPlayMode('solo')">SOLO</button>
+              </div>
 
-      <div class="cards-grid-2">
-        ${quizzes.length ? quizzes.map(q => renderQuizCardHtml(q)).join('') : `
-          <div class="game-card surface-3d" style="grid-column:1 / -1; text-align:center; padding:34px 20px;">
-            <span class="aaa-kicker">READY TO START</span>
-            <h3 style="font-size:1.55rem; margin:8px 0 6px;">No Quizzes Created Yet</h3>
-            <p style="color:var(--text-sub); font-size:0.92rem; max-width:520px; margin:0 auto 18px;">
-              Import a PDF/Word paper, upload notes in AI Studio, or create a manual question bank to launch your first quiz or examination.
-            </p>
-            <div style="display:flex; justify-content:center; gap:10px; flex-wrap:wrap;">
-              <button type="button" class="btn-aaa btn-aaa-gold btn-sm-aaa" onclick="navigateTo('banks','import')">Import Question Paper</button>
-              <button type="button" class="btn-aaa btn-aaa-ghost btn-sm-aaa" onclick="navigateTo('banks','repo')">Create Question Bank</button>
-              <button type="button" class="btn-aaa btn-aaa-ghost btn-sm-aaa" onclick="navigateTo('banks','ai')">Open AI Studio</button>
+              <div>
+                <div class="field-label" style="margin-bottom:6px;">SELECT QUIZ (${quizzes.length})</div>
+                <div class="tb-quiz-select-list">
+                  ${quizzes.length ? quizzes.map(q => `
+                    <button type="button" class="tb-quiz-row ${selectedQuiz && selectedQuiz.id === q.id ? 'active' : ''}" onclick="selectHubQuiz('${E.escapeAttr(q.id)}')">
+                      <div>
+                        <div class="tb-quiz-row-title">${E.escapeHtml(q.title)}</div>
+                        <div class="tb-quiz-row-meta">${q.questionCount} QS · ${q.durationMinutes} MIN · ${(q.mode || 'live').toUpperCase()}</div>
+                      </div>
+                      <span class="game-pill pill-neutral">${E.escapeHtml(q.joinCode)}</span>
+                    </button>
+                  `).join('') : `
+                    <div style="padding:14px; border:1px dashed var(--border-color); border-radius:var(--radius-sm); text-align:center;">
+                      <div style="font-size:0.8rem; color:var(--text-sub); margin-bottom:10px;">No quizzes created yet.</div>
+                      <div style="display:flex; gap:8px; justify-content:center; flex-wrap:wrap;">
+                        <button type="button" class="btn-tier-2 btn-tier-sm" onclick="navigateTo('banks','import')">IMPORT PAPER</button>
+                        <button type="button" class="btn-tier-2 btn-tier-sm" onclick="openQuizBuilderModal()">BUILD QUIZ</button>
+                      </div>
+                    </div>
+                  `}
+                </div>
+              </div>
+
+              ${hubMode === 'multiplayer' ? `
+                <div style="border-top:1px solid var(--border-color); padding-top:12px;">
+                  <div class="field-label" style="margin-bottom:6px;">JOIN WITH CODE</div>
+                  <div style="display:grid; grid-template-columns:1fr auto; gap:8px;">
+                    <input id="heroPinInput" class="pin-input-arcade" style="font-size:1.1rem; padding:10px;" placeholder="QP-XXXX" onkeydown="if(event.key==='Enter') joinQuizByPin(this.value, document.getElementById('heroNameInput').value)">
+                    <button type="button" class="btn-tier-2" onclick="joinQuizByPin(document.getElementById('heroPinInput').value, document.getElementById('heroNameInput').value)">JOIN</button>
+                  </div>
+                  <input id="heroNameInput" class="arcade-input" style="margin-top:8px;" value="${E.escapeAttr(state.profile.nickname || (isGuest ? '' : state.profile.displayName))}" placeholder="Operator Callsign">
+                </div>
+              ` : `
+                <div style="border-top:1px solid var(--border-color); padding-top:12px; font-size:0.82rem; color:var(--text-sub); line-height:1.5;">
+                  Self-paced practice or timed fullscreen examination with deterministic grading and topic breakdown.
+                </div>
+              `}
             </div>
-          </div>`}
+
+            <div style="display:flex; flex-direction:column; gap:8px; border-top:1px solid var(--border-color); padding-top:14px;">
+              ${hubMode === 'multiplayer' ? `
+                <button type="button" class="btn-tier-2" style="width:100%;" onclick="${selectedQuiz ? `hostLiveQuiz('${E.escapeAttr(selectedQuiz.id)}')` : 'openQuizBuilderModal()'}">
+                  ${selectedQuiz ? 'CREATE ROOM FROM SELECTED' : 'CREATE NEW QUIZ'}
+                </button>
+              ` : `
+                <button type="button" class="btn-tier-2" style="width:100%;" onclick="navigateTo('banks','repo')">
+                  MANAGE QUESTION BANKS (${banks.length})
+                </button>
+              `}
+              <button type="button" class="btn-tier-1" style="width:100%;" onclick="launchHubMission()">
+                ${hubMode === 'multiplayer' ? (selectedQuiz ? 'ENTER LOBBY' : 'BUILD & HOST') : (selectedQuiz ? 'PLAY NOW' : 'CREATE QUIZ')}
+              </button>
+            </div>
+          </div>
+        </aside>
       </div>
     `;
   }
 
   function renderQuizCardHtml(q) {
     const modePill = q.mode === 'live'
-      ? `<span class="game-pill pill-live">📡 Live Room</span>`
+      ? `<span class="game-pill pill-live">LIVE ROOM</span>`
       : q.mode === 'exam'
-        ? `<span class="game-pill pill-exam">📝 Timed Exam</span>`
-        : `<span class="game-pill pill-practice">🎮 Practice</span>`;
+        ? `<span class="game-pill pill-exam">TIMED EXAM</span>`
+        : `<span class="game-pill pill-practice">PRACTICE</span>`;
     return `
       <article class="quiz-deck-card">
         <div>
@@ -2475,6 +2484,9 @@
     openQuickJoinModal,
     renderCurrentView,
     renderStudioSection,
+    setHubPlayMode,
+    selectHubQuiz,
+    launchHubMission,
     renderQuizCardHtml,
     renderBanksSection,
     selectBank,
