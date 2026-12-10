@@ -1331,23 +1331,25 @@
     });
 
     wrap.innerHTML = `
-      <div class="game-card">
+      <div class="game-card tb-frame">
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
           <div>
-            <h2 style="font-size:1.35rem;">📥 Universal Question Bank Import</h2>
+            <span class="aaa-kicker">UNIVERSAL IMPORTER</span>
+            <h2 style="font-size:1.45rem; margin-top:4px;">UNIVERSAL QUESTION BANK IMPORT</h2>
             <p style="font-size:0.86rem; color:var(--text-sub);">Upload multiple PDFs, Word (.docx with equations), PNG/JPG/WEBP images, CSV, or JSON. Every draft requires review before saving.</p>
           </div>
           <div style="display:flex; gap:8px;">
-            <button class="btn-arcade btn-sm-arcade ${state.importMode==='exact'?'btn-arcade-indigo':'btn-arcade-surface'}" onclick="state.importMode='exact'; renderImporterView();">Exact Extraction</button>
-            <button class="btn-arcade btn-sm-arcade ${state.importMode==='ai'?'btn-arcade-gold':'btn-arcade-surface'}" onclick="navigateTo('banks','ai')">✨ AI Generation</button>
+            <button type="button" class="${state.importMode==='exact'?'btn-tier-1':'btn-tier-2'} btn-tier-sm" onclick="state.importMode='exact'; renderImporterView();">EXACT EXTRACTION</button>
+            <button type="button" class="btn-tier-2 btn-tier-sm" onclick="navigateTo('banks','ai')">AI GENERATION</button>
           </div>
         </div>
 
         <div class="import-dropzone" onclick="document.getElementById('multiFileUploadInput').click()" ondragover="event.preventDefault(); this.classList.add('is-dragover')" ondragleave="this.classList.remove('is-dragover')" ondrop="event.preventDefault(); this.classList.remove('is-dragover'); handleImportFiles(event.dataTransfer.files)">
           <input type="file" id="multiFileUploadInput" multiple accept=".pdf,.docx,.png,.jpg,.jpeg,.webp,.txt,.csv,.json,.doc" style="display:none;" onchange="handleImportFiles(this.files); this.value='';">
-          <div style="font-size:2.1rem; margin-bottom:6px;">📄</div>
-          <h3 style="font-size:1.1rem; margin-bottom:4px;">Drop Multiple Question Papers or Click to Browse</h3>
-          <p style="font-size:0.84rem; color:var(--text-sub);">Supports PDF (text &amp; scanned OCR), DOCX (Word OMML Math), PNG/JPEG/WEBP, TXT, CSV, JSON. (Max 50 MB each)</p>
+          <span class="aaa-kicker">MULTI-FILE UPLOAD</span>
+          <h3 style="font-size:1.25rem; margin:2px 0;">DROP QUESTION PAPERS HERE OR BROWSE FILES</h3>
+          <p style="font-size:0.84rem; color:var(--text-sub); max-width:560px;">Supports PDF (text &amp; scanned OCR), DOCX (Word OMML Math), PNG/JPEG/WEBP, TXT, CSV, JSON. (Max 50 MB each)</p>
+          <button type="button" class="btn-tier-1 btn-tier-sm" style="margin-top:6px;" onclick="event.stopPropagation(); document.getElementById('multiFileUploadInput').click();">SELECT FILES TO UPLOAD</button>
         </div>
 
         <div style="display:flex; gap:12px; flex-wrap:wrap; align-items:center; margin-top:12px;">
