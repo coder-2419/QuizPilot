@@ -905,7 +905,7 @@
                   </div>
                 </div>
                 <div style="font-size:0.98rem; line-height:1.55; margin-bottom:10px;">${E.renderMathHtml(q.stemMd)}</div>
-                ${q.cropDataUrl ? `<img src="${q.cropDataUrl}" class="crop-thumb" style="margin-bottom:10px;" alt="Question figure">` : ''}
+                ${E.sanitizeImageDataUrl(q.cropDataUrl) ? `<img src="${E.sanitizeImageDataUrl(q.cropDataUrl)}" class="crop-thumb" style="margin-bottom:10px;" alt="Question figure">` : ''}
                 ${q.options?.length ? `
                   <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(210px, 1fr)); gap:8px; margin-bottom:8px;">
                     ${q.options.map((o, idx) => {
@@ -1358,7 +1358,7 @@
                     </div>
                   </div>
                   <div style="font-size:0.96rem; margin-bottom:8px;">${E.renderMathHtml(d.stemMd)}</div>
-                  ${d.cropDataUrl ? `<img src="${d.cropDataUrl}" class="crop-thumb" style="margin-bottom:8px;" alt="Cropped figure">` : ''}
+                  ${E.sanitizeImageDataUrl(d.cropDataUrl) ? `<img src="${E.sanitizeImageDataUrl(d.cropDataUrl)}" class="crop-thumb" style="margin-bottom:8px;" alt="Cropped figure">` : ''}
                   ${d.options?.length ? `<div style="font-size:0.86rem; color:var(--text-sub);">${d.options.map((o, k) => `<span style="margin-right:14px;"><strong>${String.fromCharCode(65+k)})</strong> ${E.renderMathHtml(o.textMd, true)}</span>`).join('')}</div>` : ''}
                   <div style="font-size:0.84rem; margin-top:6px; font-weight:700; color:${d.answerKey ? 'var(--emerald)' : 'var(--gold)'};">
                     Answer Key: ${E.escapeHtml(formatAnswerKeySummary(d))}
@@ -1878,10 +1878,15 @@
             <div><strong>🔤 Comfort Reading Mode (Lexend)</strong><br><small style="color:var(--text-sub);">Switch body copy to dyslexic-friendly wider spacing</small></div>
             <span>›</span>
           </button>
-          <button class="setting-row-btn" onclick="openModerationPanel()">
-            <div><strong>🛡️ Moderation &amp; Abuse Reports</strong><br><small style="color:var(--text-sub);">Submit reports or manage queue (Admin role)</small></div>
-            <span>›</span>
-          </button>
+          ${p.role === 'admin' ? `
+            <button class="setting-row-btn" onclick="openModerationPanel()">
+              <div><strong>🛡️ Admin Moderation Queue</strong><br><small style="color:var(--text-sub);">Review and resolve platform abuse reports</small></div>
+              <span>›</span>
+            </button>` : `
+            <button class="setting-row-btn" onclick="openModal('reportAbuse')">
+              <div><strong>🛡️ Report Issue / Abuse</strong><br><small style="color:var(--text-sub);">Flag inappropriate content or broken questions</small></div>
+              <span>›</span>
+            </button>`}
           <button class="setting-row-btn" onclick="openModal('userManual')">
             <div><strong>📘 Client &amp; Host Guide</strong><br><small style="color:var(--text-sub);">Import, squad lobby hosting, exam telemetry &amp; exports</small></div>
             <span>›</span>
@@ -1915,8 +1920,8 @@
   }
 
   async function saveProfileCardEdits() {
-    const nickname = document.getElementById('profNick').value.trim();
-    const institution = document.getElementById('profInst').value.trim();
+    const nickname = E.sanitizeInput(document.getElementById('profNick').value, 50);
+    const institution = E.sanitizeInput(document.getElementById('profInst').value, 80);
     state.profile.nickname = nickname;
     state.profile.institution = institution;
     if (state.user && !state.user.isAnonymous) await FB.updateUserProfile(state.user.uid, { nickname, institution }).catch(() => {});
@@ -1927,30 +1932,32 @@
   }
 
   async function openModerationPanel() {
+    if (!state.user || state.user.isAnonymous || state.profile?.role !== 'admin') {
+      return showToast('Unauthorized: Admin access required.');
+    }
     const hub = document.getElementById('settingsHub');
     const sub = document.getElementById('settingsSubView');
     const panel = document.getElementById('settingsPanel');
     hub.style.display = 'none'; sub.style.display = 'block';
-    const isAdmin = state.profile.role === 'admin';
-    let reports = [];
-    if (isAdmin) reports = await FB.loadAdminReports().catch(() => []);
+    const reports = await FB.loadAdminReports().catch(() => []);
     panel.innerHTML = `
       <div class="game-card">
-        <h3 style="font-size:1.25rem; margin-bottom:8px;">🛡️ Moderation &amp; Safety</h3>
-        <p style="font-size:0.88rem; color:var(--text-sub); margin-bottom:14px;">Anyone can report abusive content or broken questions. Platform administrators can review reports below.</p>
-        <button class="btn-arcade btn-arcade-crimson btn-sm-arcade" onclick="openModal('reportAbuse')">+ File New Abuse Report</button>
-        ${isAdmin ? `
-          <div style="margin-top:16px; display:flex; flex-direction:column; gap:10px;">
-            ${reports.map(r => `
-              <div style="padding:12px; border-radius:12px; background:var(--bg-inset); display:flex; justify-content:space-between; align-items:center; gap:10px;">
-                <div><strong>${E.escapeHtml(r.targetId)}</strong><br><small style="color:var(--text-sub);">${E.escapeHtml(r.reason)}</small></div>
-                ${r.status === 'open' ? `<button class="btn-arcade btn-arcade-emerald btn-sm-arcade" onclick="resolveReport('${E.escapeAttr(r.id)}')">Mark Resolved</button>` : `<span class="game-pill pill-practice">Resolved</span>`}
-              </div>`).join('') || '<p style="margin-top:12px; color:var(--text-sub);">No reports in queue.</p>'}
-          </div>` : `<p style="margin-top:14px; font-size:0.84rem; color:var(--text-muted);">Admin moderation inbox is restricted to administrator accounts.</p>`}
+        <h3 style="font-size:1.25rem; margin-bottom:8px;">🛡️ Admin Moderation Queue</h3>
+        <p style="font-size:0.88rem; color:var(--text-sub); margin-bottom:14px;">Review and resolve flagged content reports.</p>
+        <div style="margin-top:16px; display:flex; flex-direction:column; gap:10px;">
+          ${reports.map(r => `
+            <div style="padding:12px; border-radius:12px; background:var(--bg-inset); display:flex; justify-content:space-between; align-items:center; gap:10px;">
+              <div><strong>${E.escapeHtml(r.targetId)}</strong><br><small style="color:var(--text-sub);">${E.escapeHtml(r.reason)}</small></div>
+              ${r.status === 'open' ? `<button class="btn-arcade btn-arcade-emerald btn-sm-arcade" onclick="resolveReport('${E.escapeAttr(r.id)}')">Mark Resolved</button>` : `<span class="game-pill pill-practice">Resolved</span>`}
+            </div>`).join('') || '<p style="margin-top:12px; color:var(--text-sub);">No reports in queue.</p>'}
+        </div>
       </div>`;
   }
 
   async function resolveReport(id) {
+    if (!state.user || state.user.isAnonymous || state.profile?.role !== 'admin') {
+      return showToast('Unauthorized: Admin access required.');
+    }
     await FB.resolveAdminReport(id, 'resolved');
     openModerationPanel();
   }

@@ -32,6 +32,19 @@
     return escapeHtml(str).replace(/`/g, '&#96;');
   }
 
+  function sanitizeInput(str, maxLen = 2000) {
+    return String(str ?? '')
+      .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
+      .trim()
+      .slice(0, maxLen);
+  }
+
+  function sanitizeImageDataUrl(url) {
+    const raw = String(url ?? '').trim();
+    if (!raw || raw.length > 2000000) return '';
+    return /^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/.test(raw) ? raw : '';
+  }
+
   function escapeCsvCell(value) {
     const raw = String(value ?? '');
     const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
@@ -1772,6 +1785,8 @@
     escapeHtml,
     escapeAttr,
     escapeCsvCell,
+    sanitizeInput,
+    sanitizeImageDataUrl,
     renderMathHtml,
     validateImportFile,
     detectMimeFromMagicBytes,

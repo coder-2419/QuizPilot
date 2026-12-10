@@ -650,8 +650,8 @@
   }
 
   async function joinQuizByPin(rawPin, rawName) {
-    const code = String(rawPin || '').trim().toUpperCase();
-    const playerName = String(rawName || '').trim() || 'Player';
+    const code = String(rawPin || '').trim().toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 16);
+    const playerName = E.sanitizeInput(rawName, 50) || 'Player';
     if (!code) return root.showAppPrompt({ title: 'PIN Required', message: 'Enter the Room PIN shared by your quiz host.' });
 
     root.showToast(`Joining ${code}...`);
@@ -1283,7 +1283,7 @@
 
         <div class="game-card" style="padding:26px;">
           <div style="font-size:1.25rem; font-weight:700; line-height:1.55;">${E.renderMathHtml(q?.stemMd || 'Waiting for next round...')}</div>
-          ${q?.cropDataUrl ? `<img src="${q.cropDataUrl}" class="crop-thumb" style="margin-top:14px;" alt="Question visual">` : ''}
+          ${E.sanitizeImageDataUrl(q?.cropDataUrl) ? `<img src="${E.sanitizeImageDataUrl(q.cropDataUrl)}" class="crop-thumb" style="margin-top:14px;" alt="Question visual">` : ''}
         </div>
 
         ${q?.type === 'multi_mcq' ? `
@@ -1726,7 +1726,7 @@
             <button class="btn-arcade btn-arcade-surface btn-sm-arcade" onclick="toggleFlagQuestion('${E.escapeAttr(q.id)}')">${R.flagged[q.id] ? '🚩 Flagged' : '🏳 Mark Review'}</button>
           </div>
           <div style="font-size:1.18rem; font-weight:700; line-height:1.55;">${E.renderMathHtml(q.stemMd)}</div>
-          ${q.cropDataUrl ? `<img src="${q.cropDataUrl}" class="crop-thumb" style="margin-top:12px;" alt="Figure">` : ''}
+          ${E.sanitizeImageDataUrl(q.cropDataUrl) ? `<img src="${E.sanitizeImageDataUrl(q.cropDataUrl)}" class="crop-thumb" style="margin-top:12px;" alt="Figure">` : ''}
         </div>
 
         ${renderExamInputControls(q, myAns, checkedNow, practiceKey)}

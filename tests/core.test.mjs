@@ -168,3 +168,14 @@ test('Workspace defaults contain zero preloaded demo quizzes or demo pins', () =
     assert.equal(scriptSrc.includes(needle), false, `script.js should not contain ${needle}`);
   }
 });
+
+test('Form and XSS sanitizers block script tags, control chars, and unsafe image URLs', () => {
+  const xss = E.renderMathHtml('<img src=x onerror=alert(1)><script>evil()</script>');
+  assert.doesNotMatch(xss, /<script|<img/i);
+  assert.match(xss, /&lt;script&gt;/);
+
+  assert.equal(E.sanitizeInput('  Hello\x00\x07World  ', 20), 'HelloWorld');
+  assert.equal(E.sanitizeImageDataUrl('data:image/svg+xml;base64,PHN2Zz4='), '');
+  assert.equal(E.sanitizeImageDataUrl('javascript:alert(1)'), '');
+  assert.equal(E.sanitizeImageDataUrl('data:image/png;base64,iVBORw0KGgo='), 'data:image/png;base64,iVBORw0KGgo=');
+});
