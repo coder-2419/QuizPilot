@@ -48,6 +48,7 @@
     aiDifficulty: 'medium',
     aiTopic: '',
     aiSourceText: '',
+    aiUploadedFiles: [],
     aiStudioTab: 'generate', // 'generate' | 'fetch' | 'audit' | 'provider'
     aiAuditResults: null,
     aiPerfInsight: null,
@@ -630,93 +631,95 @@
 
     sec.innerHTML = `
       <div class="aaa-play-hero">
-        <div class="aaa-command-banner">
-          <div style="position:relative; z-index:2;">
-            <span class="aaa-kicker">QUIZ CREATION • TIMED EXAMS • LIVE MULTIPLAYER ARENAS</span>
-            <h1 style="font-size:clamp(2.05rem, 3.8vw, 3rem); margin-top:8px;">CREATE QUIZZES, RUN EXAMS &amp; HOST LIVE ARENAS</h1>
-            <p style="color:var(--text-sub); font-size:0.94rem; line-height:1.55; margin:10px 0 18px; max-width:58ch;">
-              Upload PDFs, Word documents, or scanned images to extract question banks, generate optional AI questions, conduct timed examinations or self-paced practice, and host live multiplayer quizzes.
+        <div class="aaa-command-banner surface-3d">
+          <div class="hero-3d-grid" aria-hidden="true"></div>
+          <div style="position:relative; z-index:2; min-width:0;">
+            <span class="aaa-kicker">QUIZ CREATION • EXAMINATIONS • LIVE ARENA</span>
+            <h1 class="hero-headline">CREATE QUIZZES, RUN EXAMS &amp; HOST LIVE ARENAS</h1>
+            <p class="hero-lead">
+              Extract structured question banks from PDFs, Word papers, or images, generate optional AI questions, and run timed exams or multiplayer quiz lobbies.
             </p>
             <div style="display:flex; gap:10px; flex-wrap:wrap;">
-              <button type="button" class="btn-aaa btn-aaa-gold" onclick="openQuizBuilderModal()">⚡ BUILD A QUIZ</button>
-              <button type="button" class="btn-aaa btn-aaa-primary" onclick="navigateTo('banks','import')">📥 IMPORT PDF / DOCX</button>
-              <button type="button" class="btn-aaa btn-aaa-ghost" onclick="navigateTo('banks','repo')">🏦 QUESTION BANKS</button>
-              <button type="button" class="btn-aaa btn-aaa-ghost" onclick="switchTab('locker')">🛡️ AVATAR LOCKER</button>
-              ${isGuest ? `<button type="button" class="btn-aaa btn-aaa-ghost" onclick="openModal('authModal')">🔑 SIGN IN</button>` : ''}
+              <button type="button" class="btn-aaa btn-aaa-gold" onclick="openQuizBuilderModal()">Build a Quiz</button>
+              <button type="button" class="btn-aaa btn-aaa-primary" onclick="navigateTo('banks','import')">Import Paper</button>
+              <button type="button" class="btn-aaa btn-aaa-ghost" onclick="navigateTo('banks','repo')">Question Banks</button>
+              <button type="button" class="btn-aaa btn-aaa-ghost" onclick="switchTab('locker')">Avatar Locker</button>
+              ${isGuest ? `<button type="button" class="btn-aaa btn-aaa-ghost" onclick="openModal('authModal')">Sign In</button>` : ''}
             </div>
           </div>
           <div class="aaa-hero-avatar-showcase">
+            <div class="hero-pedestal-ring" aria-hidden="true"></div>
             ${Av ? Av.renderAvatarHtml(avCfg, { mode: 'full', animate: true }) : ''}
             <span class="game-pill pill-warn" style="margin-top:4px;">${E.escapeHtml(callsign)} · LV.${level}</span>
           </div>
         </div>
 
-        <div class="pin-console-card">
+        <div class="pin-console-card surface-3d">
           <div>
-            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
-              <span class="game-pill pill-live">SQUAD MATCH ENTRY</span>
-              <span style="font-size:0.74rem; color:var(--text-sub); font-weight:600;">GUEST PIN READY</span>
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; gap:8px;">
+              <span class="game-pill pill-live">ROOM ENTRY</span>
+              <span style="font-size:0.74rem; color:var(--text-sub); font-weight:600;">NO SIGNUP NEEDED</span>
             </div>
-            <h2 style="font-size:1.5rem; margin-bottom:4px;">ENTER ROOM CODE</h2>
-            <p style="font-size:0.84rem; color:var(--text-sub); margin-bottom:14px;">Join a live Squad Ready Room or scheduled exam directly via PIN.</p>
+            <h2 style="font-size:1.55rem; margin-bottom:4px;">ENTER ROOM CODE</h2>
+            <p style="font-size:0.85rem; color:var(--text-sub); margin-bottom:14px;">Join a live quiz room or scheduled exam directly with a host PIN.</p>
             <input id="heroPinInput" class="pin-input-arcade" placeholder="QP-XXXX" onkeydown="if(event.key==='Enter') joinQuizByPin(this.value, document.getElementById('heroNameInput').value)">
-            <input id="heroNameInput" class="arcade-input" style="margin-top:10px;" value="${E.escapeAttr(state.profile.nickname || (isGuest ? '' : state.profile.displayName))}" placeholder="Callsign (e.g. Nova)">
+            <input id="heroNameInput" class="arcade-input" style="margin-top:10px;" value="${E.escapeAttr(state.profile.nickname || (isGuest ? '' : state.profile.displayName))}" placeholder="Your Name / Callsign">
           </div>
-          <button type="button" class="btn-aaa btn-aaa-gold" style="width:100%;" onclick="joinQuizByPin(document.getElementById('heroPinInput').value, document.getElementById('heroNameInput').value)">🚀 ENTER SQUAD LOBBY</button>
+          <button type="button" class="btn-aaa btn-aaa-gold" style="width:100%;" onclick="joinQuizByPin(document.getElementById('heroPinInput').value, document.getElementById('heroNameInput').value)">Enter Quiz Room</button>
+        </div>
+      </div>
+
+      <div class="mode-cards-grid">
+        <div class="game-card mode-card-3d" onclick="navigateTo('quizzes','live')">
+          <span class="game-pill pill-live" style="margin-bottom:10px;">01 · LIVE ARENA</span>
+          <h3 style="font-size:1.3rem; margin-bottom:6px;">Multiplayer Quiz Rooms</h3>
+          <p style="font-size:0.86rem; color:var(--text-sub); line-height:1.5;">Host synchronized lobbies with avatar pedestals, live leaderboards, and combo multipliers.</p>
+        </div>
+        <div class="game-card mode-card-3d" onclick="navigateTo('quizzes','builder')">
+          <span class="game-pill pill-exam" style="margin-bottom:10px;">02 · TIMED EXAM</span>
+          <h3 style="font-size:1.3rem; margin-bottom:6px;">Scheduled Examinations</h3>
+          <p style="font-size:0.86rem; color:var(--text-sub); line-height:1.5;">Fullscreen test mode, protected answer keys, negative marking, and deterministic grading.</p>
+        </div>
+        <div class="game-card mode-card-3d" onclick="navigateTo('banks','ai')">
+          <span class="game-pill pill-practice" style="margin-bottom:10px;">03 · AI &amp; PRACTICE</span>
+          <h3 style="font-size:1.3rem; margin-bottom:6px;">AI Studio &amp; Self-Paced</h3>
+          <p style="font-size:0.86rem; color:var(--text-sub); line-height:1.5;">Upload notes or PDFs to generate questions, smart-fetch by difficulty, and track mastery.</p>
         </div>
       </div>
 
       <div class="hud-stats-grid">
-        <div class="hud-stat-card" onclick="navigateTo('banks','repo')" style="cursor:pointer;">
-          <div class="hud-stat-icon">🏦</div>
-          <div>
+        <div class="hud-stat-card surface-3d" onclick="navigateTo('banks','repo')" style="cursor:pointer;">
+          <div class="hud-stat-icon">01</div>
+          <div style="min-width:0;">
             <div class="game-stat-num">${totalQuestions}</div>
             <div class="game-stat-label">${banks.length} QUESTION BANK${banks.length === 1 ? '' : 'S'}</div>
           </div>
         </div>
-        <div class="hud-stat-card" onclick="navigateTo('quizzes','builder')" style="cursor:pointer;">
-          <div class="hud-stat-icon">⚡</div>
-          <div>
+        <div class="hud-stat-card surface-3d" onclick="navigateTo('quizzes','builder')" style="cursor:pointer;">
+          <div class="hud-stat-icon">02</div>
+          <div style="min-width:0;">
             <div class="game-stat-num">${quizzes.length}</div>
             <div class="game-stat-label">MY QUIZZES</div>
           </div>
         </div>
-        <div class="hud-stat-card" onclick="switchTab('leaderboard')" style="cursor:pointer;">
-          <div class="hud-stat-icon">🎯</div>
-          <div>
+        <div class="hud-stat-card surface-3d" onclick="switchTab('leaderboard')" style="cursor:pointer;">
+          <div class="hud-stat-icon">03</div>
+          <div style="min-width:0;">
             <div class="game-stat-num">${stats.avg}%</div>
             <div class="game-stat-label">${stats.total} MATCH${stats.total === 1 ? '' : 'ES'} RECORDED</div>
           </div>
         </div>
-        <div class="hud-stat-card" onclick="switchTab('locker')" style="cursor:pointer;">
-          <div class="hud-stat-icon">🔥</div>
-          <div>
+        <div class="hud-stat-card surface-3d" onclick="switchTab('locker')" style="cursor:pointer;">
+          <div class="hud-stat-icon">04</div>
+          <div style="min-width:0;">
             <div class="game-stat-num">${xp} <small style="font-size:0.9rem; color:var(--gold);">XP</small></div>
             <div class="game-stat-label">STREAK ${state.profile.streak || 0} · LV.${level}</div>
           </div>
         </div>
       </div>
 
-      <div class="cards-grid-2" style="grid-template-columns:repeat(auto-fit, minmax(260px, 1fr));">
-        <div class="game-card" style="cursor:pointer;" onclick="navigateTo('quizzes','live')">
-          <span class="game-pill pill-live" style="margin-bottom:8px;">MODE 1 · LIVE QUIZ</span>
-          <h3 style="font-size:1.25rem; margin-bottom:4px;">📡 Synchronized Squad Arena</h3>
-          <p style="font-size:0.86rem; color:var(--text-sub);">Host real-time quizzes with Room PINs, avatar ready lobbies, live leaderboards &amp; streak multipliers.</p>
-        </div>
-        <div class="game-card" style="cursor:pointer;" onclick="navigateTo('quizzes','builder')">
-          <span class="game-pill pill-exam" style="margin-bottom:8px;">MODE 2 · TIMED EXAM</span>
-          <h3 style="font-size:1.25rem; margin-bottom:4px;">📝 Scheduled Examination</h3>
-          <p style="font-size:0.86rem; color:var(--text-sub);">Protected answer keys, question pools, negative marking, tab-switch logs &amp; deterministic grading.</p>
-        </div>
-        <div class="game-card" style="cursor:pointer;" onclick="navigateTo('banks','ai')">
-          <span class="game-pill pill-practice" style="margin-bottom:8px;">MODE 3 · PRACTICE &amp; AI</span>
-          <h3 style="font-size:1.25rem; margin-bottom:4px;">🎯 Self-Paced &amp; AI Coaching</h3>
-          <p style="font-size:0.86rem; color:var(--text-sub);">Instant feedback, step-by-step explanations, topic mastery analytics &amp; optional BYOK/Ollama AI.</p>
-        </div>
-      </div>
-
       <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
-        <h2 style="font-size:1.55rem;">⚡ YOUR QUIZZES &amp; EXAMINATIONS</h2>
+        <h2 style="font-size:1.55rem;">Your Quizzes &amp; Examinations</h2>
         <div style="display:flex; gap:8px; flex-wrap:wrap;">
           <button type="button" class="btn-aaa btn-aaa-ghost btn-sm-aaa" onclick="navigateTo('banks','repo')">Manage Banks</button>
           <button type="button" class="btn-aaa btn-aaa-primary btn-sm-aaa" onclick="openQuizBuilderModal()">+ New Quiz</button>
@@ -725,16 +728,16 @@
 
       <div class="cards-grid-2">
         ${quizzes.length ? quizzes.map(q => renderQuizCardHtml(q)).join('') : `
-          <div class="game-card" style="grid-column:1 / -1; text-align:center; padding:34px 20px;">
-            <span class="aaa-kicker">CLEAN WORKSPACE</span>
-            <h3 style="font-size:1.55rem; margin:8px 0 6px;">NO QUIZZES CREATED YET</h3>
+          <div class="game-card surface-3d" style="grid-column:1 / -1; text-align:center; padding:34px 20px;">
+            <span class="aaa-kicker">READY TO START</span>
+            <h3 style="font-size:1.55rem; margin:8px 0 6px;">No Quizzes Created Yet</h3>
             <p style="color:var(--text-sub); font-size:0.92rem; max-width:520px; margin:0 auto 18px;">
-              Your client starts clean without clutter. Import a PDF/Word question paper or build a custom question bank to launch a Squad Lobby, Solo Scrimmage, or Timed Exam.
+              Import a PDF/Word paper, upload notes in AI Studio, or create a manual question bank to launch your first quiz or examination.
             </p>
             <div style="display:flex; justify-content:center; gap:10px; flex-wrap:wrap;">
-              <button type="button" class="btn-aaa btn-aaa-gold btn-sm-aaa" onclick="navigateTo('banks','import')">📥 Import Question Paper</button>
-              <button type="button" class="btn-aaa btn-aaa-ghost btn-sm-aaa" onclick="navigateTo('banks','repo')">🏦 Create Question Bank</button>
-              <button type="button" class="btn-aaa btn-aaa-ghost btn-sm-aaa" onclick="navigateTo('banks','ai')">✨ AI Draft Studio</button>
+              <button type="button" class="btn-aaa btn-aaa-gold btn-sm-aaa" onclick="navigateTo('banks','import')">Import Question Paper</button>
+              <button type="button" class="btn-aaa btn-aaa-ghost btn-sm-aaa" onclick="navigateTo('banks','repo')">Create Question Bank</button>
+              <button type="button" class="btn-aaa btn-aaa-ghost btn-sm-aaa" onclick="navigateTo('banks','ai')">Open AI Studio</button>
             </div>
           </div>`}
       </div>
@@ -1803,20 +1806,44 @@
             </div>
           </div>
 
-          <label class="field-label">Optional Source Excerpt</label>
-          <textarea id="aiGenSource" class="arcade-textarea" rows="4" placeholder="Paste lecture notes, syllabus, or textbook excerpt to ground questions...">${E.escapeHtml(state.aiSourceText)}</textarea>
+          <div class="ai-upload-box">
+            <input type="file" id="aiStudioFileInput" multiple accept=".pdf,.docx,.txt,.csv,.json,.png,.jpg,.jpeg,.webp" style="display:none;" onchange="handleAiStudioFileUpload(this.files); this.value='';">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+              <div>
+                <strong style="font-size:0.92rem;">Upload Study Material / Question Paper</strong>
+                <div style="font-size:0.8rem; color:var(--text-sub);">Supports PDF, DOCX, TXT, CSV, JSON, PNG, JPG — extracted directly in your browser.</div>
+              </div>
+              <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                <button type="button" class="btn-aaa btn-aaa-primary btn-sm-aaa" onclick="document.getElementById('aiStudioFileInput').click()">Upload Files</button>
+                ${state.aiUploadedFiles?.length ? `<button type="button" class="btn-aaa btn-aaa-ghost btn-sm-aaa" onclick="clearAiUploadedFiles()">Clear Files</button>` : ''}
+              </div>
+            </div>
+            ${state.aiUploadedFiles?.length ? `
+              <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:10px;">
+                ${state.aiUploadedFiles.map(f => `<span class="game-pill pill-practice">${E.escapeHtml(f.name)} · ${f.draftCount} Qs / ${f.chars} chars</span>`).join('')}
+              </div>` : ''}
+          </div>
+
+          <label class="field-label" style="margin-top:12px;">Source Text / Notes (Auto-filled from uploaded files or paste manually)</label>
+          <textarea id="aiGenSource" class="arcade-textarea" rows="4" placeholder="Paste lecture notes, syllabus, or upload a file above...">${E.escapeHtml(state.aiSourceText)}</textarea>
 
           <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:14px; flex-wrap:wrap;">
             ${cfg.provider === 'none' ? `<button type="button" class="btn-aaa btn-aaa-ghost" onclick="setAiStudioTab('provider')">Connect AI Provider First</button>` : ''}
-            <button type="button" class="btn-aaa btn-aaa-gold" onclick="handleGenerateQuestionsAI()">✨ Generate Drafts → Review Queue</button>
+            <button type="button" class="btn-aaa btn-aaa-gold" onclick="handleGenerateQuestionsAI()">Generate Drafts → Review Queue</button>
           </div>
         </div>
       ` : activeTab === 'fetch' ? `
-        <div class="game-card">
-          <h3 style="font-size:1.3rem; margin-bottom:4px;">🎯 Smart Fetch Questions From Your Files</h3>
-          <p style="font-size:0.84rem; color:var(--text-sub); margin-bottom:14px;">Select matching questions by topic and Easy / Medium / Hard quota without fabricating answers.</p>
+        <div class="game-card surface-3d">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
+            <div>
+              <h3 style="font-size:1.3rem;">Smart Fetch Questions From Your Files</h3>
+              <p style="font-size:0.84rem; color:var(--text-sub);">Upload a file here or pick an existing Bank/Queue, then pull exact Easy / Medium / Hard counts.</p>
+            </div>
+            <input type="file" id="aiFetchFileInput" multiple accept=".pdf,.docx,.txt,.csv,.json,.png,.jpg,.jpeg,.webp" style="display:none;" onchange="handleAiStudioFileUpload(this.files); this.value='';">
+            <button type="button" class="btn-aaa btn-aaa-ghost btn-sm-aaa" onclick="document.getElementById('aiFetchFileInput').click()">+ Upload File</button>
+          </div>
 
-          <div style="display:grid; grid-template-columns:1.5fr 1fr; gap:10px; margin-bottom:12px;">
+          <div class="ai-fetch-top-grid">
             <div>
               <label class="field-label">Requirement / Focus</label>
               <input id="aiFetchReq" class="arcade-input" value="${E.escapeAttr(state.aiFetchReq || '')}" placeholder="e.g. Kinematics numericals and conceptual MCQs">
@@ -1965,6 +1992,42 @@
     const res = await AI.testPlatformProxy(url);
     if (res.ok) showAppPrompt({ title: 'Platform AI Proxy Online!', message: `Configured providers on server: Gemini=${res.providers.gemini ? 'YES' : 'NO'}, Groq=${res.providers.groq ? 'YES' : 'NO'}` });
     else showAppPrompt({ title: 'Proxy Connection Failed', message: res.error });
+  }
+
+  async function handleAiStudioFileUpload(fileList) {
+    const files = Array.from(fileList || []);
+    if (!files.length) return;
+    showToast(`Extracting ${files.length} file(s) in browser...`);
+    const extractedChunks = [];
+    const newDrafts = [];
+    for (const file of files) {
+      try {
+        const res = await E.extractFileInBrowser(file, {});
+        const drafts = (res.drafts || []).map(d => ({ ...d, status: 'pending' }));
+        if (drafts.length) newDrafts.push(...drafts);
+        const text = String(res.rawText || drafts.map(d => d.stemMd).join('\n') || '').trim();
+        if (text) extractedChunks.push(`--- ${file.name} ---\n${text}`);
+        state.aiUploadedFiles.push({ name: file.name, chars: text.length, draftCount: drafts.length });
+      } catch (err) {
+        showToast(`Could not read ${file.name}: ${err?.message || 'Unsupported file'}`);
+      }
+    }
+    if (newDrafts.length) {
+      const classified = await AI.classifyQuestionsDifficulty(newDrafts);
+      state.reviewDrafts.unshift(...classified);
+    }
+    if (extractedChunks.length) {
+      const merged = [state.aiSourceText, ...extractedChunks].filter(Boolean).join('\n\n');
+      state.aiSourceText = E.sanitizeInput(merged, 9000);
+    }
+    renderAiStudioView();
+    showToast(`Loaded ${files.length} file(s): ${newDrafts.length} questions added to Review Queue & source text ready!`);
+  }
+
+  function clearAiUploadedFiles() {
+    state.aiUploadedFiles = [];
+    state.aiSourceText = '';
+    renderAiStudioView();
   }
 
   async function handleSmartFetchQuestions() {
@@ -2424,6 +2487,8 @@
     commitApprovedDraftsToBanks,
     renderAiStudioView,
     setAiStudioTab,
+    handleAiStudioFileUpload,
+    clearAiUploadedFiles,
     onAiProvChange,
     handleSaveAiConfig,
     handleTestOllama,
