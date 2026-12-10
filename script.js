@@ -48,6 +48,7 @@
     aiDifficulty: 'medium',
     aiTopic: '',
     aiSourceText: '',
+    aiStudioTab: 'generate', // 'generate' | 'fetch' | 'audit' | 'provider'
     aiAuditResults: null,
     aiPerfInsight: null,
     // Quiz Builder & Analytics state
@@ -1707,6 +1708,12 @@
   // ========================================================================
   // 7. Optional AI Studio View (`ai`)
   // ========================================================================
+  function setAiStudioTab(tab) {
+    state.aiStudioTab = tab;
+    if (Sfx) Sfx.click();
+    renderAiStudioView();
+  }
+
   function renderAiStudioView() {
     const wrap = document.getElementById('banksSubContainer');
     if (!wrap) return;
@@ -1714,135 +1721,208 @@
     const cors = AI.getOllamaCorsInstructions();
     const banks = state.workspace.banks || [];
     const fetchResult = state.aiFetchResult || null;
+    const activeTab = state.aiStudioTab || 'generate';
+    const provLabel = cfg.provider === 'none'
+      ? 'Local Zero-Cost Engine'
+      : `${cfg.provider.toUpperCase()}${cfg.model ? ` · ${cfg.model}` : ''}`;
 
     wrap.innerHTML = `
-      <div class="game-card">
-        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
+      <div class="game-card ai-studio-shell">
+        <div class="ai-studio-header">
           <div>
-            <h2 style="font-size:1.35rem;">✨ AI Studio (Owner Proxy + Zero-Cost Fallbacks)</h2>
-            <p style="font-size:0.86rem; color:var(--text-sub);">Connect your Owner-Side Cloudflare Worker Proxy (keeps keys off client), optional user BYOK, or Local Ollama. Difficulty sorting &amp; requirement fetching also work free locally.</p>
+            <span class="aaa-kicker">OPTIONAL AI WORKSPACE · ZERO-COST FIRST</span>
+            <h2 style="font-size:1.55rem; margin-top:4px;">✨ AI Studio</h2>
+            <p style="font-size:0.86rem; color:var(--text-sub); margin-top:2px;">Generate draft questions, smart-fetch by difficulty from your files, or audit existing banks.</p>
           </div>
-          <span class="game-pill ${cfg.provider==='none'?'pill-neutral':'pill-practice'}">${cfg.provider==='none'?'Local Classifier Mode':`Connected: ${E.escapeHtml(cfg.provider.toUpperCase())}`}</span>
-        </div>
-
-        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:10px; margin-bottom:12px;">
-          <div>
-            <label class="field-label">AI Provider</label>
-            <select id="aiProvSelect" class="arcade-select" onchange="onAiProvChange()">
-              <option value="none" ${cfg.provider==='none'?'selected':''}>Local Zero-Cost Engine (No Key)</option>
-              <option value="platform" ${cfg.provider==='platform'?'selected':''}>QuizPilot Platform Proxy (Owner AI)</option>
-              <option value="gemini" ${cfg.provider==='gemini'?'selected':''}>Google Gemini (BYOK)</option>
-              <option value="openai" ${cfg.provider==='openai'?'selected':''}>OpenAI (BYOK)</option>
-              <option value="groq" ${cfg.provider==='groq'?'selected':''}>Groq Free Tier (BYOK)</option>
-              <option value="openrouter" ${cfg.provider==='openrouter'?'selected':''}>OpenRouter (BYOK)</option>
-              <option value="ollama" ${cfg.provider==='ollama'?'selected':''}>Local Ollama (Offline / Zero Cost)</option>
-            </select>
-          </div>
-          <div>
-            <label class="field-label">Model (Optional)</label>
-            <input id="aiModelInput" class="arcade-input" value="${E.escapeAttr(cfg.model)}" placeholder="e.g. gemini-2.5-flash / llama3.2">
-          </div>
-          <div id="aiKeyCol">
-            <label class="field-label" id="aiCredLabel">${cfg.provider==='platform' ? 'Cloudflare Worker URL' : cfg.provider==='ollama' ? 'Ollama Base URL' : 'BYOK API Key'}</label>
-            <input id="aiCredInput" type="${cfg.provider==='ollama'||cfg.provider==='platform'?'text':'password'}" class="arcade-input" value="${E.escapeAttr(cfg.provider==='platform' ? cfg.platformUrl : cfg.provider==='ollama' ? cfg.ollamaUrl : cfg.apiKey)}" placeholder="${cfg.provider==='platform' ? 'https://quizpilot-ai-proxy.<sub >.workers.dev' : cfg.provider==='ollama' ? 'http://localhost:11434' : 'Paste API key (browser only)'}">
+          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            <span class="game-pill ${cfg.provider === 'none' ? 'pill-neutral' : 'pill-practice'}">● ${E.escapeHtml(provLabel)}</span>
+            <button type="button" class="btn-aaa btn-aaa-ghost btn-sm-aaa" onclick="setAiStudioTab('provider')">⚙ Provider Settings</button>
           </div>
         </div>
 
-        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
-          <label style="font-size:0.84rem; display:inline-flex; align-items:center; gap:6px;"><input type="checkbox" id="aiRememberChk" ${cfg.rememberKey?'checked':''}> Remember key in localStorage (otherwise session-only)</label>
-          <div style="display:flex; gap:8px; flex-wrap:wrap;">
-            <button id="aiTestProxyBtn" class="btn-arcade btn-arcade-surface btn-sm-arcade" style="display:${cfg.provider==='platform'?'inline-flex':'none'};" onclick="handleTestPlatformProxy()">🔌 Test Proxy</button>
-            <button id="aiTestOllamaBtn" class="btn-arcade btn-arcade-surface btn-sm-arcade" style="display:${cfg.provider==='ollama'?'inline-flex':'none'};" onclick="handleTestOllama()">🔌 Test Ollama</button>
-            <button class="btn-arcade btn-arcade-indigo btn-sm-arcade" onclick="handleSaveAiConfig()">💾 Save Provider</button>
-            ${cfg.provider!=='none'?`<button class="btn-arcade btn-arcade-crimson btn-sm-arcade" onclick="AI.disconnectAiProvider(); renderAiStudioView(); showToast('AI disconnected.');">Disconnect</button>`:''}
-          </div>
+        <div class="ai-studio-tabs" role="tablist" aria-label="AI Studio Tools">
+          <button type="button" role="tab" aria-selected="${activeTab === 'generate'}" class="ai-studio-tab ${activeTab === 'generate' ? 'active' : ''}" onclick="setAiStudioTab('generate')">
+            <span>🪄 Generate Questions</span>
+            <small>Topic or notes → Review Queue</small>
+          </button>
+          <button type="button" role="tab" aria-selected="${activeTab === 'fetch'}" class="ai-studio-tab ${activeTab === 'fetch' ? 'active' : ''}" onclick="setAiStudioTab('fetch')">
+            <span>🎯 Smart Fetch</span>
+            <small>Pull Easy / Med / Hard sets</small>
+          </button>
+          <button type="button" role="tab" aria-selected="${activeTab === 'audit'}" class="ai-studio-tab ${activeTab === 'audit' ? 'active' : ''}" onclick="setAiStudioTab('audit')">
+            <span>🔬 Audit Bank</span>
+            <small>Check clarity &amp; explanations</small>
+          </button>
+          <button type="button" role="tab" aria-selected="${activeTab === 'provider'}" class="ai-studio-tab ${activeTab === 'provider' ? 'active' : ''}" onclick="setAiStudioTab('provider')">
+            <span>⚙ AI Provider</span>
+            <small>Proxy, BYOK, or Ollama</small>
+          </button>
         </div>
-
-        ${cfg.provider === 'ollama' ? `
-          <div style="margin-top:12px; padding:12px; border-radius:12px; background:var(--bg-inset); font-size:0.82rem; color:var(--text-sub);">
-            <strong>Browser Ollama CORS Setup:</strong> Run <code>${E.escapeHtml(cors.windows)}</code> (PowerShell) or <code>${E.escapeHtml(cors.linux)}</code> so Ollama allows requests from <code>${E.escapeHtml(cors.origin)}</code>.
-          </div>` : ''}
       </div>
 
-      <!-- Smart Requirement-Based Fetcher from Uploaded Files / Banks -->
-      <div class="game-card">
-        <h3 style="font-size:1.25rem; margin-bottom:6px;">🎯 Smart Fetch Questions From Your Uploaded Files</h3>
-        <p style="font-size:0.86rem; color:var(--text-sub); margin-bottom:12px;">Specify your topic, question types, and Easy / Medium / Hard counts. Fetches only matching questions from your uploaded drafts or banks without fabricating answers.</p>
-        <div style="display:grid; grid-template-columns:1.5fr 1fr; gap:10px; margin-bottom:10px;">
-          <input id="aiFetchReq" class="arcade-input" value="${E.escapeAttr(state.aiFetchReq || '')}" placeholder="Requirement (e.g. Kinematics numericals and conceptual MCQs)">
-          <select id="aiFetchSource" class="arcade-select">
-            <option value="__drafts__">Uploaded Review Queue (${state.reviewDrafts.length} Qs)</option>
-            ${banks.map(b => `<option value="${E.escapeAttr(b.id)}">Bank: ${E.escapeHtml(b.title)} (${b.questionCount || 0})</option>`).join('')}
-          </select>
-        </div>
-        <div style="display:grid; grid-template-columns:repeat(4, 1fr); gap:8px; margin-bottom:12px;">
-          <div><label class="field-label">Easy Count</label><input id="aiFetchEasy" type="number" min="0" max="50" class="arcade-input" value="${state.aiFetchEasy ?? 3}"></div>
-          <div><label class="field-label">Medium Count</label><input id="aiFetchMed" type="number" min="0" max="50" class="arcade-input" value="${state.aiFetchMed ?? 4}"></div>
-          <div><label class="field-label">Hard Count</label><input id="aiFetchHard" type="number" min="0" max="50" class="arcade-input" value="${state.aiFetchHard ?? 2}"></div>
-          <div style="display:flex; align-items:flex-end;"><button class="btn-arcade btn-arcade-gold" style="width:100%;" onclick="handleSmartFetchQuestions()">🎯 Fetch Matches</button></div>
-        </div>
-
-        ${fetchResult ? `
-          <div style="padding:14px; border-radius:12px; background:var(--bg-inset); border:var(--glass-border);">
-            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
-              <div>
-                <strong>Found ${fetchResult.selected.length} matching question(s)</strong>
-                <span class="game-pill pill-neutral" style="margin-left:6px;">${E.escapeHtml(fetchResult.source || 'local')}</span>
-                <div style="font-size:0.82rem; color:var(--gold); margin-top:4px;">${E.escapeHtml(fetchResult.gapReport || '')}</div>
-              </div>
-              ${fetchResult.selected.length ? `<button class="btn-arcade btn-arcade-emerald btn-sm-arcade" onclick="launchQuizBuilderWithFetched()">⚡ Build Quiz From Fetched</button>` : ''}
-            </div>
-            <div style="display:flex; flex-direction:column; gap:6px; max-height:220px; overflow-y:auto;">
-              ${fetchResult.selected.map((q, i) => `
-                <div style="padding:8px 10px; border-radius:8px; background:rgba(255,255,255,0.03); font-size:0.84rem; display:flex; justify-content:space-between; gap:8px;">
-                  <span><strong>#${i+1} [${E.escapeHtml((q.difficulty||'medium').toUpperCase())}]</strong> ${E.escapeHtml(String(q.stemMd || '').slice(0, 110))}</span>
-                  <span style="color:var(--text-sub); white-space:nowrap;">${E.escapeHtml(fetchResult.matchReasons?.[q.id || q.tempId] || '')}</span>
-                </div>`).join('')}
-            </div>
-          </div>` : ''}
-      </div>
-
-      <div class="cards-grid-2">
+      ${activeTab === 'generate' ? `
         <div class="game-card">
-          <h3 style="font-size:1.18rem; margin-bottom:10px;">🪄 Generate Questions to Review Queue</h3>
-          <label class="field-label">Topic</label>
-          <input id="aiGenTopic" class="arcade-input" style="margin-bottom:10px;" value="${E.escapeAttr(state.aiTopic)}" placeholder="e.g. Newton's Laws of Motion">
-          <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:8px; margin-bottom:10px;">
-            <input id="aiGenSubj" class="arcade-input" value="${E.escapeAttr(state.aiSubject)}" placeholder="Subject">
-            <select id="aiGenDiff" class="arcade-select"><option value="easy">Easy</option><option value="medium" selected>Medium</option><option value="hard">Hard</option></select>
-            <input id="aiGenCount" type="number" min="1" max="20" class="arcade-input" value="${state.aiDraftsCount}">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
+            <div>
+              <h3 style="font-size:1.3rem;">🪄 Generate Draft Questions</h3>
+              <p style="font-size:0.84rem; color:var(--text-sub);">All generated drafts go to your Mandatory Review Queue before entering any bank.</p>
+            </div>
+            ${state.reviewDrafts.length ? `<button type="button" class="btn-aaa btn-aaa-ghost btn-sm-aaa" onclick="navigateTo('banks','import')">📥 Review Queue (${state.reviewDrafts.length})</button>` : ''}
           </div>
-          <div style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:10px; font-size:0.8rem;">
-            <label><input type="checkbox" class="ai-type-chk" value="single_mcq" checked> Single MCQ</label>
-            <label><input type="checkbox" class="ai-type-chk" value="multi_mcq"> Multi MCQ</label>
-            <label><input type="checkbox" class="ai-type-chk" value="true_false" checked> True/False</label>
-            <label><input type="checkbox" class="ai-type-chk" value="short_answer" checked> Short Answer</label>
+
+          <div class="ai-form-grid">
+            <div>
+              <label class="field-label">Topic</label>
+              <input id="aiGenTopic" class="arcade-input" value="${E.escapeAttr(state.aiTopic)}" placeholder="e.g. Newton's Laws of Motion">
+            </div>
+            <div>
+              <label class="field-label">Subject</label>
+              <input id="aiGenSubj" class="arcade-input" value="${E.escapeAttr(state.aiSubject)}" placeholder="Physics / CS">
+            </div>
+            <div>
+              <label class="field-label">Difficulty</label>
+              <select id="aiGenDiff" class="arcade-select">
+                <option value="easy" ${state.aiDifficulty === 'easy' ? 'selected' : ''}>Easy</option>
+                <option value="medium" ${state.aiDifficulty === 'medium' ? 'selected' : ''}>Medium</option>
+                <option value="hard" ${state.aiDifficulty === 'hard' ? 'selected' : ''}>Hard</option>
+              </select>
+            </div>
+            <div>
+              <label class="field-label">Count</label>
+              <input id="aiGenCount" type="number" min="1" max="20" class="arcade-input" value="${state.aiDraftsCount}">
+            </div>
           </div>
+
+          <div style="margin:12px 0;">
+            <label class="field-label">Question Types</label>
+            <div style="display:flex; gap:14px; flex-wrap:wrap; font-size:0.86rem;">
+              <label style="display:inline-flex; align-items:center; gap:6px;"><input type="checkbox" class="ai-type-chk" value="single_mcq" checked> Single MCQ</label>
+              <label style="display:inline-flex; align-items:center; gap:6px;"><input type="checkbox" class="ai-type-chk" value="multi_mcq"> Multi MCQ</label>
+              <label style="display:inline-flex; align-items:center; gap:6px;"><input type="checkbox" class="ai-type-chk" value="true_false" checked> True / False</label>
+              <label style="display:inline-flex; align-items:center; gap:6px;"><input type="checkbox" class="ai-type-chk" value="short_answer" checked> Short Answer</label>
+            </div>
+          </div>
+
           <label class="field-label">Optional Source Excerpt</label>
-          <textarea id="aiGenSource" class="arcade-textarea" rows="3" placeholder="Paste lecture notes or textbook paragraph...">${E.escapeHtml(state.aiSourceText)}</textarea>
-          <button class="btn-arcade btn-arcade-gold" style="width:100%; margin-top:12px;" onclick="handleGenerateQuestionsAI()">✨ Generate Drafts</button>
-        </div>
+          <textarea id="aiGenSource" class="arcade-textarea" rows="4" placeholder="Paste lecture notes, syllabus, or textbook excerpt to ground questions...">${E.escapeHtml(state.aiSourceText)}</textarea>
 
+          <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:14px; flex-wrap:wrap;">
+            ${cfg.provider === 'none' ? `<button type="button" class="btn-aaa btn-aaa-ghost" onclick="setAiStudioTab('provider')">Connect AI Provider First</button>` : ''}
+            <button type="button" class="btn-aaa btn-aaa-gold" onclick="handleGenerateQuestionsAI()">✨ Generate Drafts → Review Queue</button>
+          </div>
+        </div>
+      ` : activeTab === 'fetch' ? `
         <div class="game-card">
-          <h3 style="font-size:1.18rem; margin-bottom:10px;">🔬 Audit Bank &amp; Apply Explanations</h3>
-          <select id="aiAuditBankSelect" class="arcade-select" style="margin-bottom:10px;" onchange="state.selectedBankId=this.value;">
-            <option value="">-- Choose Question Bank --</option>
-            ${banks.map(b => `<option value="${E.escapeAttr(b.id)}" ${b.id===state.selectedBankId?'selected':''}>${E.escapeHtml(b.title)} (${b.questionCount || 0})</option>`).join('')}
-          </select>
-          <button class="btn-arcade btn-arcade-emerald" onclick="handleAuditActiveBankAI()">🔍 Audit Selected Bank</button>
+          <h3 style="font-size:1.3rem; margin-bottom:4px;">🎯 Smart Fetch Questions From Your Files</h3>
+          <p style="font-size:0.84rem; color:var(--text-sub); margin-bottom:14px;">Select matching questions by topic and Easy / Medium / Hard quota without fabricating answers.</p>
+
+          <div style="display:grid; grid-template-columns:1.5fr 1fr; gap:10px; margin-bottom:12px;">
+            <div>
+              <label class="field-label">Requirement / Focus</label>
+              <input id="aiFetchReq" class="arcade-input" value="${E.escapeAttr(state.aiFetchReq || '')}" placeholder="e.g. Kinematics numericals and conceptual MCQs">
+            </div>
+            <div>
+              <label class="field-label">Question Source</label>
+              <select id="aiFetchSource" class="arcade-select">
+                <option value="__drafts__">Uploaded Review Queue (${state.reviewDrafts.length} Qs)</option>
+                ${banks.map(b => `<option value="${E.escapeAttr(b.id)}">Bank: ${E.escapeHtml(b.title)} (${b.questionCount || 0})</option>`).join('')}
+              </select>
+            </div>
+          </div>
+
+          <div class="ai-form-grid" style="margin-bottom:14px;">
+            <div><label class="field-label">Easy Count</label><input id="aiFetchEasy" type="number" min="0" max="50" class="arcade-input" value="${state.aiFetchEasy ?? 3}"></div>
+            <div><label class="field-label">Medium Count</label><input id="aiFetchMed" type="number" min="0" max="50" class="arcade-input" value="${state.aiFetchMed ?? 4}"></div>
+            <div><label class="field-label">Hard Count</label><input id="aiFetchHard" type="number" min="0" max="50" class="arcade-input" value="${state.aiFetchHard ?? 2}"></div>
+            <div style="display:flex; align-items:flex-end;"><button type="button" class="btn-aaa btn-aaa-gold" style="width:100%;" onclick="handleSmartFetchQuestions()">🎯 Fetch Matches</button></div>
+          </div>
+
+          ${fetchResult ? `
+            <div style="padding:14px; border-radius:12px; background:var(--bg-inset); border:var(--glass-border);">
+              <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+                <div>
+                  <strong>Found ${fetchResult.selected.length} matching question(s)</strong>
+                  <span class="game-pill pill-neutral" style="margin-left:6px;">${E.escapeHtml(fetchResult.source || 'local')}</span>
+                  <div style="font-size:0.82rem; color:var(--gold); margin-top:4px;">${E.escapeHtml(fetchResult.gapReport || '')}</div>
+                </div>
+                ${fetchResult.selected.length ? `<button type="button" class="btn-aaa btn-aaa-emerald btn-sm-aaa" onclick="launchQuizBuilderWithFetched()">⚡ Build Quiz From Fetched</button>` : ''}
+              </div>
+              <div style="display:flex; flex-direction:column; gap:6px; max-height:260px; overflow-y:auto;">
+                ${fetchResult.selected.map((q, i) => `
+                  <div style="padding:8px 10px; border-radius:8px; background:rgba(255,255,255,0.03); font-size:0.84rem; display:flex; justify-content:space-between; gap:8px;">
+                    <span><strong>#${i+1} [${E.escapeHtml((q.difficulty || 'medium').toUpperCase())}]</strong> ${E.escapeHtml(String(q.stemMd || '').slice(0, 110))}</span>
+                    <span style="color:var(--text-sub); white-space:nowrap;">${E.escapeHtml(fetchResult.matchReasons?.[q.id || q.tempId] || '')}</span>
+                  </div>`).join('')}
+              </div>
+            </div>` : ''}
+        </div>
+      ` : activeTab === 'audit' ? `
+        <div class="game-card">
+          <h3 style="font-size:1.3rem; margin-bottom:4px;">🔬 Audit Bank &amp; Apply Explanations</h3>
+          <p style="font-size:0.84rem; color:var(--text-sub); margin-bottom:14px;">Detect ambiguous phrasing, verify suggested difficulty, and apply missing explanations.</p>
+          <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
+            <select id="aiAuditBankSelect" class="arcade-select" style="flex:1 1 260px;" onchange="state.selectedBankId=this.value;">
+              <option value="">-- Choose Question Bank --</option>
+              ${banks.map(b => `<option value="${E.escapeAttr(b.id)}" ${b.id === state.selectedBankId ? 'selected' : ''}>${E.escapeHtml(b.title)} (${b.questionCount || 0})</option>`).join('')}
+            </select>
+            <button type="button" class="btn-aaa btn-aaa-emerald" onclick="handleAuditActiveBankAI()">🔍 Audit Selected Bank</button>
+          </div>
           ${state.aiAuditResults ? `
-            <div style="margin-top:12px; display:flex; flex-direction:column; gap:8px; max-height:260px; overflow-y:auto;">
+            <div style="margin-top:14px; display:flex; flex-direction:column; gap:8px; max-height:320px; overflow-y:auto;">
               ${state.aiAuditResults.map((r, rIdx) => `
-                <div style="padding:10px; border-radius:10px; background:var(--bg-inset); font-size:0.84rem;">
-                  <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
-                    <span class="game-pill ${r.ambiguous?'pill-warn':'pill-practice'}">${r.ambiguous ? '⚠ Ambiguity Flag' : '✓ Clear'} · ${E.escapeHtml(r.suggestedDifficulty || 'medium')}</span>
-                    <button class="btn-arcade btn-arcade-surface btn-sm-arcade" onclick="applyAuditFixToQuestion(${rIdx})">Apply Fix</button>
+                <div style="padding:12px; border-radius:10px; background:var(--bg-inset); border:var(--glass-border); font-size:0.86rem;">
+                  <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+                    <span class="game-pill ${r.ambiguous ? 'pill-warn' : 'pill-practice'}">${r.ambiguous ? '⚠ Ambiguity Flag' : '✓ Clear'} · ${E.escapeHtml(r.suggestedDifficulty || 'medium')}</span>
+                    <button type="button" class="btn-aaa btn-aaa-ghost btn-sm-aaa" onclick="applyAuditFixToQuestion(${rIdx})">Apply Fix</button>
                   </div>
-                  <div style="margin-top:4px;">${E.escapeHtml(r.ambiguityNote || r.explanationMd || '')}</div>
+                  <div style="margin-top:6px; color:var(--text-sub);">${E.escapeHtml(r.ambiguityNote || r.explanationMd || '')}</div>
                 </div>`).join('')}
             </div>` : ''}
         </div>
-      </div>
+      ` : `
+        <div class="game-card">
+          <h3 style="font-size:1.3rem; margin-bottom:4px;">⚙ AI Provider &amp; Keys</h3>
+          <p style="font-size:0.84rem; color:var(--text-sub); margin-bottom:14px;">Use the free Local Engine, connect a Cloudflare Worker Owner Proxy, add your own BYOK key (browser-only), or run Local Ollama.</p>
+
+          <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(210px, 1fr)); gap:10px; margin-bottom:14px;">
+            <div>
+              <label class="field-label">AI Provider</label>
+              <select id="aiProvSelect" class="arcade-select" onchange="onAiProvChange()">
+                <option value="none" ${cfg.provider === 'none' ? 'selected' : ''}>Local Zero-Cost Engine (No Key)</option>
+                <option value="platform" ${cfg.provider === 'platform' ? 'selected' : ''}>QuizPilot Platform Proxy (Owner AI)</option>
+                <option value="gemini" ${cfg.provider === 'gemini' ? 'selected' : ''}>Google Gemini (BYOK)</option>
+                <option value="openai" ${cfg.provider === 'openai' ? 'selected' : ''}>OpenAI (BYOK)</option>
+                <option value="groq" ${cfg.provider === 'groq' ? 'selected' : ''}>Groq Free Tier (BYOK)</option>
+                <option value="openrouter" ${cfg.provider === 'openrouter' ? 'selected' : ''}>OpenRouter (BYOK)</option>
+                <option value="ollama" ${cfg.provider === 'ollama' ? 'selected' : ''}>Local Ollama (Offline / Zero Cost)</option>
+              </select>
+            </div>
+            <div>
+              <label class="field-label">Model (Optional)</label>
+              <input id="aiModelInput" class="arcade-input" value="${E.escapeAttr(cfg.model)}" placeholder="e.g. gemini-2.5-flash / llama3.2">
+            </div>
+            <div id="aiKeyCol">
+              <label class="field-label" id="aiCredLabel">${cfg.provider === 'platform' ? 'Cloudflare Worker URL' : cfg.provider === 'ollama' ? 'Ollama Base URL' : 'BYOK API Key'}</label>
+              <input id="aiCredInput" type="${cfg.provider === 'ollama' || cfg.provider === 'platform' ? 'text' : 'password'}" class="arcade-input" value="${E.escapeAttr(cfg.provider === 'platform' ? cfg.platformUrl : cfg.provider === 'ollama' ? cfg.ollamaUrl : cfg.apiKey)}" placeholder="${cfg.provider === 'platform' ? 'https://quizpilot-ai-proxy.example.workers.dev' : cfg.provider === 'ollama' ? 'http://localhost:11434' : 'Paste API key (browser only)'}">
+            </div>
+          </div>
+
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+            <label style="font-size:0.84rem; display:inline-flex; align-items:center; gap:6px;"><input type="checkbox" id="aiRememberChk" ${cfg.rememberKey ? 'checked' : ''}> Remember key in localStorage (otherwise session-only)</label>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <button id="aiTestProxyBtn" class="btn-aaa btn-aaa-ghost btn-sm-aaa" style="display:${cfg.provider === 'platform' ? 'inline-flex' : 'none'};" onclick="handleTestPlatformProxy()">🔌 Test Proxy</button>
+              <button id="aiTestOllamaBtn" class="btn-aaa btn-aaa-ghost btn-sm-aaa" style="display:${cfg.provider === 'ollama' ? 'inline-flex' : 'none'};" onclick="handleTestOllama()">🔌 Test Ollama</button>
+              <button class="btn-aaa btn-aaa-gold btn-sm-aaa" onclick="handleSaveAiConfig()">💾 Save Provider</button>
+              ${cfg.provider !== 'none' ? `<button class="btn-aaa btn-aaa-crimson btn-sm-aaa" onclick="AI.disconnectAiProvider(); renderAiStudioView(); showToast('AI disconnected.');">Disconnect</button>` : ''}
+            </div>
+          </div>
+
+          ${cfg.provider === 'ollama' ? `
+            <div style="margin-top:14px; padding:12px; border-radius:12px; background:var(--bg-inset); font-size:0.82rem; color:var(--text-sub);">
+              <strong>Browser Ollama CORS Setup:</strong> Run <code>${E.escapeHtml(cors.windows)}</code> (PowerShell) or <code>${E.escapeHtml(cors.linux)}</code> so Ollama allows requests from <code>${E.escapeHtml(cors.origin)}</code>.
+            </div>` : ''}
+        </div>
+      `}
     `;
   }
 
@@ -2343,6 +2423,7 @@
     applySelectedCrop,
     commitApprovedDraftsToBanks,
     renderAiStudioView,
+    setAiStudioTab,
     onAiProvChange,
     handleSaveAiConfig,
     handleTestOllama,
