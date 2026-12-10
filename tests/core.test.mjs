@@ -241,6 +241,7 @@ test('Full 7-script browser boot executes cleanly and initializes app shell with
     }
     assert.equal(typeof sandbox.bootstrapAuthAndApp, 'function');
     assert.equal(typeof sandbox.toggleLiveMultiChoice, 'function');
+    assert.equal(typeof sandbox.enterTestFullscreen, 'function');
   } finally {
     timers.forEach(id => clearTimeout(id));
   }

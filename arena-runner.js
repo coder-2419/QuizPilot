@@ -685,6 +685,50 @@
     return openExamRunner(qz, mode, callsign);
   }
 
+  function isFullscreenActive() {
+    return Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+  }
+
+  function enterTestFullscreen() {
+    const target = document.documentElement;
+    if (!target || isFullscreenActive()) return;
+    try {
+      if (target.requestFullscreen) {
+        const p = target.requestFullscreen();
+        if (p && typeof p.catch === 'function') p.catch(() => {});
+      } else if (target.webkitRequestFullscreen) {
+        target.webkitRequestFullscreen();
+      }
+    } catch {}
+  }
+
+  function exitTestFullscreen() {
+    try {
+      if (document.fullscreenElement && document.exitFullscreen) {
+        document.exitFullscreen().catch(() => {});
+      } else if (document.webkitFullscreenElement && document.webkitExitFullscreen) {
+        document.webkitExitFullscreen();
+      }
+    } catch {}
+  }
+
+  function onRunnerFullscreenChange() {
+    const R = S.runner;
+    if (!R) return;
+    const activeExam = R.type === 'exam' && R.phase === 'active';
+    const activeLive = R.type === 'live' && R.session?.status === 'active';
+    if ((activeExam || activeLive) && !isFullscreenActive()) {
+      R.fullscreenExitCount = (R.fullscreenExitCount || 0) + 1;
+      if (Array.isArray(R.suspiciousLog)) {
+        R.suspiciousLog.push({ event: 'fullscreen_exit', at: new Date().toISOString() });
+      }
+      if (R.type === 'exam') persistExamAutosave();
+      root.showToast('Fullscreen exited — click ⛶ Fullscreen to return to test mode.');
+    }
+    if (R.type === 'exam') renderExamRunnerOverlay();
+    else if (R.type === 'live') renderLiveParticipantOverlay();
+  }
+
   function cleanupRunner() {
     if (liveUnsubRunnerRoom) { liveUnsubRunnerRoom(); liveUnsubRunnerRoom = null; }
     if (liveUnsubRunnerPlayers) { liveUnsubRunnerPlayers(); liveUnsubRunnerPlayers = null; }
@@ -692,7 +736,10 @@
     clearInterval(runnerTimerHandle);
     clearInterval(countdownHandle);
     document.removeEventListener('visibilitychange', onRunnerVisibilityChange);
+    document.removeEventListener('fullscreenchange', onRunnerFullscreenChange);
+    document.removeEventListener('webkitfullscreenchange', onRunnerFullscreenChange);
     document.removeEventListener('keydown', onArenaKeyDown);
+    exitTestFullscreen();
     S.runner = null;
     const ov = document.getElementById('runnerOverlay');
     if (ov) { ov.style.display = 'none'; ov.innerHTML = ''; }
@@ -802,6 +849,8 @@
     const ov = document.getElementById('runnerOverlay');
     ov.style.display = 'flex';
     document.addEventListener('keydown', onArenaKeyDown);
+    document.addEventListener('fullscreenchange', onRunnerFullscreenChange);
+    document.addEventListener('webkitfullscreenchange', onRunnerFullscreenChange);
     clearInterval(runnerTimerHandle);
     runnerTimerHandle = setInterval(() => {
       if (S.runner?.type === 'live' && S.runner.session.status === 'active' && S.runner.countdownValue === null) {
@@ -857,6 +906,7 @@
   function launchSimulatedSquadCountdown() {
     const R = S.runner;
     if (!R || !R.isSimulated) return;
+    enterTestFullscreen();
     if (!R.myReady) {
       R.myReady = true;
       if (Sfx) Sfx.readyLockIn();
@@ -1278,6 +1328,7 @@
         <div style="display:flex; align-items:center; gap:10px;">
           <span class="game-pill pill-warn">ROUND ${st.currentQuestionIndex + 1} / ${st.totalQuestions}</span>
           <strong id="liveTimerText" style="font-family:var(--font-display); font-size:1.45rem; color:var(--gold); min-width:44px; text-align:right;">${st.questionDurationSec || 25}s</strong>
+          ${!isFullscreenActive() ? `<button class="btn-aaa btn-aaa-gold btn-sm-aaa" onclick="enterTestFullscreen()" title="Enter Fullscreen Test Mode">⛶ FULLSCREEN</button>` : ''}
           <button class="btn-aaa btn-aaa-ghost btn-sm-aaa" onclick="cleanupRunner()">EXIT</button>
         </div>
       </div>
@@ -1443,14 +1494,15 @@
   async function beginActiveExamPhase() {
     const R = S.runner;
     if (!R) return;
+    // Call fullscreen synchronously inside the click gesture before any await
+    enterTestFullscreen();
     R.phase = 'active';
     R.startedAtMs = Date.now();
     if (R.mode === 'practice') {
       R.reviewKeys = await FB.fetchReviewKeysForParticipant(R.quiz);
     }
-    if (R.mode === 'exam' && document.documentElement.requestFullscreen) {
-      document.documentElement.requestFullscreen().catch(() => {});
-    }
+    document.addEventListener('fullscreenchange', onRunnerFullscreenChange);
+    document.addEventListener('webkitfullscreenchange', onRunnerFullscreenChange);
     persistExamAutosave();
     startExamTimerLoop();
     renderExamRunnerOverlay();
@@ -1716,6 +1768,7 @@
           ${R.tabSwitchCount > 0 ? `<span class="game-pill pill-warn">Tab Switches: ${R.tabSwitchCount}</span>` : ''}
         </div>
         <div style="display:flex; align-items:center; gap:8px;">
+          ${!isFullscreenActive() ? `<button class="btn-aaa btn-aaa-gold btn-sm-aaa" onclick="enterTestFullscreen()">⛶ Fullscreen</button>` : ''}
           <button class="btn-arcade btn-arcade-surface btn-sm-arcade" onclick="S.runner.calcOpen=!S.runner.calcOpen; renderExamRunnerOverlay();">🧮 Calc</button>
           <span id="examTimerPill" class="game-pill ${R.remainingSec<60?'pill-live':'pill-neutral'}" style="font-size:0.9rem;">⏱ ${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}</span>
           <button class="btn-arcade btn-arcade-emerald btn-sm-arcade" onclick="submitActiveExam(false)">✓ Submit</button>
@@ -2129,6 +2182,7 @@
     joinQuizByPin,
     startLocalOrRemoteQuiz,
     cleanupRunner,
+    enterTestFullscreen,
     advanceSimulatedLiveDemo,
     launchSimulatedSquadCountdown,
     toggleLiveReadyState,
