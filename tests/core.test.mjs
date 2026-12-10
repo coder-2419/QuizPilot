@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import vm from 'node:vm';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
@@ -182,4 +183,65 @@ test('Form and XSS sanitizers block script tags, control chars, and unsafe image
   assert.equal(E.sanitizeImageDataUrl('data:image/svg+xml;base64,PHN2Zz4='), '');
   assert.equal(E.sanitizeImageDataUrl('javascript:alert(1)'), '');
   assert.equal(E.sanitizeImageDataUrl('data:image/png;base64,iVBORw0KGgo='), 'data:image/png;base64,iVBORw0KGgo=');
+});
+
+test('Full 7-script browser boot executes cleanly and initializes app shell without ReferenceError', () => {
+  const noop = () => {};
+  const elMock = () => ({
+    style: {},
+    classList: { toggle: noop, add: noop, remove: noop, contains: () => false },
+    dataset: {},
+    setAttribute: noop,
+    getAttribute: () => '',
+    appendChild: noop,
+    remove: noop,
+    addEventListener: noop,
+    querySelectorAll: () => [],
+    querySelector: () => null,
+    innerHTML: '',
+    textContent: '',
+    value: '',
+    offsetWidth: 80,
+    offsetLeft: 10
+  });
+  const timers = [];
+  const trackTimeout = (fn, ms) => {
+    const id = setTimeout(fn, ms);
+    timers.push(id);
+    return id;
+  };
+  const sandbox = {
+    console, setTimeout: trackTimeout, clearTimeout, setInterval, clearInterval, URLSearchParams, Date, Math, JSON, Array, Object, String, Number, Boolean, Set, Map, Promise, RegExp, Error,
+    window: null,
+    document: {
+      body: { classList: { toggle: noop, add: noop, remove: noop, contains: () => false }, appendChild: noop },
+      documentElement: { style: { setProperty: noop } },
+      getElementById: () => elMock(),
+      querySelectorAll: () => [],
+      addEventListener: noop,
+      removeEventListener: noop,
+      createElement: () => elMock()
+    },
+    navigator: {},
+    localStorage: { getItem: () => null, setItem: noop, removeItem: noop },
+    sessionStorage: { getItem: () => null, setItem: noop, removeItem: noop }
+  };
+  sandbox.window = sandbox;
+  sandbox.window.addEventListener = noop;
+  sandbox.window.removeEventListener = noop;
+  sandbox.window.location = { origin: 'http://localhost:8080', pathname: '/', search: '' };
+  sandbox.window.scrollTo = noop;
+  sandbox.globalThis = sandbox;
+  vm.createContext(sandbox);
+
+  try {
+    for (const f of ['soundEngine.js', 'avatar.js', 'parser.js', 'ai-studio.js', 'firebase-sync.js', 'script.js', 'arena-runner.js']) {
+      const code = fs.readFileSync(new URL(`../${f}`, import.meta.url), 'utf8');
+      assert.doesNotThrow(() => vm.runInContext(code, sandbox, { filename: f }), `${f} threw during boot`);
+    }
+    assert.equal(typeof sandbox.bootstrapAuthAndApp, 'function');
+    assert.equal(typeof sandbox.toggleLiveMultiChoice, 'function');
+  } finally {
+    timers.forEach(id => clearTimeout(id));
+  }
 });

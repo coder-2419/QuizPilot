@@ -65,6 +65,16 @@
       <div id="aaaBootStatus" class="aaa-boot-status">INITIALIZING QUIZ ENGINE...</div>
     </div>
   </div>
+  <script>
+    setTimeout(function () {
+      var el = document.getElementById('aaaBootLoader');
+      if (el && !el.dataset.done) {
+        el.dataset.done = '1';
+        el.classList.add('is-dismissed');
+        setTimeout(function () { if (el.parentNode) el.parentNode.removeChild(el); }, 420);
+      }
+    }, 3400);
+  </script>
 
   <!-- Dynamic Radial Ambient Spotlight (shifts to match active mode or equipped player aura) -->
   <div id="aaaAmbientSpotlight" class="aaa-ambient-spotlight" aria-hidden="true"></div>

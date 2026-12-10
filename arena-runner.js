@@ -1072,6 +1072,16 @@
     renderLiveParticipantOverlay();
   }
 
+  function toggleLiveMultiChoice(optId) {
+    const R = S.runner;
+    if (!R || R.session.status !== 'active') return;
+    if (!R.multiLiveSelection) R.multiLiveSelection = new Set();
+    if (R.multiLiveSelection.has(optId)) R.multiLiveSelection.delete(optId);
+    else R.multiLiveSelection.add(optId);
+    if (Sfx) Sfx.click();
+    renderLiveParticipantOverlay();
+  }
+
   function renderVictoryPodiumAndLeaderboardHtml({ title, leaderboard, selfUid, mySummary, earnedXp = 0, prevXp = 0, canPlayAgain = false }) {
     const newXp = prevXp + earnedXp;
     const oldLvInfo = root.getPlayerLevelInfo ? root.getPlayerLevelInfo(prevXp) : { level: 1, pct: 0 };
