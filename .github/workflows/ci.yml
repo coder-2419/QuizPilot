@@ -18,6 +18,8 @@ jobs:
 
       - name: JS syntax check
         run: |
+          node --check soundEngine.js
+          node --check avatar.js
           node --check parser.js
           node --check ai-studio.js
           node --check firebase-sync.js

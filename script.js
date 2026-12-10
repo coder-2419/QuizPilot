@@ -9,16 +9,21 @@
   const E = root.QuizPilotEngine;
   const AI = root.QuizPilotAI;
   const FB = root.QuizPilotFirebase;
+  const Sfx = root.QuizPilotSound;
+  const Av = root.QuizPilotAvatar;
 
-  const THEME_KEY = 'quizpilot_theme_v2';
   const READABLE_KEY = 'quizpilot_readable_v2';
   const CRASH_RECOVERY_KEY = 'quizpilot_active_attempt_v2';
 
+  const initialAvatar = Av ? Av.loadLocalAvatarConfig() : null;
+
   const state = {
     user: null,
-    profile: { uid: 'guest', displayName: 'Player', role: 'participant', xp: 0, streak: 0, badges: [] },
+    profile: { uid: 'guest', displayName: 'Player', role: 'participant', xp: 0, streak: 0, badges: [], avatarConfig: initialAvatar },
     authMode: 'signin', // 'signin' | 'register'
-    activeTab: 'studio', // 'studio' | 'banks' | 'quizzes' | 'settings'
+    activeTab: 'studio', // 'studio' | 'locker' | 'leaderboard' | 'banks' | 'quizzes' | 'settings'
+    lockerTab: 'outfit',
+    lockerDraft: initialAvatar ? { ...initialAvatar } : null,
     banksSubTab: 'repo', // 'repo' | 'import' | 'ai'
     quizzesSubTab: 'builder', // 'builder' | 'live' | 'join' | 'analytics'
     workspace: FB.readLocalCache(),
@@ -104,65 +109,83 @@
   }
 
   function applyStoredPreferences() {
-    const theme = localStorage.getItem(THEME_KEY) || 'dark';
-    document.body.classList.toggle('dark-mode', theme === 'dark');
     const readable = localStorage.getItem(READABLE_KEY) === 'true';
     document.body.classList.toggle('readable-font', readable);
     updateHud();
   }
 
-  function toggleDarkMode() {
-    const isDark = !document.body.classList.contains('dark-mode');
-    document.body.classList.toggle('dark-mode', isDark);
-    localStorage.setItem(THEME_KEY, isDark ? 'dark' : 'light');
-    updateHud();
+  function applyAmbientAuraRgb() {
+    // Tactical Broadcast uses matte solid surfaces without glowing ambient orbs
   }
 
   function toggleReadableMode() {
     const next = !document.body.classList.contains('readable-font');
     document.body.classList.toggle('readable-font', next);
     localStorage.setItem(READABLE_KEY, next ? 'true' : 'false');
-    showToast(next ? 'Comfort Reading (Lexend) enabled.' : 'Standard Game font restored.');
+    showToast(next ? 'Comfort Reading (Lexend) enabled.' : 'AAA Display typography restored.');
   }
 
   function toggleSoundFx() {
-    const next = !AI.isSoundEnabled();
-    AI.setSoundEnabled(next);
-    if (next) AI.gameSounds.click();
+    const next = Sfx ? Sfx.toggleSound() : !AI.isSoundEnabled();
+    if (!Sfx) {
+      AI.setSoundEnabled(next);
+      if (next) AI.gameSounds.click();
+    }
     updateHud();
-    showToast(next ? 'Arcade Sound FX enabled.' : 'Sound FX muted.');
+    showToast(next ? 'Audio FX enabled.' : 'Audio FX muted.');
+  }
+
+  function getPlayerLevelInfo(xpVal = 0) {
+    const xp = Math.max(0, Number(xpVal) || 0);
+    const level = Math.floor(xp / 500) + 1;
+    const within = xp % 500;
+    const pct = Math.round((within / 500) * 100);
+    return { xp, level, within, pct };
   }
 
   function updateHud() {
-    const isDark = document.body.classList.contains('dark-mode');
-    const tIcon = document.getElementById('themeToggleIcon');
-    const tLabel = document.getElementById('drawerThemeLabel');
-    if (tIcon) tIcon.textContent = isDark ? '🌙' : '☀️';
-    if (tLabel) tLabel.textContent = isDark ? '🌙 Midnight Arena' : '☀️ Daylight Arena';
-
+    const soundOn = Sfx ? Sfx.isSoundEnabled() : AI.isSoundEnabled();
     const sIcon = document.getElementById('soundToggleIcon');
-    if (sIcon) sIcon.textContent = AI.isSoundEnabled() ? '🔊' : '🔇';
+    const sLabel = document.getElementById('drawerSoundLabel');
+    if (sIcon) sIcon.textContent = soundOn ? '🔊' : '🔇';
+    if (sLabel) sLabel.textContent = soundOn ? '🔊 Audio FX: ON' : '🔇 Audio FX: MUTED';
 
+    const avCfg = state.profile?.avatarConfig || (Av ? Av.loadLocalAvatarConfig() : null);
+    if (Av && avCfg) {
+      applyAmbientAuraRgb(Av.getAuraMeta(avCfg).rgb);
+      const portEl = document.getElementById('hudAvatarPortrait');
+      if (portEl) portEl.innerHTML = Av.renderAvatarHtml(avCfg, { mode: 'portrait', animate: false });
+    }
+
+    const { xp, level, pct } = getPlayerLevelInfo(state.profile?.xp || 0);
+    const callsign = state.profile?.nickname || state.user?.displayName || (state.user?.email || '').split('@')[0] || 'PLAYER';
+    const nameEl = document.getElementById('hudPlayerName');
+    const lvlEl = document.getElementById('hudLevelBadge');
+    const xpFill = document.getElementById('hudXpFill');
     const xpVal = document.getElementById('hudXpVal');
-    if (xpVal) xpVal.textContent = `${state.profile?.xp || 0} XP`;
+    const streakVal = document.getElementById('hudStreakVal');
+    if (nameEl) nameEl.textContent = callsign.toUpperCase();
+    if (lvlEl) lvlEl.textContent = `LV.${level}`;
+    if (xpFill) xpFill.style.width = `${pct}%`;
+    if (xpVal) xpVal.textContent = `${xp} XP`;
+    if (streakVal) streakVal.textContent = String(state.profile?.streak || 0);
 
     const hAuth = document.getElementById('headerAuthBtn');
     const mAuth = document.getElementById('authMenuItem');
     if (state.user && !state.user.isAnonymous) {
-      const name = state.profile?.nickname || state.user.displayName || (state.user.email || '').split('@')[0] || 'Creator';
-      if (hAuth) hAuth.textContent = `👤 ${name.slice(0, 14)}`;
-      if (mAuth) mAuth.textContent = `👤 ${name} (Signed In)`;
+      if (hAuth) hAuth.textContent = callsign.slice(0, 12).toUpperCase();
+      if (mAuth) mAuth.textContent = `👤 ${callsign} (Signed In)`;
     } else if (state.user && state.user.isAnonymous) {
-      if (hAuth) hAuth.textContent = 'Guest · Sign In';
-      if (mAuth) mAuth.textContent = '🔑 Sign In / Save Progress';
+      if (hAuth) hAuth.textContent = 'GUEST · SIGN IN';
+      if (mAuth) mAuth.textContent = '🔑 Sign In / Sync Account';
     } else {
-      if (hAuth) hAuth.textContent = 'Sign In';
+      if (hAuth) hAuth.textContent = 'SIGN IN';
       if (mAuth) mAuth.textContent = '🔑 Sign In / Creator Account';
     }
   }
 
   // ========================================================================
-  // 2. Navigation & Drawers
+  // 2. Navigation, Sliding Indicator & Drawers
   // ========================================================================
   function toggleMenu(forceState) {
     const sb = document.getElementById('sidebar');
@@ -173,14 +196,24 @@
   }
 
   function switchTab(tab) {
+    if (Sfx && state.activeTab !== tab) Sfx.click();
     state.activeTab = tab;
-    const map = { studio: 'studioSection', banks: 'banksSection', quizzes: 'quizzesSection', settings: 'settingsSection' };
+    const map = {
+      studio: 'studioSection',
+      locker: 'lockerSection',
+      leaderboard: 'leaderboardSection',
+      banks: 'banksSection',
+      quizzes: 'quizzesSection',
+      settings: 'settingsSection'
+    };
     Object.entries(map).forEach(([k, id]) => {
       const sec = document.getElementById(id);
       if (sec) sec.style.display = k === tab ? 'flex' : 'none';
       const nav = document.getElementById(`nav-${k}`);
       if (nav) nav.classList.toggle('active', k === tab);
     });
+    const studioMob = document.getElementById('nav-quizzes');
+    if (studioMob) studioMob.classList.toggle('active', tab === 'quizzes' || tab === 'banks');
     updateTopNavHighlight();
     renderCurrentView();
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -193,14 +226,21 @@
   }
 
   function updateTopNavHighlight() {
+    const navBar = document.getElementById('topGameNav');
+    const indicator = document.getElementById('topNavIndicator');
     document.querySelectorAll('.top-nav-pill').forEach(b => b.classList.remove('active'));
-    let id = 'top-nav-studio';
-    if (state.activeTab === 'banks') {
-      id = state.banksSubTab === 'import' ? 'top-nav-import' : state.banksSubTab === 'ai' ? 'top-nav-ai' : 'top-nav-banks';
-    } else if (state.activeTab === 'quizzes') {
-      id = state.quizzesSubTab === 'live' ? 'top-nav-live' : state.quizzesSubTab === 'analytics' ? 'top-nav-analytics' : 'top-nav-quizzes';
+    let id = 'top-nav-play';
+    if (state.activeTab === 'locker') id = 'top-nav-locker';
+    else if (state.activeTab === 'leaderboard') id = 'top-nav-leaderboard';
+    else if (state.activeTab === 'banks' || state.activeTab === 'quizzes') id = 'top-nav-creator';
+    const activeBtn = document.getElementById(id);
+    if (activeBtn) {
+      activeBtn.classList.add('active');
+      if (indicator && navBar && activeBtn.offsetWidth > 0) {
+        indicator.style.width = `${activeBtn.offsetWidth}px`;
+        indicator.style.transform = `translateX(${activeBtn.offsetLeft - 4}px)`;
+      }
     }
-    document.getElementById(id)?.classList.add('active');
   }
 
   function closeModal(e) {
@@ -363,26 +403,216 @@
   function openQuickJoinModal(prefill = '') {
     openCustomModal(`
       <div style="text-align:center; margin-bottom:16px;">
-        <span class="game-pill pill-live" style="margin-bottom:8px;">⚡ NO SIGNUP REQUIRED</span>
-        <h2 style="font-size:1.55rem;">Join Live Game or Exam</h2>
-        <p style="color:var(--text-sub); font-size:0.88rem; margin-top:4px;">Enter the room PIN shared by your host or try <strong>SPACE24</strong> / <strong>CALC101</strong>.</p>
+        <span class="game-pill pill-live" style="margin-bottom:8px;">⚡ INSTANT MATCH ENTRY</span>
+        <h2 style="font-size:1.7rem;">Join Squad Lobby or Exam</h2>
+        <p style="color:var(--text-sub); font-size:0.88rem; margin-top:4px;">Enter the Room PIN shared by your match host.</p>
       </div>
-      <label class="field-label">Quiz / Room PIN</label>
+      <label class="field-label">Room PIN</label>
       <input id="quickJoinPin" class="pin-input-arcade" value="${E.escapeAttr(prefill)}" placeholder="QP-4821" style="margin-bottom:12px;">
-      <label class="field-label">Display Nickname</label>
-      <input id="quickJoinName" class="arcade-input" value="${E.escapeAttr(state.profile.nickname || state.profile.displayName || '')}" placeholder="Your Player Name" style="margin-bottom:16px;">
-      <button class="btn-arcade btn-arcade-gold" style="width:100%;" onclick="joinQuizByPin(document.getElementById('quickJoinPin').value, document.getElementById('quickJoinName').value)">🚀 Enter Arena</button>
+      <label class="field-label">Callsign</label>
+      <input id="quickJoinName" class="arcade-input" value="${E.escapeAttr(state.profile.nickname || state.profile.displayName || '')}" placeholder="Your Player Callsign" style="margin-bottom:16px;">
+      <button class="btn-aaa btn-aaa-gold" style="width:100%;" onclick="joinQuizByPin(document.getElementById('quickJoinPin').value, document.getElementById('quickJoinName').value)">🚀 Enter Match Lobby</button>
     `);
   }
 
   // ========================================================================
-  // 4. Arena Lobby Dashboard (`studioSection`)
+  // 4. Play Command Lobby (`studioSection`), Avatar Locker & Leaderboard
   // ========================================================================
   function computeStudentMasteryStats() {
     const attempts = state.workspace.attempts || [];
     if (!attempts.length) return { avg: 0, total: 0, streakDays: 0 };
     const sum = attempts.reduce((acc, a) => acc + (Number(a.accuracyPct) || 0), 0);
     return { avg: Math.round(sum / attempts.length), total: attempts.length, streakDays: Math.min(attempts.length, 7) };
+  }
+
+  async function persistAvatarConfig(cfg) {
+    if (!Av) return cfg;
+    const clean = Av.saveLocalAvatarConfig(cfg);
+    state.profile.avatarConfig = clean;
+    state.lockerDraft = { ...clean };
+    if (state.user && !state.user.isAnonymous) {
+      await FB.updateUserProfile(state.user.uid, { avatarConfig: clean }).catch(() => {});
+    }
+    if (state.runner?.type === 'live' && FB.db && !state.runner.isSimulated) {
+      await FB.updateLiveParticipantState(state.runner.code, state.runner.uid, { avatarConfig: clean }).catch(() => {});
+    }
+    updateHud();
+    if (state.runner?.type === 'live' && typeof root.renderLiveParticipantOverlay === 'function') {
+      root.renderLiveParticipantOverlay();
+    }
+    if (state.activeTab === 'studio') renderStudioSection();
+    return clean;
+  }
+
+  function renderLockerSection() {
+    const sec = document.getElementById('lockerSection');
+    if (!sec || !Av) return;
+    if (!state.lockerDraft) {
+      state.lockerDraft = { ...(state.profile.avatarConfig || Av.loadLocalAvatarConfig()) };
+    }
+    const { level } = getPlayerLevelInfo(state.profile?.xp || 0);
+    const callsign = state.profile?.nickname || state.profile?.displayName || 'OPERATOR';
+
+    Av.renderAvatarLockerUi(sec, {
+      isModal: false,
+      activeTab: state.lockerTab || 'outfit',
+      draftConfig: state.lockerDraft,
+      playerName: callsign,
+      level,
+      onTabChange: tab => {
+        if (Sfx) Sfx.click();
+        state.lockerTab = tab;
+        renderLockerSection();
+      },
+      onChange: nextCfg => {
+        if (Sfx) Sfx.hover();
+        state.lockerDraft = nextCfg;
+        applyAmbientAuraRgb(Av.getAuraMeta(nextCfg).rgb);
+        renderLockerSection();
+      },
+      onRandomize: () => {
+        if (Sfx) Sfx.click();
+        state.lockerDraft = Av.randomAvatarConfig();
+        applyAmbientAuraRgb(Av.getAuraMeta(state.lockerDraft).rgb);
+        renderLockerSection();
+      },
+      onSave: async finalCfg => {
+        if (Sfx) Sfx.saveLoadout();
+        await persistAvatarConfig(finalCfg);
+        showToast('Loadout equipped & synced!');
+      }
+    });
+  }
+
+  function openAvatarEditModal(onCloseRefresh) {
+    if (!Av) return;
+    state.lockerDraft = { ...(state.profile.avatarConfig || Av.loadLocalAvatarConfig()) };
+    const { level } = getPlayerLevelInfo(state.profile?.xp || 0);
+    const callsign = state.profile?.nickname || state.profile?.displayName || 'OPERATOR';
+    openCustomModal('<div id="lockerModalMount"></div>', 'locker-modal-card');
+    const mount = document.getElementById('lockerModalMount');
+    const redraw = () => {
+      Av.renderAvatarLockerUi(mount, {
+        isModal: true,
+        activeTab: state.lockerTab || 'outfit',
+        draftConfig: state.lockerDraft,
+        playerName: callsign,
+        level,
+        onTabChange: tab => {
+          if (Sfx) Sfx.click();
+          state.lockerTab = tab;
+          redraw();
+        },
+        onChange: async nextCfg => {
+          if (Sfx) Sfx.hover();
+          state.lockerDraft = nextCfg;
+          await persistAvatarConfig(nextCfg);
+          redraw();
+          if (onCloseRefresh) onCloseRefresh();
+        },
+        onRandomize: async () => {
+          if (Sfx) Sfx.click();
+          state.lockerDraft = Av.randomAvatarConfig();
+          await persistAvatarConfig(state.lockerDraft);
+          redraw();
+          if (onCloseRefresh) onCloseRefresh();
+        },
+        onSave: async finalCfg => {
+          if (Sfx) Sfx.saveLoadout();
+          await persistAvatarConfig(finalCfg);
+          forceCloseModal();
+          if (onCloseRefresh) onCloseRefresh();
+          showToast('Avatar loadout updated in squad lobby!');
+        },
+        onClose: () => {
+          forceCloseModal();
+          if (onCloseRefresh) onCloseRefresh();
+        }
+      });
+    };
+    redraw();
+  }
+
+  function renderLeaderboardSection() {
+    const sec = document.getElementById('leaderboardSection');
+    if (!sec) return;
+    const attempts = state.workspace.attempts || [];
+    const { xp, level, within, pct } = getPlayerLevelInfo(state.profile?.xp || 0);
+    const callsign = state.profile?.nickname || state.profile?.displayName || 'PLAYER';
+    const avCfg = state.profile?.avatarConfig || (Av ? Av.loadLocalAvatarConfig() : null);
+
+    // Group real recorded attempts by participant for career leaderboard
+    const byPlayer = {};
+    attempts.forEach(a => {
+      const key = a.participantUid || a.participantName || 'player';
+      if (!byPlayer[key]) {
+        byPlayer[key] = {
+          uid: key,
+          name: a.participantName || 'Player',
+          totalScore: 0,
+          bestAccuracy: 0,
+          matches: 0,
+          streak: 0,
+          avatarConfig: key === (state.user?.uid || 'guest') ? avCfg : (Av ? Av.generateBotAvatarConfig(key) : null)
+        };
+      }
+      const p = byPlayer[key];
+      p.matches += 1;
+      p.totalScore += Math.round(Number(a.score) || 0);
+      p.bestAccuracy = Math.max(p.bestAccuracy, Number(a.accuracyPct) || 0);
+      if (a.passed) p.streak += 1;
+    });
+
+    const standings = Object.values(byPlayer).sort((a, b) => b.totalScore - a.totalScore || b.bestAccuracy - a.bestAccuracy);
+
+    sec.innerHTML = `
+      <div class="game-card" style="display:grid; grid-template-columns:160px 1fr; gap:20px; align-items:center;">
+        <div style="display:grid; place-items:center;">
+          ${Av ? Av.renderAvatarHtml(avCfg, { mode: 'full', animate: true }) : ''}
+        </div>
+        <div>
+          <span class="aaa-kicker">CAREER PROGRESSION · SEASON 01</span>
+          <h1 style="font-size:2.2rem; margin:6px 0 4px;">${E.escapeHtml(callsign)} · LEVEL ${level}</h1>
+          <p style="color:var(--text-sub); font-size:0.9rem; margin-bottom:14px;">Ranked matches played: ${attempts.length} · Best Streak: ${state.profile?.streak || 0}x</p>
+          <div style="display:flex; justify-content:space-between; font-size:0.8rem; font-weight:700; margin-bottom:6px; color:var(--gold);">
+            <span>TOTAL XP: ${xp}</span><span>${within} / 500 TO LV.${level + 1}</span>
+          </div>
+          <div class="progress-track"><div class="progress-fill" style="width:${pct}%;"></div></div>
+        </div>
+      </div>
+
+      <div class="game-card">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
+          <div>
+            <h2 style="font-size:1.6rem;">🏆 Career Match Standings</h2>
+            <p style="color:var(--text-sub); font-size:0.86rem;">Aggregated strictly from your recorded quiz and examination attempts.</p>
+          </div>
+          <button type="button" class="btn-aaa btn-aaa-gold btn-sm-aaa" onclick="switchTab('studio')">Play Match</button>
+        </div>
+
+        ${standings.length ? `
+          <div class="aaa-leaderboard-table">
+            ${standings.map((row, idx) => `
+              <div class="aaa-lb-row ${row.uid === (state.user?.uid || 'guest') ? 'is-self' : ''}">
+                <strong style="font-family:var(--font-display); font-size:1.15rem; color:${idx === 0 ? 'var(--gold)' : 'var(--text-main)'};">#${idx + 1}</strong>
+                <div class="aaa-lb-portrait">${Av ? Av.renderAvatarHtml(row.avatarConfig, { mode: 'portrait', animate: false }) : ''}</div>
+                <div>
+                  <div style="font-weight:700;">${E.escapeHtml(row.name)}</div>
+                  <div style="font-size:0.76rem; color:var(--text-sub);">${row.matches} match${row.matches === 1 ? '' : 'es'}</div>
+                </div>
+                <span class="aaa-lb-col-hide-sm" style="font-size:0.84rem; color:var(--text-sub);">${row.bestAccuracy}% BEST</span>
+                <span class="aaa-lb-col-hide-sm" style="font-size:0.84rem; color:var(--gold); font-weight:700;">🔥 ${row.streak}</span>
+                <strong style="font-family:var(--font-display); font-size:1.15rem; text-align:right;">${row.totalScore} PTS</strong>
+              </div>
+            `).join('')}
+          </div>
+        ` : `
+          <div style="text-align:center; padding:32px 16px; color:var(--text-sub);">
+            <p style="margin-bottom:14px;">No match results recorded yet. Import a question bank or build a quiz to compete.</p>
+            <button type="button" class="btn-aaa btn-aaa-primary btn-sm-aaa" onclick="navigateTo('banks','import')">Import Question Bank</button>
+          </div>
+        `}
+      </div>`;
   }
 
   function renderStudioSection() {
@@ -393,89 +623,99 @@
     const totalQuestions = banks.reduce((sum, b) => sum + (b.questionCount || 0), 0);
     const stats = computeStudentMasteryStats();
     const isGuest = !state.user || state.user.isAnonymous;
+    const { xp, level } = getPlayerLevelInfo(state.profile?.xp || 0);
+    const callsign = state.profile?.nickname || state.profile?.displayName || 'PLAYER';
+    const avCfg = state.profile?.avatarConfig || (Av ? Av.loadLocalAvatarConfig() : null);
 
     sec.innerHTML = `
-      <div class="game-hero-grid">
-        <div class="game-hero-banner">
-          <div>
-            <div class="hero-kicker"><span class="live-pulse-dot"></span> FIREBASE REALTIME · ZERO MANDATORY COST</div>
-            <h1 style="margin-top:12px;">Turn Any Paper or Topic Into a Live Game Show</h1>
-            <p style="margin-top:10px;">Import multi-page PDFs, Word formulas, and scanned papers, run synchronized live quizzes with streak multipliers, or launch scheduled exams—synced live with Cloud Firestore.</p>
+      <div class="aaa-play-hero">
+        <div class="aaa-command-banner">
+          <div style="position:relative; z-index:2;">
+            <span class="aaa-kicker">MULTIPLAYER QUIZ ENGINE · FIREBASE SYNCED</span>
+            <h1 style="font-size:clamp(2.1rem, 4vw, 3.1rem); margin-top:8px;">DEPLOY TO THE ARENA</h1>
+            <p style="color:var(--text-sub); font-size:0.94rem; line-height:1.55; margin:10px 0 18px; max-width:56ch;">
+              Import PDF, Word, or scanned exams into custom question banks, squad up in synchronized multiplayer lobbies, or launch timed assessments.
+            </p>
+            <div style="display:flex; gap:10px; flex-wrap:wrap;">
+              <button type="button" class="btn-aaa btn-aaa-gold" onclick="switchTab('locker')">🛡️ CUSTOMIZE AVATAR</button>
+              <button type="button" class="btn-aaa btn-aaa-primary" onclick="openQuizBuilderModal()">⚡ BUILD QUIZ</button>
+              <button type="button" class="btn-aaa btn-aaa-ghost" onclick="navigateTo('banks','import')">📥 IMPORT PAPER</button>
+              ${isGuest ? `<button type="button" class="btn-aaa btn-aaa-ghost" onclick="openModal('authModal')">🔑 SIGN IN</button>` : ''}
+            </div>
           </div>
-          <div class="hero-cta-row">
-            <button type="button" class="btn-arcade btn-arcade-gold" onclick="joinQuizByPin('SPACE24', state.profile.displayName)">🎮 Play Demo Arena</button>
-            <button type="button" class="btn-arcade btn-arcade-surface" onclick="navigateTo('banks','import')">📥 Import Paper</button>
-            <button type="button" class="btn-arcade btn-arcade-emerald" onclick="openQuizBuilderModal()">⚡ Build Quiz</button>
-            ${isGuest ? `<button type="button" class="btn-arcade btn-arcade-surface" onclick="openModal('authModal')">🔑 Creator Sign In</button>` : ''}
+          <div class="aaa-hero-avatar-showcase">
+            ${Av ? Av.renderAvatarHtml(avCfg, { mode: 'full', animate: true }) : ''}
+            <span class="game-pill pill-warn" style="margin-top:4px;">${E.escapeHtml(callsign)} · LV.${level}</span>
           </div>
         </div>
 
         <div class="pin-console-card">
           <div>
-            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-              <span class="game-pill pill-live">🎫 LIVE &amp; EXAM PIN</span>
-              <span style="font-size:0.78rem; color:var(--text-sub); font-weight:700;">Instant Anonymous Auth</span>
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+              <span class="game-pill pill-live">SQUAD MATCH ENTRY</span>
+              <span style="font-size:0.74rem; color:var(--text-sub); font-weight:600;">GUEST PIN READY</span>
             </div>
-            <h3 style="font-size:1.3rem; font-weight:900; margin-bottom:4px;">Enter Game Code</h3>
-            <p style="font-size:0.86rem; color:var(--text-sub); margin-bottom:12px;">Jump straight into a quiz room without creating an account.</p>
-            <input id="heroPinInput" class="pin-input-arcade" placeholder="ENTER PIN" onkeydown="if(event.key==='Enter') joinQuizByPin(this.value, document.getElementById('heroNameInput').value)">
-            <input id="heroNameInput" class="arcade-input" style="margin-top:8px;" value="${E.escapeAttr(state.profile.nickname || (isGuest ? '' : state.profile.displayName))}" placeholder="Player Nickname (e.g. Nova)">
+            <h2 style="font-size:1.5rem; margin-bottom:4px;">ENTER ROOM CODE</h2>
+            <p style="font-size:0.84rem; color:var(--text-sub); margin-bottom:14px;">Join a live Squad Ready Room or scheduled exam directly via PIN.</p>
+            <input id="heroPinInput" class="pin-input-arcade" placeholder="QP-XXXX" onkeydown="if(event.key==='Enter') joinQuizByPin(this.value, document.getElementById('heroNameInput').value)">
+            <input id="heroNameInput" class="arcade-input" style="margin-top:10px;" value="${E.escapeAttr(state.profile.nickname || (isGuest ? '' : state.profile.displayName))}" placeholder="Callsign (e.g. Nova)">
           </div>
-          <div style="display:flex; flex-direction:column; gap:8px;">
-            <button type="button" class="btn-arcade btn-arcade-indigo" style="width:100%;" onclick="joinQuizByPin(document.getElementById('heroPinInput').value, document.getElementById('heroNameInput').value)">🚀 Enter Quiz Room</button>
-            <div style="display:flex; gap:6px; flex-wrap:wrap; justify-content:center;">
-              <button type="button" class="holiday-btn" onclick="joinQuizByPin('SPACE24', document.getElementById('heroNameInput').value)">SPACE24 · Live</button>
-              <button type="button" class="holiday-btn" onclick="joinQuizByPin('CALC101', document.getElementById('heroNameInput').value)">CALC101 · Math</button>
-            </div>
-          </div>
+          <button type="button" class="btn-aaa btn-aaa-gold" style="width:100%;" onclick="joinQuizByPin(document.getElementById('heroPinInput').value, document.getElementById('heroNameInput').value)">🚀 ENTER SQUAD LOBBY</button>
         </div>
       </div>
 
       <div class="hud-stats-grid">
         <div class="hud-stat-card" onclick="navigateTo('banks','repo')" style="cursor:pointer;">
-          <div class="hud-stat-icon" style="background:var(--indigo-soft); color:var(--indigo);">🏦</div>
+          <div class="hud-stat-icon">🏦</div>
           <div>
             <div class="game-stat-num">${totalQuestions}</div>
-            <div class="game-stat-label">${banks.length} Question Bank${banks.length === 1 ? '' : 's'}</div>
+            <div class="game-stat-label">${banks.length} QUESTION BANK${banks.length === 1 ? '' : 'S'}</div>
           </div>
         </div>
         <div class="hud-stat-card" onclick="navigateTo('quizzes','builder')" style="cursor:pointer;">
-          <div class="hud-stat-icon" style="background:var(--crimson-soft); color:var(--crimson);">⚡</div>
+          <div class="hud-stat-icon">⚡</div>
           <div>
             <div class="game-stat-num">${quizzes.length}</div>
-            <div class="game-stat-label">Quizzes &amp; Arenas</div>
+            <div class="game-stat-label">MY QUIZZES</div>
           </div>
         </div>
-        <div class="hud-stat-card" onclick="navigateTo('quizzes','analytics')" style="cursor:pointer;">
-          <div class="hud-stat-icon" style="background:var(--emerald-soft); color:var(--emerald);">🎯</div>
+        <div class="hud-stat-card" onclick="switchTab('leaderboard')" style="cursor:pointer;">
+          <div class="hud-stat-icon">🎯</div>
           <div>
             <div class="game-stat-num">${stats.avg}%</div>
-            <div class="game-stat-label">${stats.total} Graded Attempts</div>
+            <div class="game-stat-label">${stats.total} MATCH${stats.total === 1 ? '' : 'ES'} RECORDED</div>
           </div>
         </div>
-        <div class="hud-stat-card" onclick="switchTab('settings')" style="cursor:pointer;">
-          <div class="hud-stat-icon" style="background:var(--amber-soft); color:var(--gold);">🔥</div>
+        <div class="hud-stat-card" onclick="switchTab('locker')" style="cursor:pointer;">
+          <div class="hud-stat-icon">🔥</div>
           <div>
-            <div class="game-stat-num">${state.profile.xp || 0} <small style="font-size:0.85rem;">XP</small></div>
-            <div class="game-stat-label">Streak ${state.profile.streak || 0} · Lv.${Math.floor((state.profile.xp || 0) / 500) + 1}</div>
+            <div class="game-stat-num">${xp} <small style="font-size:0.9rem; color:var(--gold);">XP</small></div>
+            <div class="game-stat-label">STREAK ${state.profile.streak || 0} · LV.${level}</div>
           </div>
         </div>
       </div>
 
-      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-top:4px;">
-        <h2 style="font-size:1.3rem;">⚡ Featured Arenas &amp; Your Quizzes</h2>
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+        <h2 style="font-size:1.55rem;">⚡ YOUR DEPLOYABLE QUIZZES</h2>
         <div style="display:flex; gap:8px; flex-wrap:wrap;">
-          ${state.user && !state.user.isAnonymous && banks.length === 0 ? `<button type="button" class="btn-arcade btn-arcade-surface btn-sm-arcade" onclick="seedStarterIntoFirestore()">✨ Load Starter STEM Banks</button>` : ''}
-          <button type="button" class="btn-arcade btn-arcade-indigo btn-sm-arcade" onclick="openQuizBuilderModal()">+ New Quiz</button>
+          <button type="button" class="btn-aaa btn-aaa-ghost btn-sm-aaa" onclick="navigateTo('banks','repo')">Manage Banks</button>
+          <button type="button" class="btn-aaa btn-aaa-primary btn-sm-aaa" onclick="openQuizBuilderModal()">+ New Quiz</button>
         </div>
       </div>
 
       <div class="cards-grid-2">
         ${quizzes.length ? quizzes.map(q => renderQuizCardHtml(q)).join('') : `
-          <div class="game-card">
-            <h3>No quizzes in your account yet</h3>
-            <p style="color:var(--text-sub); font-size:0.9rem; margin:8px 0 14px;">Import a PDF/DOCX paper, load starter STEM banks, or build your first quiz.</p>
-            <button type="button" class="btn-arcade btn-arcade-indigo btn-sm-arcade" onclick="openQuizBuilderModal()">+ Build First Quiz</button>
+          <div class="game-card" style="grid-column:1 / -1; text-align:center; padding:34px 20px;">
+            <span class="aaa-kicker">CLEAN WORKSPACE</span>
+            <h3 style="font-size:1.55rem; margin:8px 0 6px;">NO QUIZZES CREATED YET</h3>
+            <p style="color:var(--text-sub); font-size:0.92rem; max-width:520px; margin:0 auto 18px;">
+              Your client starts clean without clutter. Import a PDF/Word question paper or build a custom question bank to launch a Squad Lobby, Solo Scrimmage, or Timed Exam.
+            </p>
+            <div style="display:flex; justify-content:center; gap:10px; flex-wrap:wrap;">
+              <button type="button" class="btn-aaa btn-aaa-gold btn-sm-aaa" onclick="navigateTo('banks','import')">📥 Import Question Paper</button>
+              <button type="button" class="btn-aaa btn-aaa-ghost btn-sm-aaa" onclick="navigateTo('banks','repo')">🏦 Create Question Bank</button>
+              <button type="button" class="btn-aaa btn-aaa-ghost btn-sm-aaa" onclick="navigateTo('banks','ai')">✨ AI Draft Studio</button>
+            </div>
           </div>`}
       </div>
     `;
@@ -513,15 +753,27 @@
   // ========================================================================
   // 5. Question Banks, Universal Import & AI Studio (`banksSection`)
   // ========================================================================
+  function renderCreatorHubSwitcherHtml(activeGroup) {
+    return `
+      <div class="game-card" style="padding:12px 16px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+        <span class="aaa-kicker">CREATOR STUDIO COMMAND BAR</span>
+        <div class="arena-subtabs">
+          <button type="button" class="arena-subtab-btn ${activeGroup==='banks_repo'?'active':''}" onclick="navigateTo('banks','repo')">🏦 Banks (${(state.workspace.banks||[]).length})</button>
+          <button type="button" class="arena-subtab-btn ${activeGroup==='banks_import'?'active':''}" onclick="navigateTo('banks','import')">📥 Import (${state.reviewDrafts.length})</button>
+          <button type="button" class="arena-subtab-btn ${activeGroup==='banks_ai'?'active':''}" onclick="navigateTo('banks','ai')">✨ AI Studio</button>
+          <button type="button" class="arena-subtab-btn ${activeGroup==='quizzes_builder'?'active':''}" onclick="navigateTo('quizzes','builder')">⚡ Quizzes (${(state.workspace.quizzes||[]).length})</button>
+          <button type="button" class="arena-subtab-btn ${activeGroup==='quizzes_live'?'active':''}" onclick="navigateTo('quizzes','live')">📡 Host Squad Lobby</button>
+          <button type="button" class="arena-subtab-btn ${activeGroup==='quizzes_analytics'?'active':''}" onclick="navigateTo('quizzes','analytics')">📊 Analytics</button>
+        </div>
+      </div>`;
+  }
+
   function renderBanksSection() {
     const sec = document.getElementById('banksSection');
     if (!sec) return;
+    const key = state.banksSubTab === 'import' ? 'banks_import' : state.banksSubTab === 'ai' ? 'banks_ai' : 'banks_repo';
     sec.innerHTML = `
-      <div class="arena-subtabs">
-        <button class="arena-subtab-btn ${state.banksSubTab === 'repo' ? 'active' : ''}" onclick="navigateTo('banks','repo')">🏦 Question Banks (${(state.workspace.banks || []).length})</button>
-        <button class="arena-subtab-btn ${state.banksSubTab === 'import' ? 'active' : ''}" onclick="navigateTo('banks','import')">📥 Universal Import (${state.reviewDrafts.length})</button>
-        <button class="arena-subtab-btn ${state.banksSubTab === 'ai' ? 'active' : ''}" onclick="navigateTo('banks','ai')">✨ AI Studio (Optional)</button>
-      </div>
+      ${renderCreatorHubSwitcherHtml(key)}
       <div id="banksSubContainer" style="display:flex; flex-direction:column; gap:16px;"></div>
     `;
     if (state.banksSubTab === 'repo') renderBanksRepo();
@@ -1555,39 +1807,19 @@
   }
 
   // ========================================================================
-  // 8. Seed Starter Data + Profile / Settings View
+  // 8. Profile & Settings View
   // ========================================================================
-  async function seedStarterIntoFirestore() {
-    if (!state.user || state.user.isAnonymous) return openModal('authModal');
-    const demo = FB.readLocalCache();
-    showToast('Seeding starter STEM banks & quizzes to Cloud Firestore...');
-    for (const b of demo.banks.slice(0, 2)) {
-      const origQs = demo.questionsByBank[b.id] || [];
-      const newBank = await FB.saveBankAndQuestions({
-        bank: { title: b.title, subject: b.subject, description: b.description, questionCount: origQs.length },
-        questions: origQs.map(q => ({ ...q, id: FB.genId('q') })),
-        uid: state.user.uid,
-        ownerName: state.profile.displayName
-      });
-      state.workspace.banks.push(newBank);
-      state.workspace.questionsByBank[newBank.id] = await FB.loadBankQuestions(newBank.id, state.user.uid);
-    }
-    renderCurrentView();
-    showToast('Starter STEM banks added to your Firestore account!');
-  }
-
   function renderSettingsSection() {
     const hub = document.getElementById('settingsHub');
     const sub = document.getElementById('settingsSubView');
     if (!hub) return;
     if (sub && sub.style.display === 'block') return;
     const p = state.profile || {};
-    const xp = p.xp || 0;
-    const level = Math.floor(xp / 500) + 1;
-    const levelPct = Math.round(((xp % 500) / 500) * 100);
+    const { xp, level, within, pct } = getPlayerLevelInfo(p.xp || 0);
     const name = p.nickname || state.user?.displayName || 'Player';
     const isGuest = !state.user || state.user.isAnonymous;
     const earnedBadges = computeEarnedBadges();
+    const avCfg = p.avatarConfig || (Av ? Av.loadLocalAvatarConfig() : null);
 
     hub.innerHTML = `
       <div class="settings-hub-grid">
@@ -1598,25 +1830,27 @@
               <span style="font-size:0.75rem; font-weight:800; opacity:0.8;">#${(p.uid || 'LOCAL').slice(0, 8).toUpperCase()}</span>
             </div>
             <div style="display:flex; align-items:center; gap:14px; margin-bottom:16px;">
-              <input type="file" id="profileAvatarFile" accept="image/*" style="display:none;" onchange="handleProfileAvatarUpload(this.files[0]); this.value='';">
-              ${p.profilePic ? `<img src="${E.escapeAttr(p.profilePic)}" class="player-avatar-circle" onclick="document.getElementById('profileAvatarFile').click()" alt="Avatar">` : `<div class="player-avatar-circle" onclick="document.getElementById('profileAvatarFile').click()">${E.escapeHtml(name.charAt(0).toUpperCase())}</div>`}
+              <div style="width:68px; height:68px; border-radius:12px; overflow:hidden; background:#08090C; border:1px solid rgba(255,255,255,0.2); cursor:pointer;" onclick="switchTab('locker')">
+                ${Av ? Av.renderAvatarHtml(avCfg, { mode: 'portrait', animate: false }) : ''}
+              </div>
               <div>
-                <h2 style="font-size:1.3rem;">${E.escapeHtml(name)}</h2>
-                <p style="font-size:0.84rem; opacity:0.82;">${E.escapeHtml(p.institution || (isGuest ? 'Guest Player · Tap Sign In to Sync' : state.user?.email || 'Creator Studio'))}</p>
+                <h2 style="font-size:1.45rem;">${E.escapeHtml(name)}</h2>
+                <p style="font-size:0.84rem; opacity:0.82;">${E.escapeHtml(p.institution || (isGuest ? 'Guest Operator · Sign In to Sync' : state.user?.email || 'Creator Studio'))}</p>
               </div>
             </div>
-            <div style="font-size:0.78rem; font-weight:800; display:flex; justify-content:space-between; margin-bottom:5px;">
-              <span>XP Progress (${xp} XP)</span><span>${xp % 500} / 500 to Lv.${level + 1}</span>
+            <div style="font-size:0.78rem; font-weight:700; display:flex; justify-content:space-between; margin-bottom:5px;">
+              <span>XP Progress (${xp} XP)</span><span>${within} / 500 to Lv.${level + 1}</span>
             </div>
-            <div class="progress-track"><div class="progress-fill" style="width:${levelPct}%;"></div></div>
-            <div style="display:flex; gap:8px; margin-top:14px;">
-              <button class="btn-arcade btn-arcade-surface btn-sm-arcade" style="flex:1;" onclick="openEditProfileModal()">✏️ Edit Card</button>
-              <button class="btn-arcade btn-arcade-gold btn-sm-arcade" style="flex:1;" onclick="openModal('authModal')">${isGuest ? '🔑 Sign In' : '👤 Account'}</button>
+            <div class="progress-track"><div class="progress-fill" style="width:${pct}%;"></div></div>
+            <div style="display:flex; gap:8px; margin-top:14px; flex-wrap:wrap;">
+              <button class="btn-aaa btn-aaa-gold btn-sm-aaa" style="flex:1;" onclick="switchTab('locker')">🛡️ Edit Avatar</button>
+              <button class="btn-aaa btn-aaa-ghost btn-sm-aaa" style="flex:1;" onclick="openEditProfileModal()">✏️ Callsign</button>
+              <button class="btn-aaa btn-aaa-ghost btn-sm-aaa" style="flex:1;" onclick="openModal('authModal')">${isGuest ? '🔑 Sign In' : '👤 Account'}</button>
             </div>
           </div>
 
           <div class="game-card">
-            <h3 style="font-size:1.05rem; margin-bottom:10px;">🏆 Unlocked Badges</h3>
+            <h3 style="font-size:1.15rem; margin-bottom:10px;">🏆 Unlocked Badges</h3>
             <div style="display:flex; flex-wrap:wrap; gap:8px;">
               ${earnedBadges.map(b => `<span class="game-pill ${b.earned ? 'pill-practice' : 'pill-neutral'}" style="${b.earned ? '' : 'opacity:0.45;'}">${b.icon} ${b.title}</span>`).join('')}
             </div>
@@ -1625,23 +1859,23 @@
 
         <div style="display:flex; flex-direction:column; gap:10px;">
           <button class="setting-row-btn" onclick="openModal('authModal')">
-            <div><strong>🔑 Account &amp; Cloud Sync</strong><br><small style="color:var(--text-sub);">${isGuest ? 'Sign in with Google or Email to sync banks across devices' : 'Manage Firebase Auth session &amp; sign out'}</small></div>
+            <div><strong>🔑 Account &amp; Cloud Sync</strong><br><small style="color:var(--text-sub);">${isGuest ? 'Sign in with Google or Email to sync avatars, banks &amp; scores' : 'Manage Firebase Auth session &amp; sign out'}</small></div>
+            <span>›</span>
+          </button>
+          <button class="setting-row-btn" onclick="switchTab('locker')">
+            <div><strong>🛡️ Avatar Locker Studio</strong><br><small style="color:var(--text-sub);">Customize armor, headgear, eyewear, back gear &amp; aura</small></div>
             <span>›</span>
           </button>
           <button class="setting-row-btn" onclick="navigateTo('banks','ai')">
             <div><strong>✨ AI Studio &amp; BYOK Keys</strong><br><small style="color:var(--text-sub);">Configure Gemini, OpenAI, Groq, OpenRouter, or local Ollama</small></div>
             <span>›</span>
           </button>
-          <button class="setting-row-btn" onclick="toggleDarkMode()">
-            <div><strong>🎨 Arena Theme</strong><br><small style="color:var(--text-sub);">Switch between Midnight Arena (Dark) and Daylight Arena (Light)</small></div>
-            <span>›</span>
-          </button>
           <button class="setting-row-btn" onclick="toggleSoundFx()">
-            <div><strong>🔊 Arcade Sound Effects</strong><br><small style="color:var(--text-sub);">Synthesized Web Audio clicks, chimes &amp; podium fanfare (${AI.isSoundEnabled() ? 'ON' : 'MUTED'})</small></div>
+            <div><strong>🔊 Web Audio Synthesizer</strong><br><small style="color:var(--text-sub);">UI hovers, mechanical ready lock-in, countdown &amp; podium cues (${(Sfx ? Sfx.isSoundEnabled() : AI.isSoundEnabled()) ? 'ON' : 'MUTED'})</small></div>
             <span>›</span>
           </button>
           <button class="setting-row-btn" onclick="toggleReadableMode()">
-            <div><strong>🔤 Comfort Reading Mode (Lexend)</strong><br><small style="color:var(--text-sub);">Wider letter spacing font option for reading comfort</small></div>
+            <div><strong>🔤 Comfort Reading Mode (Lexend)</strong><br><small style="color:var(--text-sub);">Switch body copy to dyslexic-friendly wider spacing</small></div>
             <span>›</span>
           </button>
           <button class="setting-row-btn" onclick="openModerationPanel()">
@@ -1649,7 +1883,7 @@
             <span>›</span>
           </button>
           <button class="setting-row-btn" onclick="openModal('userManual')">
-            <div><strong>📘 Player &amp; Host Guide</strong><br><small style="color:var(--text-sub);">Import, live hosting, proctoring telemetry &amp; exports overview</small></div>
+            <div><strong>📘 Client &amp; Host Guide</strong><br><small style="color:var(--text-sub);">Import, squad lobby hosting, exam telemetry &amp; exports</small></div>
             <span>›</span>
           </button>
         </div>
@@ -1750,6 +1984,8 @@
 
   function renderCurrentView() {
     if (state.activeTab === 'studio') renderStudioSection();
+    else if (state.activeTab === 'locker') renderLockerSection();
+    else if (state.activeTab === 'leaderboard') renderLeaderboardSection();
     else if (state.activeTab === 'banks') renderBanksSection();
     else if (state.activeTab === 'quizzes' && typeof root.renderQuizzesSection === 'function') root.renderQuizzesSection();
     else if (state.activeTab === 'settings') renderSettingsSection();
@@ -1757,23 +1993,23 @@
 
   async function bootstrapAuthAndApp() {
     applyStoredPreferences();
+    window.addEventListener('resize', updateTopNavHighlight);
 
     if (FB.auth) {
       FB.auth.onAuthStateChanged(async user => {
         state.user = user;
         if (user) {
           state.profile = await FB.loadOrCreateUserProfile(user);
+          state.lockerDraft = state.profile.avatarConfig ? { ...state.profile.avatarConfig } : null;
           if (!user.isAnonymous) {
             try {
               const cloud = await FB.loadCreatorWorkspace(user.uid);
-              // Merge starter demo quizzes alongside cloud workspace for instant preview
-              const starter = FB.readLocalCache();
               state.workspace = {
-                banks: cloud.banks,
+                banks: cloud.banks || [],
                 questionsByBank: cloud.questionsByBank || {},
-                quizzes: [...cloud.quizzes, ...starter.quizzes.filter(sq => String(sq.id).startsWith('demo_'))],
-                imports: cloud.imports,
-                attempts: cloud.attempts
+                quizzes: cloud.quizzes || [],
+                imports: cloud.imports || [],
+                attempts: cloud.attempts || []
               };
             } catch (err) {
               console.warn('Firestore load warning:', err);
@@ -1783,14 +2019,25 @@
             state.workspace = FB.readLocalCache();
           }
         } else {
-          state.profile = { uid: 'guest', displayName: 'Player', role: 'participant', xp: 0, streak: 0, badges: [] };
+          state.profile = {
+            uid: 'guest',
+            displayName: 'Player',
+            role: 'participant',
+            xp: 0,
+            streak: 0,
+            badges: [],
+            avatarConfig: Av ? Av.loadLocalAvatarConfig() : null
+          };
+          state.lockerDraft = state.profile.avatarConfig ? { ...state.profile.avatarConfig } : null;
           state.workspace = FB.readLocalCache();
         }
         updateHud();
+        updateTopNavHighlight();
         renderCurrentView();
       });
     } else {
       updateHud();
+      updateTopNavHighlight();
       renderCurrentView();
     }
 
@@ -1812,14 +2059,22 @@
     state,
     S: state,
     AI,
+    Sfx,
+    Av,
     showToast,
     showAppPrompt,
     toggleMenu,
     switchTab,
     navigateTo,
-    toggleDarkMode,
     toggleReadableMode,
     toggleSoundFx,
+    getPlayerLevelInfo,
+    applyAmbientAuraRgb,
+    persistAvatarConfig,
+    openAvatarEditModal,
+    renderLockerSection,
+    renderLeaderboardSection,
+    renderCreatorHubSwitcherHtml,
     updateHud,
     closeModal,
     forceCloseModal,
@@ -1870,9 +2125,7 @@
     handleTestOllama,
     handleGenerateQuestionsAI,
     handleAuditActiveBankAI,
-    seedStarterIntoFirestore,
     renderSettingsSection,
-    handleProfileAvatarUpload,
     openEditProfileModal,
     saveProfileCardEdits,
     openModerationPanel,

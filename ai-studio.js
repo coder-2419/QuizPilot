@@ -31,10 +31,16 @@
   }
 
   function isSoundEnabled() {
+    if (typeof globalThis !== 'undefined' && globalThis.QuizPilotSound) {
+      return globalThis.QuizPilotSound.isSoundEnabled();
+    }
     try { return localStorage.getItem(SOUND_PREF_KEY) !== 'false'; } catch { return true; }
   }
 
   function setSoundEnabled(val) {
+    if (typeof globalThis !== 'undefined' && globalThis.QuizPilotSound) {
+      return globalThis.QuizPilotSound.setSoundEnabled(val);
+    }
     try { localStorage.setItem(SOUND_PREF_KEY, val ? 'true' : 'false'); } catch {}
   }
 
@@ -58,28 +64,18 @@
     } catch {}
   }
 
+  const Sfx = (typeof globalThis !== 'undefined' && globalThis.QuizPilotSound) || null;
   const gameSounds = {
-    click: () => playTone(520, 0.06, 'triangle', 0, 0.05),
-    join: () => {
-      playTone(523.25, 0.1, 'triangle', 0, 0.06);
-      playTone(659.25, 0.14, 'triangle', 0.07, 0.07);
-    },
-    correct: () => {
-      playTone(523.25, 0.11, 'triangle', 0, 0.08);
-      playTone(659.25, 0.11, 'triangle', 0.08, 0.08);
-      playTone(783.99, 0.16, 'sine', 0.16, 0.09);
-      playTone(1046.5, 0.24, 'sine', 0.24, 0.08);
-    },
-    wrong: () => {
-      playTone(220, 0.16, 'sawtooth', 0, 0.05);
-      playTone(174.61, 0.22, 'sawtooth', 0.12, 0.05);
-    },
-    podium: () => {
-      playTone(523.25, 0.12, 'triangle', 0, 0.08);
-      playTone(659.25, 0.12, 'triangle', 0.1, 0.08);
-      playTone(783.99, 0.14, 'triangle', 0.2, 0.08);
-      playTone(1046.5, 0.36, 'triangle', 0.32, 0.1);
-    }
+    click: () => (Sfx ? Sfx.click() : playTone(520, 0.06, 'triangle', 0, 0.05)),
+    join: () => (Sfx ? Sfx.join() : (playTone(523.25, 0.1, 'triangle', 0, 0.06), playTone(659.25, 0.14, 'triangle', 0.07, 0.07))),
+    correct: c => (Sfx ? Sfx.correct(c) : playTone(783.99, 0.16, 'sine', 0, 0.09)),
+    wrong: () => (Sfx ? Sfx.wrong() : playTone(220, 0.16, 'sawtooth', 0, 0.05)),
+    podium: () => (Sfx ? Sfx.podium() : playTone(1046.5, 0.36, 'triangle', 0, 0.1)),
+    readyLockIn: () => (Sfx ? Sfx.readyLockIn() : playTone(783.99, 0.15, 'triangle', 0, 0.07)),
+    saveLoadout: () => (Sfx ? Sfx.saveLoadout() : playTone(987.77, 0.18, 'sine', 0, 0.07)),
+    countdownBeep: n => (Sfx ? Sfx.countdownBeep(n) : playTone(n <= 0 ? 880 : 523.25, 0.15, 'triangle', 0, 0.07)),
+    levelUp: () => (Sfx ? Sfx.levelUp() : playTone(1046.5, 0.32, 'sine', 0, 0.08)),
+    tickUrgent: () => (Sfx ? Sfx.tickUrgent() : playTone(960, 0.04, 'sine', 0, 0.035))
   };
 
   // ========================================================================
@@ -94,7 +90,7 @@
 
     canvas.width = window.innerWidth;
     canvas.height = window.innerHeight;
-    const colors = ['#6c5ce7', '#fbbf24', '#10b981', '#f43f5e', '#3b82f6'];
+    const colors = ['#ECE8E1', '#FF4655', '#D4A72C', '#22C55E', '#71717A'];
     const particles = Array.from({ length: 90 }, () => ({
       x: Math.random() * canvas.width,
       y: -20 - Math.random() * 140,

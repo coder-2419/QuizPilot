@@ -17,6 +17,7 @@ rules_version = '2';
 //   - nickname: string (optional, <= 60 chars)
 //   - institution: string (optional, <= 120 chars)
 //   - profilePic: string | null (optional, <= 150000 chars, data:image/(jpeg|png|webp);base64,... or http(s) URL)
+//   - avatarConfig: map | null (optional, <= 20 keys)
 //   - xp: number (optional, >= 0, <= 100000000)
 //   - streak: number (optional, >= 0, <= 100000)
 //   - badges: list (optional, <= 50 items)
@@ -152,6 +153,8 @@ rules_version = '2';
 //   - quizId: string (required, immutable, 1..100 chars)
 //   - hostUid: string (required, immutable, == host UID, <= 128 chars)
 //   - hostName: string (required, <= 100 chars)
+//   - hostAvatarConfig: map | null (optional, <= 20 keys)
+//   - hostLevel: number (optional, >= 1, <= 10000)
 //   - title: string (required, 1..150 chars)
 //   - status: string (required, in ['lobby', 'active', 'paused', 'revealed', 'ended'])
 //   - currentQuestionIndex: int (required, >= 0, <= 500)
@@ -173,6 +176,9 @@ rules_version = '2';
 // Fields:
 //   - uid: string (required, immutable, == doc uid, <= 128 chars)
 //   - displayName: string (required, 1..60 chars)
+//   - avatarConfig: map | null (optional, <= 20 keys)
+//   - level: number (optional, >= 1, <= 10000)
+//   - isReady: bool (optional)
 //   - joinedAt: timestamp (required, immutable)
 //   - answers: map (required, <= 500 dynamic question-index keys)
 //   - tabSwitches: int (required, >= 0, <= 10000)
@@ -327,6 +333,10 @@ service cloud.firestore {
       return mapData is map && mapData.keys().hasOnly(allowedKeys);
     }
 
+    function isValidAvatarConfig(cfg) {
+      return cfg == null || (cfg is map && cfg.keys().size() <= 20);
+    }
+
     function isRecent(time) {
       return time is timestamp &&
         time > request.time - duration.value(5, 'm') &&
@@ -381,7 +391,7 @@ service cloud.firestore {
       return hasRequiredFields(['uid', 'email', 'displayName', 'role', 'createdAt', 'lastUpdated']) &&
         hasOnlyAllowedFields([
           'uid', 'email', 'displayName', 'role', 'nickname', 'institution',
-          'profilePic', 'xp', 'streak', 'badges', 'createdAt', 'lastUpdated'
+          'profilePic', 'avatarConfig', 'xp', 'streak', 'badges', 'createdAt', 'lastUpdated'
         ]) &&
         data.uid is string && data.uid == userId &&
         data.email is string && data.email.size() <= 254 && (data.email == '' || isValidEmail(data.email)) &&
@@ -390,6 +400,7 @@ service cloud.firestore {
         isValidOptionalString('nickname', 0, 60) &&
         isValidOptionalString('institution', 0, 120) &&
         (!('profilePic' in data) || isValidDataImageOrUrl(data.profilePic, 150000)) &&
+        (!('avatarConfig' in data) || isValidAvatarConfig(data.avatarConfig)) &&
         (!('xp' in data) || (data.xp is number && data.xp >= 0 && data.xp <= 100000000)) &&
         (!('streak' in data) || (data.streak is number && data.streak >= 0 && data.streak <= 100000)) &&
         (!('badges' in data) || isValidList(data.badges, 50)) &&
@@ -595,8 +606,8 @@ service cloud.firestore {
           'participantCount', 'updatedAt'
         ]) &&
         hasOnlyAllowedFields([
-          'code', 'quizId', 'hostUid', 'hostName', 'title', 'status',
-          'currentQuestionIndex', 'totalQuestions', 'questionStartedAtMs',
+          'code', 'quizId', 'hostUid', 'hostName', 'hostAvatarConfig', 'hostLevel',
+          'title', 'status', 'currentQuestionIndex', 'totalQuestions', 'questionStartedAtMs',
           'questionDurationSec', 'pacingMode', 'showLeaderboard', 'currentQuestion',
           'revealedAnswerKey', 'revealedExplanation', 'questionStats', 'leaderboard',
           'participantCount', 'updatedAt'
@@ -605,6 +616,8 @@ service cloud.firestore {
         isValidString(data.quizId, 1, 100) &&
         isValidString(data.hostUid, 1, 128) &&
         isValidString(data.hostName, 0, 100) &&
+        (!('hostAvatarConfig' in data) || isValidAvatarConfig(data.hostAvatarConfig)) &&
+        (!('hostLevel' in data) || (data.hostLevel is number && data.hostLevel >= 1 && data.hostLevel <= 10000)) &&
         isValidString(data.title, 1, 150) &&
         data.status in ['lobby', 'active', 'paused', 'revealed', 'ended'] &&
         data.currentQuestionIndex is int && data.currentQuestionIndex >= 0 && data.currentQuestionIndex <= 500 &&
@@ -638,9 +651,15 @@ service cloud.firestore {
     function isValidLiveParticipant(data, code, uid) {
       let curKey = string(get(/databases/$(database)/documents/liveSessions/$(code)).data.currentQuestionIndex);
       return hasRequiredFields(['uid', 'displayName', 'joinedAt', 'answers', 'tabSwitches', 'lastSeenAt']) &&
-        hasOnlyAllowedFields(['uid', 'displayName', 'joinedAt', 'answers', 'tabSwitches', 'lastSeenAt']) &&
+        hasOnlyAllowedFields([
+          'uid', 'displayName', 'avatarConfig', 'level', 'isReady',
+          'joinedAt', 'answers', 'tabSwitches', 'lastSeenAt'
+        ]) &&
         data.uid is string && data.uid == uid && data.uid.size() <= 128 &&
         isValidString(data.displayName, 1, 60) &&
+        (!('avatarConfig' in data) || isValidAvatarConfig(data.avatarConfig)) &&
+        (!('level' in data) || (data.level is number && data.level >= 1 && data.level <= 10000)) &&
+        (!('isReady' in data) || data.isReady is bool) &&
         data.joinedAt is timestamp &&
         data.answers is map && data.answers.keys().size() <= 500 &&
         (!(curKey in data.answers) || isValidLiveAnswerEntry(data.answers[curKey])) &&
@@ -904,7 +923,7 @@ service cloud.firestore {
           exists(/databases/$(database)/documents/liveSessions/$(code)) &&
           areImmutableFieldsUnchanged(['uid', 'joinedAt']) &&
           request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-            'displayName', 'answers', 'tabSwitches', 'lastSeenAt'
+            'displayName', 'avatarConfig', 'level', 'isReady', 'answers', 'tabSwitches', 'lastSeenAt'
           ]) &&
           isValidLiveParticipant(request.resource.data, code, uid);
         allow delete: if isLiveSessionHost(code);

@@ -4,7 +4,7 @@
    - Cloud Firestore persistence (Users, Question Banks + 300+ Subcollection Questions,
      Import Batches, Quizzes + Protected Answer Keys, LiveQuizRoom Realtime Sync,
      Attempts & Regrade Overrides, Moderation Reports)
-   - Offline-friendly localStorage fallback + Sample Starter Arena
+   - Offline-friendly localStorage fallback + Clean Empty Workspace
    ========================================================================== */
 (function (root) {
   'use strict';
@@ -35,300 +35,40 @@
     console.warn('Firebase offline fallback active:', err);
   }
 
-  const LOCAL_CACHE_KEY = 'quizpilot_local_workspace_v2';
+  const LOCAL_CACHE_KEY = 'quizpilot_local_workspace_v3';
+  const LEGACY_CACHE_KEY = 'quizpilot_local_workspace_v2';
   const genId = (prefix = 'id') => `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
   const serverTs = () => (firebaseReady ? firebase.firestore.FieldValue.serverTimestamp() : new Date().toISOString());
 
-  function buildStarterWorkspace() {
-    const bank1Id = 'demo_bank_space';
-    const bank2Id = 'demo_bank_calc';
-    const ts = new Date().toISOString();
+  function buildEmptyWorkspace() {
+    return { banks: [], questionsByBank: {}, quizzes: [], imports: [], attempts: [] };
+  }
 
-    const banks = [
-      {
-        id: bank1Id,
-        ownerUid: 'demo',
-        ownerName: 'QuizPilot Studio',
-        title: 'Space Exploration & Astrophysics',
-        subject: 'Physics & Astronomy',
-        description: 'Interactive starter question bank covering orbital mechanics, exoplanets, and deep-space missions.',
-        visibility: 'public',
-        questionCount: 4,
-        createdAt: ts,
-        updatedAt: ts
-      },
-      {
-        id: bank2Id,
-        ownerUid: 'demo',
-        ownerName: 'QuizPilot Studio',
-        title: 'Applied Calculus & Linear Algebra',
-        subject: 'Mathematics',
-        description: 'Starter STEM bank demonstrating native LaTeX equations rendered via KaTeX.',
-        visibility: 'public',
-        questionCount: 3,
-        createdAt: ts,
-        updatedAt: ts
-      }
-    ];
-
-    const questionsByBank = {
-      [bank1Id]: [
-        {
-          id: 'q_sp_1',
-          bankId: bank1Id,
-          version: 1,
-          type: 'single_mcq',
-          stemMd: 'Which spacecraft became the first human-made object to enter **interstellar space**?',
-          options: [
-            { id: 'a', textMd: 'Pioneer 10' },
-            { id: 'b', textMd: 'Voyager 1' },
-            { id: 'c', textMd: 'New Horizons' },
-            { id: 'd', textMd: 'Cassini' }
-          ],
-          answerKey: { type: 'single_mcq', correctOptionId: 'b' },
-          explanationMd: 'Voyager 1 crossed the heliopause in August 2012, becoming the first probe in interstellar space.',
-          difficulty: 'easy',
-          subject: 'Physics & Astronomy',
-          topic: 'Deep Space Missions',
-          marks: 1,
-          negativeMarks: 0,
-          sourceFilename: 'Starter Deck',
-          sourcePage: 1,
-          extractionMode: 'manual',
-          confidence: 1,
-          warnings: [],
-          createdAt: ts,
-          updatedAt: ts
-        },
-        {
-          id: 'q_sp_2',
-          bankId: bank1Id,
-          version: 1,
-          type: 'single_mcq',
-          stemMd: 'At which Lagrange point is the **James Webb Space Telescope (JWST)** stationed?',
-          options: [
-            { id: 'a', textMd: 'Earth-Moon $L_1$' },
-            { id: 'b', textMd: 'Sun-Earth $L_2$' },
-            { id: 'c', textMd: 'Sun-Earth $L_4$' },
-            { id: 'd', textMd: 'Geostationary Transfer Orbit' }
-          ],
-          answerKey: { type: 'single_mcq', correctOptionId: 'b' },
-          explanationMd: 'Sun-Earth $L_2$ (~1.5 million km away) keeps JWST shaded from the Sun, Earth, and Moon.',
-          difficulty: 'medium',
-          subject: 'Physics & Astronomy',
-          topic: 'Observatories',
-          marks: 2,
-          negativeMarks: 0.5,
-          sourceFilename: 'Starter Deck',
-          sourcePage: 1,
-          extractionMode: 'manual',
-          confidence: 1,
-          warnings: [],
-          createdAt: ts,
-          updatedAt: ts
-        },
-        {
-          id: 'q_sp_3',
-          bankId: bank1Id,
-          version: 1,
-          type: 'multi_mcq',
-          stemMd: 'Select **all** rocky (terrestrial) planets in our Solar System:',
-          options: [
-            { id: 'a', textMd: 'Mercury' },
-            { id: 'b', textMd: 'Neptune' },
-            { id: 'c', textMd: 'Mars' },
-            { id: 'd', textMd: 'Saturn' }
-          ],
-          answerKey: { type: 'multi_mcq', correctOptionIds: ['a', 'c'], partialCreditMode: 'proportional_no_penalty' },
-          explanationMd: 'Mercury, Venus, Earth, and Mars are rocky terrestrial worlds; Saturn and Neptune are giants.',
-          difficulty: 'easy',
-          subject: 'Physics & Astronomy',
-          topic: 'Planetary Science',
-          marks: 2,
-          negativeMarks: 0,
-          sourceFilename: 'Starter Deck',
-          sourcePage: 2,
-          extractionMode: 'manual',
-          confidence: 1,
-          warnings: [],
-          createdAt: ts,
-          updatedAt: ts
-        },
-        {
-          id: 'q_sp_4',
-          bankId: bank1Id,
-          version: 1,
-          type: 'numeric',
-          stemMd: 'Approximate Earth surface gravitational acceleration $g$ in $\\text{m/s}^2$ (tolerance $\\pm 0.1$):',
-          options: [],
-          answerKey: { type: 'numeric', targetValue: 9.81, tolerance: 0.1, unit: 'm/s^2' },
-          explanationMd: 'Standard Earth gravity is $g \\approx 9.81\\text{ m/s}^2$.',
-          difficulty: 'easy',
-          subject: 'Physics & Astronomy',
-          topic: 'Orbital Mechanics',
-          marks: 1,
-          negativeMarks: 0,
-          sourceFilename: 'Starter Deck',
-          sourcePage: 2,
-          extractionMode: 'manual',
-          confidence: 1,
-          warnings: [],
-          createdAt: ts,
-          updatedAt: ts
-        }
-      ],
-      [bank2Id]: [
-        {
-          id: 'q_calc_1',
-          bankId: bank2Id,
-          version: 1,
-          type: 'single_mcq',
-          stemMd: 'Evaluate the definite integral $$\\int_0^1 (3x^2 + 2x)\\,dx$$',
-          options: [
-            { id: 'a', textMd: '$1$' },
-            { id: 'b', textMd: '$2$' },
-            { id: 'c', textMd: '$3$' },
-            { id: 'd', textMd: '$5$' }
-          ],
-          answerKey: { type: 'single_mcq', correctOptionId: 'b' },
-          explanationMd: 'Antiderivative is $x^3 + x^2$, evaluated from $0$ to $1$ gives $1^3 + 1^2 = 2$.',
-          difficulty: 'medium',
-          subject: 'Mathematics',
-          topic: 'Integration',
-          marks: 2,
-          negativeMarks: 0.5,
-          sourceFilename: 'Starter Deck',
-          sourcePage: 1,
-          extractionMode: 'manual',
-          confidence: 1,
-          warnings: [],
-          createdAt: ts,
-          updatedAt: ts
-        },
-        {
-          id: 'q_calc_2',
-          bankId: bank2Id,
-          version: 1,
-          type: 'true_false',
-          stemMd: 'The derivative of $e^{2x}$ with respect to $x$ is $2e^{2x}$.',
-          options: [],
-          answerKey: { type: 'true_false', correctBoolean: true },
-          explanationMd: 'By the chain rule, $\\frac{d}{dx}e^{2x} = 2e^{2x}$.',
-          difficulty: 'easy',
-          subject: 'Mathematics',
-          topic: 'Derivatives',
-          marks: 1,
-          negativeMarks: 0,
-          sourceFilename: 'Starter Deck',
-          sourcePage: 1,
-          extractionMode: 'manual',
-          confidence: 1,
-          warnings: [],
-          createdAt: ts,
-          updatedAt: ts
-        },
-        {
-          id: 'q_calc_3',
-          bankId: bank2Id,
-          version: 1,
-          type: 'short_answer',
-          stemMd: 'What is the determinant of the $2\\times 2$ identity matrix $I_2$?',
-          options: [],
-          answerKey: { type: 'short_answer', acceptedAnswers: ['1', 'one'] },
-          shortAnswerRules: { acceptedAnswers: ['1', 'one'], caseSensitive: false, numericTolerance: 0 },
-          explanationMd: '$\\det\\begin{pmatrix}1&0\\\\0&1\\end{pmatrix} = 1\\cdot 1 - 0 = 1$.',
-          difficulty: 'easy',
-          subject: 'Mathematics',
-          topic: 'Linear Algebra',
-          marks: 1,
-          negativeMarks: 0,
-          sourceFilename: 'Starter Deck',
-          sourcePage: 2,
-          extractionMode: 'manual',
-          confidence: 1,
-          warnings: [],
-          createdAt: ts,
-          updatedAt: ts
-        }
-      ]
+  function stripLegacyDemoData(ws) {
+    if (!ws || typeof ws !== 'object') return buildEmptyWorkspace();
+    const cleanBanks = (ws.banks || []).filter(b => b && !String(b.id).startsWith('demo_'));
+    const cleanQuizzes = (ws.quizzes || []).filter(q => q && !String(q.id).startsWith('demo_'));
+    const cleanQMap = {};
+    cleanBanks.forEach(b => {
+      if (Array.isArray(ws.questionsByBank?.[b.id])) cleanQMap[b.id] = ws.questionsByBank[b.id];
+    });
+    return {
+      banks: cleanBanks,
+      questionsByBank: cleanQMap,
+      quizzes: cleanQuizzes,
+      imports: Array.isArray(ws.imports) ? ws.imports : [],
+      attempts: Array.isArray(ws.attempts) ? ws.attempts : []
     };
-
-    const sanitizeQs = list => list.map(({ answerKey, explanationMd, ...rest }) => rest);
-    const quizzes = [
-      {
-        id: 'demo_quiz_space24',
-        ownerUid: 'demo',
-        ownerName: 'QuizPilot Studio',
-        title: 'Space Odyssey Live Arena',
-        description: 'Fast-paced 4-question space & orbital showdown with streak bonuses.',
-        subject: 'Physics & Astronomy',
-        topic: 'Astrophysics',
-        mode: 'live',
-        status: 'published',
-        joinCode: 'SPACE24',
-        visibility: 'public',
-        durationMinutes: 5,
-        questionDurationSec: 25,
-        questionCount: 4,
-        totalMarks: 6,
-        marksPerQuestion: 1,
-        negativeMarking: false,
-        passingPercent: 50,
-        shuffleQuestions: false,
-        shuffleOptions: false,
-        maxAttempts: 10,
-        lockNavigation: false,
-        allowReview: true,
-        showExplanations: true,
-        showLeaderboard: true,
-        partialCreditMode: 'proportional_no_penalty',
-        questions: sanitizeQs(questionsByBank[bank1Id]),
-        _localKeys: questionsByBank[bank1Id],
-        createdAt: ts
-      },
-      {
-        id: 'demo_quiz_calc101',
-        ownerUid: 'demo',
-        ownerName: 'QuizPilot Studio',
-        title: 'Calculus Sprint Practice',
-        description: 'Self-paced practice quiz with KaTeX formulas & step-by-step explanations.',
-        subject: 'Mathematics',
-        topic: 'Calculus',
-        mode: 'practice',
-        status: 'published',
-        joinCode: 'CALC101',
-        visibility: 'public',
-        durationMinutes: 10,
-        questionDurationSec: 60,
-        questionCount: 3,
-        totalMarks: 4,
-        marksPerQuestion: 1,
-        negativeMarking: false,
-        passingPercent: 50,
-        shuffleQuestions: false,
-        shuffleOptions: false,
-        maxAttempts: 99,
-        lockNavigation: false,
-        allowReview: true,
-        showExplanations: true,
-        showLeaderboard: true,
-        partialCreditMode: 'none',
-        questions: sanitizeQs(questionsByBank[bank2Id]),
-        _localKeys: questionsByBank[bank2Id],
-        createdAt: ts
-      }
-    ];
-
-    return { banks, questionsByBank, quizzes, imports: [], attempts: [] };
   }
 
   function readLocalCache() {
+    try { localStorage.removeItem(LEGACY_CACHE_KEY); } catch {}
     try {
       const parsed = JSON.parse(localStorage.getItem(LOCAL_CACHE_KEY) || 'null');
-      if (parsed && Array.isArray(parsed.banks)) return parsed;
+      if (parsed && Array.isArray(parsed.banks)) return stripLegacyDemoData(parsed);
     } catch {}
-    const fresh = buildStarterWorkspace();
-    localStorage.setItem(LOCAL_CACHE_KEY, JSON.stringify(fresh));
+    const fresh = buildEmptyWorkspace();
+    try { localStorage.setItem(LOCAL_CACHE_KEY, JSON.stringify(fresh)); } catch {}
     return fresh;
   }
 
@@ -379,6 +119,8 @@
   // User Profile Document (`users/{uid}`)
   // ========================================================================
   async function loadOrCreateUserProfile(user) {
+    const Av = root.QuizPilotAvatar;
+    const localAv = Av ? Av.loadLocalAvatarConfig() : null;
     if (!db || !user || user.uid.startsWith('local_')) {
       return {
         uid: user?.uid || 'guest',
@@ -388,6 +130,7 @@
         nickname: '',
         institution: '',
         profilePic: null,
+        avatarConfig: localAv,
         xp: 0,
         streak: 0,
         badges: []
@@ -396,7 +139,11 @@
 
     const ref = db.collection('users').doc(user.uid);
     const snap = await ref.get();
-    if (snap.exists) return snap.data();
+    if (snap.exists) {
+      const data = snap.data();
+      if (data.avatarConfig && Av) Av.saveLocalAvatarConfig(data.avatarConfig);
+      return { ...data, avatarConfig: Av ? Av.sanitizeAvatarConfig(data.avatarConfig || localAv) : (data.avatarConfig || localAv) };
+    }
 
     const defaultRole = user.isAnonymous ? 'participant' : 'creator';
     const profile = {
@@ -407,6 +154,7 @@
       nickname: '',
       institution: '',
       profilePic: null,
+      avatarConfig: localAv,
       xp: 0,
       streak: 0,
       badges: [],
@@ -418,9 +166,12 @@
   }
 
   async function updateUserProfile(uid, updates) {
-    if (!db || !uid || uid.startsWith('local_')) return;
+    if (updates?.avatarConfig && root.QuizPilotAvatar) {
+      root.QuizPilotAvatar.saveLocalAvatarConfig(updates.avatarConfig);
+    }
+    if (!db || !uid || uid.startsWith('local_') || uid === 'guest') return;
     const allowed = {};
-    ['nickname', 'institution', 'profilePic', 'xp', 'streak', 'badges', 'displayName'].forEach(k => {
+    ['nickname', 'institution', 'profilePic', 'xp', 'streak', 'badges', 'displayName', 'avatarConfig'].forEach(k => {
       if (k in updates) allowed[k] = updates[k];
     });
     allowed.lastUpdated = serverTs();
@@ -812,7 +563,7 @@
   // ========================================================================
   // Live Quiz Rooms (`liveSessions/{code}` + `participants/{uid}` + `grades/{uid}`)
   // ========================================================================
-  async function createOrResetLiveSession(quiz, hostUid, hostName, pacingMode = 'timed') {
+  async function createOrResetLiveSession(quiz, hostUid, hostName, pacingMode = 'timed', extra = {}) {
     const code = String(quiz.joinCode || makeJoinCode()).toUpperCase();
     const firstQ = quiz.questions?.[0] || null;
     const payload = {
@@ -820,6 +571,8 @@
       quizId: quiz.id,
       hostUid,
       hostName: hostName || 'Host',
+      hostAvatarConfig: extra.hostAvatarConfig || null,
+      hostLevel: Number(extra.hostLevel) || 1,
       title: quiz.title,
       status: 'lobby',
       currentQuestionIndex: 0,
@@ -836,7 +589,7 @@
       participantCount: 0,
       updatedAt: serverTs()
     };
-    if (db && hostUid && !hostUid.startsWith('local_') && hostUid !== 'demo' && !String(quiz.id).startsWith('demo_')) {
+    if (db && hostUid && !hostUid.startsWith('local_') && hostUid !== 'demo') {
       await db.collection('liveSessions').doc(code).set(payload);
     }
     return payload;
@@ -856,17 +609,27 @@
     }, { merge: true });
   }
 
-  async function joinLiveSessionAsParticipant(code, displayName, uid) {
-    if (!db || !code || !uid) return;
+  async function joinLiveSessionAsParticipant(code, displayName, uid, extra = {}) {
+    if (!db || !code || !uid || uid.startsWith('local_')) return null;
     const ref = db.collection('liveSessions').doc(code).collection('participants').doc(uid);
     const existing = await ref.get().catch(() => null);
     if (existing?.exists) {
-      await ref.update({ displayName: displayName || existing.data().displayName, lastSeenAt: serverTs() });
-      return existing.data();
+      const prev = existing.data();
+      const patch = {
+        displayName: displayName || prev.displayName,
+        lastSeenAt: serverTs()
+      };
+      if (extra.avatarConfig) patch.avatarConfig = extra.avatarConfig;
+      if (extra.level) patch.level = Number(extra.level) || 1;
+      await ref.update(patch);
+      return { ...prev, ...patch };
     }
     const docData = {
       uid,
       displayName: String(displayName || 'Player').trim().slice(0, 50),
+      avatarConfig: extra.avatarConfig || null,
+      level: Number(extra.level) || 1,
+      isReady: Boolean(extra.isReady),
       joinedAt: serverTs(),
       answers: {},
       tabSwitches: 0,
@@ -874,6 +637,16 @@
     };
     await ref.set(docData);
     return docData;
+  }
+
+  async function updateLiveParticipantState(code, uid, patch = {}) {
+    if (!db || !code || !uid || uid.startsWith('local_')) return;
+    const allowed = {};
+    ['displayName', 'avatarConfig', 'level', 'isReady'].forEach(k => {
+      if (k in patch) allowed[k] = patch[k];
+    });
+    allowed.lastSeenAt = serverTs();
+    await db.collection('liveSessions').doc(code).collection('participants').doc(uid).set(allowed, { merge: true });
   }
 
   async function submitLiveAnswerAsParticipant(code, uid, qIndex, answerObj, elapsedMs) {
@@ -984,6 +757,7 @@
     get db() { return db; },
     get ready() { return firebaseReady; },
     genId,
+    buildEmptyWorkspace,
     readLocalCache,
     writeLocalCache,
     ensureAnonymousGuest,
@@ -1008,6 +782,7 @@
     updateLiveSessionHost,
     writeLiveGradeForParticipant,
     joinLiveSessionAsParticipant,
+    updateLiveParticipantState,
     submitLiveAnswerAsParticipant,
     saveAttempt,
     updateAttemptManualRegrade,

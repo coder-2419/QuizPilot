@@ -1,9 +1,12 @@
+import fs from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
 const E = require('../parser.js');
+const Av = require('../avatar.js');
+const Sfx = require('../soundEngine.js');
 
 test('validateImportFile rejects legacy .doc OLE2 with actionable guidance', () => {
   const ole = new Uint8Array([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
@@ -106,4 +109,62 @@ test('escapeCsvCell neutralizes spreadsheet formula injection', () => {
   assert.equal(E.escapeCsvCell('=SUM(A1:A2)'), "'=SUM(A1:A2)");
   assert.equal(E.escapeCsvCell('+cmd'), "'+cmd");
   assert.equal(E.escapeCsvCell('normal text'), 'normal text');
+});
+
+test('AvatarEngine sanitizes invalid inputs and renders layered full & portrait SVGs cleanly', () => {
+  assert.equal(Av.SKIN_TONES.length, 6);
+  assert.ok(Av.HEAD_STYLES.length >= 8);
+  assert.ok(Av.FACE_STYLES.length >= 6);
+  assert.ok(Av.OUTFIT_STYLES.length >= 8);
+  assert.ok(Av.BACK_GEAR.length >= 6);
+  assert.equal(Av.BACKDROP_AURAS.length, 6);
+
+  const clean = Av.sanitizeAvatarConfig({
+    skinTone: 'invalid_skin',
+    headStyle: 'unknown',
+    hairColor: 'not-a-hex',
+    outfitAccent: '#F59E0B',
+    backdropAura: 'solar_gold'
+  });
+  assert.equal(clean.skinTone, Av.DEFAULT_AVATAR_CONFIG.skinTone);
+  assert.equal(clean.headStyle, Av.DEFAULT_AVATAR_CONFIG.headStyle);
+  assert.equal(clean.hairColor, Av.DEFAULT_AVATAR_CONFIG.hairColor);
+  assert.equal(clean.outfitAccent, '#F59E0B');
+  assert.equal(clean.backdropAura, 'solar_gold');
+
+  const fullSvg = Av.renderAvatarSvg(clean, { mode: 'full' });
+  const portSvg = Av.renderAvatarSvg(clean, { mode: 'portrait' });
+  assert.match(fullSvg, /<svg[^>]*viewBox="0 0 240 280"/);
+  assert.match(portSvg, /<svg[^>]*viewBox="46 18 148 134"/);
+  assert.doesNotMatch(fullSvg, /<image|https?:\/\/(?!www\.w3\.org)/i);
+});
+
+test('generateBotAvatarConfig produces distinct deterministic bot loadouts', () => {
+  const a = Av.generateBotAvatarConfig('Valkyrie');
+  const b = Av.generateBotAvatarConfig('Valkyrie');
+  const c = Av.generateBotAvatarConfig('Cipher-9');
+  assert.deepEqual(a, b);
+  assert.notEqual(JSON.stringify(a), JSON.stringify(c));
+});
+
+test('SoundEngine exports full AAA cue set and stays SSR/Node safe', () => {
+  assert.equal(typeof Sfx.readyLockIn, 'function');
+  assert.equal(typeof Sfx.countdownBeep, 'function');
+  assert.equal(typeof Sfx.saveLoadout, 'function');
+  assert.equal(typeof Sfx.levelUp, 'function');
+  assert.equal(typeof Sfx.podium, 'function');
+  assert.doesNotThrow(() => {
+    Sfx.click();
+    Sfx.readyLockIn();
+    Sfx.podium();
+  });
+});
+
+test('Workspace defaults contain zero preloaded demo quizzes or demo pins', () => {
+  const fbSrc = fs.readFileSync(new URL('../firebase-sync.js', import.meta.url), 'utf8');
+  const scriptSrc = fs.readFileSync(new URL('../script.js', import.meta.url), 'utf8');
+  for (const needle of ['demo_quiz_space24', 'SPACE24', 'CALC101', 'seedStarterIntoFirestore']) {
+    assert.equal(fbSrc.includes(needle), false, `firebase-sync.js should not contain ${needle}`);
+    assert.equal(scriptSrc.includes(needle), false, `script.js should not contain ${needle}`);
+  }
 });

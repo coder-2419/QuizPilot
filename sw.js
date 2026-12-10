@@ -1,8 +1,10 @@
-const CACHE_NAME = 'quizpilot-v2';
+const CACHE_NAME = 'quizpilot-v3';
 const APP_SHELL = [
   './',
   './index.html',
   './styles.css',
+  './soundEngine.js',
+  './avatar.js',
   './parser.js',
   './ai-studio.js',
   './firebase-sync.js',

@@ -9,22 +9,28 @@
   const AI = root.QuizPilotAI;
   const FB = root.QuizPilotFirebase;
   const S = root.QPState;
+  const Sfx = root.QuizPilotSound;
+  const Av = root.QuizPilotAvatar;
 
-  const SHAPE_SVGS = [
-    '<svg viewBox="0 0 24 24" width="20" height="20" fill="#fff"><path d="M12 4L21 20H3L12 4Z"/></svg>',
-    '<svg viewBox="0 0 24 24" width="20" height="20" fill="#fff"><path d="M12 2L22 12L12 22L2 12L12 2Z"/></svg>',
-    '<svg viewBox="0 0 24 24" width="20" height="20" fill="#fff"><circle cx="12" cy="12" r="8"/></svg>',
-    '<svg viewBox="0 0 24 24" width="20" height="20" fill="#fff"><rect x="4" y="4" width="16" height="16" rx="2"/></svg>',
-    '<svg viewBox="0 0 24 24" width="20" height="20" fill="#fff"><polygon points="12,2 15,9 22,9 16.5,14 18.5,21 12,17 5.5,21 7.5,14 2,9 9,9"/></svg>',
-    '<svg viewBox="0 0 24 24" width="20" height="20" fill="#fff"><polygon points="12,3 21,8 21,16 12,21 3,16 3,8"/></svg>'
-  ];
+  const KEY_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'];
 
   let liveUnsubHostRoom = null;
   let liveUnsubHostPlayers = null;
   let liveUnsubRunnerRoom = null;
+  let liveUnsubRunnerPlayers = null;
   let liveUnsubRunnerGrade = null;
   let hostTimerHandle = null;
   let runnerTimerHandle = null;
+  let countdownHandle = null;
+  let lastUrgentTickSec = -1;
+
+  function renderCreatorHeaderForQuizzes() {
+    if (typeof root.renderCreatorHubSwitcherHtml === 'function') {
+      const key = S.quizzesSubTab === 'live' ? 'quizzes_live' : S.quizzesSubTab === 'analytics' ? 'quizzes_analytics' : 'quizzes_builder';
+      return root.renderCreatorHubSwitcherHtml(key);
+    }
+    return '';
+  }
 
   // ========================================================================
   // 1. Quizzes Main Tabs & Quiz Builder
@@ -33,9 +39,10 @@
     const sec = document.getElementById('quizzesSection');
     if (!sec) return;
     sec.innerHTML = `
+      ${renderCreatorHeaderForQuizzes()}
       <div class="arena-subtabs">
         <button class="arena-subtab-btn ${S.quizzesSubTab==='builder'?'active':''}" onclick="navigateTo('quizzes','builder')">⚡ My Quizzes (${(S.workspace.quizzes||[]).length})</button>
-        <button class="arena-subtab-btn ${S.quizzesSubTab==='live'?'active':''}" onclick="navigateTo('quizzes','live')">📡 Live Host Console</button>
+        <button class="arena-subtab-btn ${S.quizzesSubTab==='live'?'active':''}" onclick="navigateTo('quizzes','live')">📡 Host Squad Lobby</button>
         <button class="arena-subtab-btn ${S.quizzesSubTab==='join'?'active':''}" onclick="navigateTo('quizzes','join')">🎫 Join / Resume</button>
         <button class="arena-subtab-btn ${S.quizzesSubTab==='analytics'?'active':''}" onclick="navigateTo('quizzes','analytics')">📊 Analytics &amp; Reports</button>
       </div>
@@ -76,7 +83,7 @@
               <button class="btn-arcade btn-arcade-indigo btn-sm-arcade" onclick="startLocalOrRemoteQuiz('${E.escapeAttr(q.id)}','exam')">📝 Exam</button>
               <button class="btn-arcade btn-arcade-gold btn-sm-arcade" onclick="launchHostLiveRoom('${E.escapeAttr(q.id)}')">📡 Host Live</button>
               <button class="btn-arcade btn-arcade-surface btn-sm-arcade" onclick="S.selectedAnalyticsQuizId='${E.escapeAttr(q.id)}'; navigateTo('quizzes','analytics')">📊 Stats</button>
-              ${!String(q.id).startsWith('demo_') ? `<button class="btn-arcade btn-arcade-crimson btn-sm-arcade" onclick="handleDeleteQuiz('${E.escapeAttr(q.id)}','${E.escapeAttr(q.joinCode)}')">🗑</button>` : ''}
+              <button class="btn-arcade btn-arcade-crimson btn-sm-arcade" onclick="handleDeleteQuiz('${E.escapeAttr(q.id)}','${E.escapeAttr(q.joinCode)}')">🗑</button>
             </div>
           </div>
         `).join('')}
@@ -238,8 +245,8 @@
 
     wrap.innerHTML = `
       <div class="game-card">
-        <h2 style="font-size:1.35rem; margin-bottom:6px;">🎫 Join Any Quiz or Live Arena</h2>
-        <p style="font-size:0.88rem; color:var(--text-sub); margin-bottom:14px;">Enter a quiz code (e.g. <strong>QP-4821</strong>, <strong>SPACE24</strong>, or <strong>CALC101</strong>) to participate as a guest or signed-in student.</p>
+        <h2 style="font-size:1.35rem; margin-bottom:6px;">🎫 Join Any Quiz or Squad Lobby</h2>
+        <p style="font-size:0.88rem; color:var(--text-sub); margin-bottom:14px;">Enter the Room PIN shared by your host (e.g. <strong>QP-4821</strong>) to join the pre-quiz Squad Ready Room.</p>
         <div style="display:flex; gap:10px; flex-wrap:wrap;">
           <input id="joinTabPin" class="pin-input-arcade" style="flex:1 1 200px;" placeholder="ENTER PIN">
           <input id="joinTabName" class="arcade-input" style="flex:1 1 200px;" value="${E.escapeAttr(S.profile.nickname || S.profile.displayName || '')}" placeholder="Nickname">
@@ -275,7 +282,12 @@
     }
     if (!S.user) await FB.ensureAnonymousGuest('Host');
     const hostUid = S.user?.uid || FB.auth?.currentUser?.uid || 'local_host';
-    const session = await FB.createOrResetLiveSession(loaded.quiz, hostUid, S.profile.displayName, 'host');
+    const hostLv = root.getPlayerLevelInfo ? root.getPlayerLevelInfo(S.profile?.xp || 0).level : 1;
+    const hostAv = S.profile?.avatarConfig || (Av ? Av.loadLocalAvatarConfig() : null);
+    const session = await FB.createOrResetLiveSession(loaded.quiz, hostUid, S.profile.nickname || S.profile.displayName, 'host', {
+      hostAvatarConfig: hostAv,
+      hostLevel: hostLv
+    });
 
     S.liveHost = {
       code: session.code,
@@ -287,7 +299,7 @@
       gradedSet: new Set()
     };
 
-    if (FB.db && !String(quizId).startsWith('demo_') && hostUid !== 'local_host') {
+    if (FB.db && hostUid !== 'local_host') {
       liveUnsubHostRoom = FB.db.collection('liveSessions').doc(session.code).onSnapshot(snap => {
         if (snap.exists && S.liveHost) {
           S.liveHost.session = snap.data();
@@ -305,7 +317,7 @@
     }
 
     navigateTo('quizzes', 'live');
-    root.showToast(`Live Room ${session.code} opened!`);
+    root.showToast(`Squad Lobby ${session.code} opened!`);
   }
 
   async function hostRecomputeScoresAndLeaderboard() {
@@ -344,6 +356,7 @@
         }
       });
 
+      const totalQ = qs.length || 1;
       rankings.push({
         uid: pl.uid,
         name: pl.displayName || 'Player',
@@ -351,6 +364,9 @@
         streak,
         bestStreak,
         correctCount,
+        accuracyPct: Math.round((correctCount / totalQ) * 100),
+        avatarConfig: pl.avatarConfig || (Av ? Av.generateBotAvatarConfig(pl.uid || pl.displayName) : null),
+        level: pl.level || 1,
         lastQuestionCorrect: lastCorrect,
         lastPointsDelta: lastDelta,
         isBot: Boolean(pl.isBot)
@@ -358,10 +374,10 @@
     }
 
     rankings.sort((a, b) => b.score - a.score || b.correctCount - a.correctCount);
-    H.session.leaderboard = rankings.slice(0, 10);
+    H.session.leaderboard = rankings.slice(0, 12);
     H.session.participantCount = rankings.length;
 
-    if (FB.db && H.session.hostUid !== 'local_host' && !String(H.quiz.id).startsWith('demo_')) {
+    if (FB.db && H.session.hostUid !== 'local_host') {
       for (let i = 0; i < rankings.length; i++) {
         const r = rankings[i];
         if (!r.isBot) {
@@ -378,15 +394,28 @@
   function addDemoBotsToHostRoom() {
     const H = S.liveHost;
     if (!H) return;
-    const botNames = ['Orion Bot', 'Lyra Bot', 'Vega Bot', 'Nova Bot'];
-    botNames.forEach((name, idx) => {
-      if (H.bots.some(b => b.displayName === name)) return;
-      H.bots.push({ uid: `bot_${idx}`, displayName: name, isBot: true, answers: {} });
+    const botSpecs = [
+      { name: 'Valkyrie', lv: 14 },
+      { name: 'Jett_X', lv: 11 },
+      { name: 'Cipher-9', lv: 9 },
+      { name: 'Kestrel', lv: 7 }
+    ];
+    botSpecs.forEach((b, idx) => {
+      if (H.bots.some(x => x.displayName === b.name)) return;
+      H.bots.push({
+        uid: `bot_${idx}`,
+        displayName: b.name,
+        level: b.lv,
+        isReady: true,
+        avatarConfig: Av ? Av.generateBotAvatarConfig(b.name) : null,
+        isBot: true,
+        answers: {}
+      });
     });
     if (H.session.status === 'active') simulateBotAnswersForCurrentQ();
     hostRecomputeScoresAndLeaderboard();
     renderLiveHostConsole();
-    AI.gameSounds.join();
+    if (Sfx) Sfx.join();
   }
 
   function simulateBotAnswersForCurrentQ() {
@@ -454,7 +483,7 @@
       AI.launchConfetti(2800);
     }
 
-    if (FB.db && H.session.hostUid !== 'local_host' && !String(H.quiz.id).startsWith('demo_')) {
+    if (FB.db && H.session.hostUid !== 'local_host') {
       await FB.updateLiveSessionHost(H.code, {
         status: H.session.status,
         currentQuestionIndex: H.session.currentQuestionIndex,
@@ -468,6 +497,28 @@
     renderLiveHostConsole();
   }
 
+  function renderPedestalStageHtml(players, selfUid, maxCap = 8) {
+    return `
+      <div class="aaa-squad-stage">
+        ${players.map(p => {
+          const isSelf = p.uid === selfUid;
+          const avCfg = p.avatarConfig || (Av ? Av.generateBotAvatarConfig(p.uid || p.displayName) : null);
+          const ready = Boolean(p.isReady);
+          return `
+            <div class="aaa-pedestal-slot ${isSelf ? 'is-self' : ''}">
+              <div style="display:flex; justify-content:space-between; width:100%; align-items:center; margin-bottom:4px;">
+                <span class="game-pill pill-warn" style="font-size:0.7rem;">LV.${Number(p.level) || 1}</span>
+                ${isSelf ? `<span class="game-pill pill-exam" style="font-size:0.68rem;">YOU</span>` : p.isBot ? `<span class="game-pill pill-neutral" style="font-size:0.68rem;">AI RIVAL</span>` : ''}
+              </div>
+              ${Av ? Av.renderAvatarHtml(avCfg, { mode: 'full', animate: true }) : ''}
+              <div class="aaa-pedestal-floor" aria-hidden="true"></div>
+              <strong style="margin-top:8px; font-family:var(--font-display); font-size:1.1rem; letter-spacing:0.05em; text-transform:uppercase;">${E.escapeHtml(p.displayName || 'Player')}</strong>
+              <span class="aaa-ready-tag ${ready ? 'is-ready' : 'is-preparing'}">${ready ? '● READY' : '◌ PREPARING...'}</span>
+            </div>`;
+        }).join('')}
+      </div>`;
+  }
+
   function renderLiveHostConsole() {
     const wrap = document.getElementById('quizzesSubContainer');
     if (!wrap) return;
@@ -475,9 +526,9 @@
     if (!H) {
       wrap.innerHTML = `
         <div class="game-card" style="text-align:center; padding:34px 20px;">
-          <h2 style="font-size:1.4rem; margin-bottom:8px;">📡 Live Multiplayer Host Console</h2>
-          <p style="color:var(--text-sub); margin-bottom:18px;">Pick any quiz in "My Quizzes" and click <strong>📡 Host Live</strong> to open a real-time Firestore Game Show Room.</p>
-          <button class="btn-arcade btn-arcade-indigo" onclick="navigateTo('quizzes','builder')">Choose a Quiz to Host</button>
+          <h2 style="font-size:1.55rem; margin-bottom:8px;">📡 SQUAD LOBBY HOST CONSOLE</h2>
+          <p style="color:var(--text-sub); margin-bottom:18px;">Pick any quiz in "My Quizzes" and click <strong>📡 Host Live</strong> to open a Squad Ready Room.</p>
+          <button class="btn-aaa btn-aaa-primary" onclick="navigateTo('quizzes','builder')">Choose a Quiz to Host</button>
         </div>`;
       return;
     }
@@ -485,26 +536,37 @@
     const st = H.session;
     const q = H.fullQuestions[st.currentQuestionIndex];
     const lb = st.leaderboard || [];
-    const totalSubmitted = [
-      ...Object.values(H.participants),
+    const roster = [
+      ...Object.values(H.participants).map(p => ({ ...p, isBot: false })),
       ...H.bots
-    ].filter(p => p.answers?.[st.currentQuestionIndex]).length;
+    ];
+    const totalSubmitted = roster.filter(p => p.answers?.[st.currentQuestionIndex]).length;
+    const maxCap = Math.min(Number(H.quiz?.maxParticipants) || 8, 2000);
 
     wrap.innerHTML = `
-      <div class="game-hero-banner" style="padding:22px 24px;">
-        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
-          <div>
-            <div class="hero-kicker"><span class="live-pulse-dot"></span> HOSTING LIVE · ${E.escapeHtml(st.status.toUpperCase())}</div>
-            <h2 style="font-size:1.7rem; margin-top:8px;">${E.escapeHtml(st.title)}</h2>
-            <p style="margin-top:4px; opacity:0.9;">Share PIN: <strong style="font-size:1.4rem; color:#fde047; letter-spacing:0.12em;">${E.escapeHtml(st.code)}</strong> · ${st.participantCount || 0} players</p>
-          </div>
-          <div style="display:flex; gap:8px; flex-wrap:wrap;">
-            <button class="btn-arcade btn-arcade-surface btn-sm-arcade" onclick="copyShareLink('${E.escapeAttr(st.code)}')">🔗 Copy Link</button>
-            <button class="btn-arcade btn-arcade-surface btn-sm-arcade" onclick="addDemoBotsToHostRoom()">🤖 + Demo Bots</button>
-            <button class="btn-arcade btn-arcade-gold btn-sm-arcade" onclick="joinQuizByPin('${E.escapeAttr(st.code)}', 'Host Preview')">👁 Test Player View</button>
+      <div class="aaa-squad-header">
+        <div>
+          <span class="aaa-kicker">HOSTING SQUAD ROOM · ${E.escapeHtml(st.status.toUpperCase())}</span>
+          <h2 style="font-size:1.85rem; margin-top:4px;">${E.escapeHtml(st.title)}</h2>
+          <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px;">
+            <span class="game-pill pill-exam">${st.totalQuestions} ROUNDS · RANKED</span>
+            <span class="game-pill pill-warn">${roster.length} / ${maxCap} PLAYERS</span>
           </div>
         </div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button class="btn-aaa btn-aaa-ghost btn-sm-aaa" onclick="copyShareLink('${E.escapeAttr(st.code)}')">PIN: ${E.escapeHtml(st.code)} 📋</button>
+          <button class="btn-aaa btn-aaa-ghost btn-sm-aaa" onclick="addDemoBotsToHostRoom()">🤖 + Rival Bots</button>
+          <button class="btn-aaa btn-aaa-gold btn-sm-aaa" onclick="joinQuizByPin('${E.escapeAttr(st.code)}', '${E.escapeAttr(S.profile.nickname || S.profile.displayName || 'Host')}')">👁 Join Squad View</button>
+        </div>
       </div>
+
+      ${st.status === 'lobby' ? `
+        ${roster.length ? renderPedestalStageHtml(roster, S.user?.uid || 'host', maxCap) : `
+          <div class="game-card" style="text-align:center; padding:30px;">
+            <p style="color:var(--text-sub); margin-bottom:12px;">Waiting for players to enter PIN <strong>${E.escapeHtml(st.code)}</strong> or click <strong>+ Rival Bots</strong> to populate pedestals.</p>
+            <button class="btn-aaa btn-aaa-ghost btn-sm-aaa" onclick="addDemoBotsToHostRoom()">🤖 Add Rival Bots</button>
+          </div>`}
+      ` : ''}
 
       <div class="cards-grid-2">
         <div class="game-card">
@@ -514,49 +576,91 @@
           </div>
           ${q ? `<div style="font-size:1.08rem; font-weight:700; margin-bottom:14px;">${E.renderMathHtml(q.stemMd)}</div>` : ''}
           <div style="display:flex; flex-wrap:wrap; gap:8px;">
-            ${st.status === 'lobby' ? `<button class="btn-arcade btn-arcade-emerald" onclick="hostTransitionRoom('start')">🚀 Start Match</button>` : ''}
+            ${st.status === 'lobby' ? `<button class="btn-aaa btn-aaa-gold" onclick="hostTransitionRoom('start')">🚀 START MATCH</button>` : ''}
             ${st.status === 'active' || st.status === 'paused' ? `
-              <button class="btn-arcade btn-arcade-surface" onclick="hostTransitionRoom('pause')">${st.status==='paused'?'▶ Resume':'⏸ Pause'}</button>
-              <button class="btn-arcade btn-arcade-gold" onclick="hostTransitionRoom('reveal')">👁 Reveal Answer</button>
+              <button class="btn-aaa btn-aaa-ghost" onclick="hostTransitionRoom('pause')">${st.status==='paused'?'▶ Resume':'⏸ Pause'}</button>
+              <button class="btn-aaa btn-aaa-gold" onclick="hostTransitionRoom('reveal')">👁 Reveal Answer</button>
             ` : ''}
-            ${st.status === 'revealed' ? `<button class="btn-arcade btn-arcade-indigo" onclick="hostTransitionRoom('next')">${st.currentQuestionIndex+1>=st.totalQuestions?'🏁 Show Final Podium':'⏭ Next Question'}</button>` : ''}
-            ${st.status !== 'ended' && st.status !== 'lobby' ? `<button class="btn-arcade btn-arcade-crimson btn-sm-arcade" onclick="hostTransitionRoom('end')">End Now</button>` : ''}
+            ${st.status === 'revealed' ? `<button class="btn-aaa btn-aaa-primary" onclick="hostTransitionRoom('next')">${st.currentQuestionIndex+1>=st.totalQuestions?'🏁 Show Victory Podium':'⏭ Next Round'}</button>` : ''}
+            ${st.status !== 'ended' && st.status !== 'lobby' ? `<button class="btn-aaa btn-aaa-crimson btn-sm-aaa" onclick="hostTransitionRoom('end')">End Match</button>` : ''}
           </div>
         </div>
 
         <div class="game-card">
-          <h3 style="font-size:1.15rem; margin-bottom:10px;">🏆 Live Leaderboard</h3>
-          <div style="display:flex; flex-direction:column; gap:8px;">
+          <h3 style="font-size:1.25rem; margin-bottom:10px;">🏆 LIVE STANDINGS</h3>
+          <div class="aaa-leaderboard-table">
             ${lb.map((p, rank) => `
-              <div style="display:flex; justify-content:space-between; align-items:center; padding:10px 14px; border-radius:12px; background:var(--bg-inset); border:1px solid var(--border-color);">
-                <div style="display:flex; align-items:center; gap:10px;">
-                  <strong style="width:24px; color:var(--gold);">#${rank + 1}</strong>
-                  <span style="font-weight:800;">${E.escapeHtml(p.name)}</span>
-                  ${p.streak >= 2 ? `<span class="game-pill pill-warn">🔥 ${p.streak}x</span>` : ''}
-                </div>
-                <strong style="font-family:'Outfit',sans-serif; font-size:1.05rem;">${p.score} pts</strong>
+              <div class="aaa-lb-row">
+                <strong style="color:var(--gold);">#${rank + 1}</strong>
+                <div class="aaa-lb-portrait">${Av ? Av.renderAvatarHtml(p.avatarConfig, { mode: 'portrait', animate: false }) : ''}</div>
+                <span style="font-weight:700;">${E.escapeHtml(p.name)}</span>
+                <span class="aaa-lb-col-hide-sm" style="color:var(--gold); font-size:0.82rem;">${p.streak >= 2 ? `🔥 ${p.streak}x` : ''}</span>
+                <span class="aaa-lb-col-hide-sm"></span>
+                <strong style="text-align:right;">${p.score} pts</strong>
               </div>
-            `).join('') || '<p style="color:var(--text-sub); font-size:0.88rem;">Waiting for players to join via PIN or click "+ Demo Bots".</p>'}
+            `).join('') || '<p style="color:var(--text-sub); font-size:0.88rem;">Waiting for players or round submissions.</p>'}
           </div>
         </div>
       </div>`;
   }
 
   // ========================================================================
-  // 4. Fullscreen Participant Runner (Live Arena + Exam + Practice Modes!)
+  // 4. Fullscreen Squad Ready Room, Active Arena & Victory Podium
   // ========================================================================
+  function spawnFloatingXpPopup(text) {
+    if (typeof document === 'undefined') return;
+    const el = document.createElement('div');
+    el.className = 'aaa-xp-popup';
+    el.textContent = text;
+    document.body.appendChild(el);
+    setTimeout(() => el.remove(), 1450);
+  }
+
+  function onArenaKeyDown(e) {
+    const R = S.runner;
+    if (!R) return;
+    if (e.target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) return;
+
+    const key = String(e.key || '').toUpperCase();
+    const mapIdx = { '1': 0, '2': 1, '3': 2, '4': 3, A: 0, B: 1, C: 2, D: 3 };
+    if (!(key in mapIdx)) return;
+    const idx = mapIdx[key];
+
+    if (R.type === 'live' && R.session.status === 'active' && R.localSubmittedIdx !== R.session.currentQuestionIndex) {
+      const q = R.session.currentQuestion;
+      if (q?.type === 'true_false') {
+        if (idx === 0) selectLiveTileAnswer(true);
+        else if (idx === 1) selectLiveTileAnswer(false);
+      } else if (q?.type === 'single_mcq' && q.options?.[idx]) {
+        selectLiveTileAnswer(q.options[idx].id);
+      } else if (q?.type === 'multi_mcq' && q.options?.[idx]) {
+        toggleLiveMultiChoice(q.options[idx].id);
+      }
+    } else if (R.type === 'exam' && R.phase === 'active') {
+      const q = R.questions[R.currentIndex];
+      if (!q) return;
+      if (q.type === 'single_mcq' && q.options?.[idx]) {
+        setExamAnswer(q.id, { type: 'single_mcq', optionId: q.options[idx].id });
+      } else if (q.type === 'multi_mcq' && q.options?.[idx]) {
+        toggleMultiMcqOption(q.id, q.options[idx].id);
+      } else if (q.type === 'true_false' && idx <= 1) {
+        setExamAnswer(q.id, { type: 'true_false', value: idx === 0 });
+      }
+    }
+  }
+
   async function joinQuizByPin(rawPin, rawName) {
     const code = String(rawPin || '').trim().toUpperCase();
     const playerName = String(rawName || '').trim() || 'Player';
-    if (!code) return root.showAppPrompt({ title: 'PIN Required', message: 'Enter a Room PIN (like SPACE24 or CALC101).' });
+    if (!code) return root.showAppPrompt({ title: 'PIN Required', message: 'Enter the Room PIN shared by your quiz host.' });
 
     root.showToast(`Joining ${code}...`);
     const found = await FB.lookupQuizByPin(code);
     if (!found || !found.quiz) {
-      return root.showAppPrompt({ title: 'Quiz Not Found', message: `No quiz or live room matches PIN "${code}". Check the code and try again.` });
+      return root.showAppPrompt({ title: 'Quiz Not Found', message: `No quiz or squad room matches PIN "${code}". Check the code and try again.` });
     }
 
-    AI.gameSounds.join();
+    if (Sfx) Sfx.join();
     if (found.liveSession || found.quiz.mode === 'live') {
       return startLiveParticipantRunner(found.quiz, found.liveSession, code, playerName);
     }
@@ -566,64 +670,118 @@
   async function startLocalOrRemoteQuiz(quizId, mode) {
     const qz = (S.workspace.quizzes || []).find(q => q.id === quizId);
     if (!qz) return root.showToast('Quiz not found.');
-    return openExamRunner(qz, mode, S.profile.nickname || S.profile.displayName || 'Player');
+    const callsign = S.profile.nickname || S.profile.displayName || 'Player';
+    if (mode === 'live' || qz.mode === 'live') {
+      return startLiveParticipantRunner(qz, null, qz.joinCode, callsign);
+    }
+    return openExamRunner(qz, mode, callsign);
   }
 
   function cleanupRunner() {
     if (liveUnsubRunnerRoom) { liveUnsubRunnerRoom(); liveUnsubRunnerRoom = null; }
+    if (liveUnsubRunnerPlayers) { liveUnsubRunnerPlayers(); liveUnsubRunnerPlayers = null; }
     if (liveUnsubRunnerGrade) { liveUnsubRunnerGrade(); liveUnsubRunnerGrade = null; }
     clearInterval(runnerTimerHandle);
+    clearInterval(countdownHandle);
     document.removeEventListener('visibilitychange', onRunnerVisibilityChange);
+    document.removeEventListener('keydown', onArenaKeyDown);
     S.runner = null;
     const ov = document.getElementById('runnerOverlay');
     if (ov) { ov.style.display = 'none'; ov.innerHTML = ''; }
     document.body.classList.remove('scroll-locked');
   }
 
+  function buildBotCompetitors() {
+    const names = [
+      { uid: 'bot_valkyrie', name: 'Valkyrie', level: 12 },
+      { uid: 'bot_jett', name: 'Jett_X', level: 9 },
+      { uid: 'bot_cipher', name: 'Cipher-9', level: 7 }
+    ];
+    return names.map(b => ({
+      uid: b.uid,
+      name: b.name,
+      displayName: b.name,
+      level: b.level,
+      isReady: true,
+      isBot: true,
+      score: 0,
+      streak: 0,
+      bestStreak: 0,
+      correctCount: 0,
+      avatarConfig: Av ? Av.generateBotAvatarConfig(b.name) : null
+    }));
+  }
+
   async function startLiveParticipantRunner(quiz, initialLiveSession, code, playerName) {
     cleanupRunner();
     const user = await FB.ensureAnonymousGuest(playerName);
     const uid = user.uid;
+    const myLevel = root.getPlayerLevelInfo ? root.getPlayerLevelInfo(S.profile?.xp || 0).level : 1;
+    const myAvatar = S.profile?.avatarConfig || (Av ? Av.loadLocalAvatarConfig() : null);
 
-    // Local simulated room if demo PIN or offline host preview
-    const isSimulated = String(quiz.id).startsWith('demo_') || !FB.db;
-    const liveSession = initialLiveSession || await FB.createOrResetLiveSession(quiz, 'demo', 'QuizPilot Arena', 'timed');
+    // Local simulated solo/scrimmage mode when offline or launched locally without active Firestore room
+    const isSimulated = Boolean(!FB.db || !initialLiveSession || quiz._localKeys);
+    const liveSession = initialLiveSession || await FB.createOrResetLiveSession(quiz, uid, playerName, 'timed', {
+      hostAvatarConfig: myAvatar,
+      hostLevel: myLevel
+    });
 
     S.runner = {
       type: 'live',
       code,
       uid,
       playerName,
+      myLevel,
+      myReady: false,
+      countdownValue: null,
       quiz,
       session: liveSession,
-      myGrade: { score: 0, streak: 0, rank: 1, correctCount: 0 },
+      remotePlayers: {},
+      myGrade: { score: 0, streak: 0, bestStreak: 0, rank: 1, correctCount: 0 },
       localSubmittedIdx: -1,
       selectedChoice: null,
+      prevXpBeforeMatch: S.profile?.xp || 0,
+      lastXpAwarded: 0,
       isSimulated,
-      bots: isSimulated ? [
-        { uid: 'b1', name: 'AstroBot', score: 0, streak: 0 },
-        { uid: 'b2', name: 'CosmoBot', score: 0, streak: 0 },
-        { uid: 'b3', name: 'NovaBot', score: 0, streak: 0 }
-      ] : []
+      bots: isSimulated ? buildBotCompetitors() : []
     };
 
     if (!isSimulated && FB.db) {
-      await FB.joinLiveSessionAsParticipant(code, playerName, uid).catch(() => {});
+      await FB.joinLiveSessionAsParticipant(code, playerName, uid, {
+        avatarConfig: myAvatar,
+        level: myLevel,
+        isReady: false
+      }).catch(() => {});
+
       liveUnsubRunnerRoom = FB.db.collection('liveSessions').doc(code).onSnapshot(snap => {
         if (!snap.exists || !S.runner) return;
         const next = snap.data();
         const prevIdx = S.runner.session.currentQuestionIndex;
+        const prevStatus = S.runner.session.status;
         S.runner.session = next;
         if (next.currentQuestionIndex !== prevIdx) {
           S.runner.localSubmittedIdx = -1;
           S.runner.selectedChoice = null;
+          lastUrgentTickSec = -1;
         }
-        if (next.status === 'ended') {
-          AI.gameSounds.podium();
-          AI.launchConfetti(2800);
+        if (prevStatus === 'lobby' && next.status === 'active') {
+          triggerLaunchCountdownUi(() => renderLiveParticipantOverlay());
+          return;
+        }
+        if (next.status === 'ended' && prevStatus !== 'ended') {
+          recordXpAndAttemptAfterLiveMatch(S.runner);
         }
         renderLiveParticipantOverlay();
       });
+
+      liveUnsubRunnerPlayers = FB.db.collection('liveSessions').doc(code).collection('participants').onSnapshot(snap => {
+        if (!S.runner) return;
+        const map = {};
+        snap.docs.forEach(d => { map[d.id] = d.data(); });
+        S.runner.remotePlayers = map;
+        renderLiveParticipantOverlay();
+      });
+
       liveUnsubRunnerGrade = FB.db.collection('liveSessions').doc(code).collection('grades').doc(uid).onSnapshot(snap => {
         if (snap.exists && S.runner) {
           S.runner.myGrade = snap.data();
@@ -635,11 +793,67 @@
     document.body.classList.add('scroll-locked');
     const ov = document.getElementById('runnerOverlay');
     ov.style.display = 'flex';
+    document.addEventListener('keydown', onArenaKeyDown);
     clearInterval(runnerTimerHandle);
     runnerTimerHandle = setInterval(() => {
-      if (S.runner?.type === 'live' && S.runner.session.status === 'active') updateLiveRunnerTimerDom();
+      if (S.runner?.type === 'live' && S.runner.session.status === 'active' && S.runner.countdownValue === null) {
+        updateLiveRunnerTimerDom();
+      }
     }, 250);
     renderLiveParticipantOverlay();
+  }
+
+  async function toggleLiveReadyState() {
+    const R = S.runner;
+    if (!R || R.type !== 'live') return;
+    R.myReady = !R.myReady;
+    if (Sfx) (R.myReady ? Sfx.readyLockIn() : Sfx.unready());
+    if (!R.isSimulated && FB.db) {
+      await FB.updateLiveParticipantState(R.code, R.uid, {
+        isReady: R.myReady,
+        avatarConfig: S.profile?.avatarConfig || (Av ? Av.loadLocalAvatarConfig() : null),
+        level: R.myLevel
+      }).catch(() => {});
+    }
+    renderLiveParticipantOverlay();
+  }
+
+  function triggerLaunchCountdownUi(onComplete) {
+    const R = S.runner;
+    if (!R) return;
+    clearInterval(countdownHandle);
+    let count = 3;
+    R.countdownValue = count;
+    if (Sfx) Sfx.countdownBeep(count);
+    renderLiveParticipantOverlay();
+
+    countdownHandle = setInterval(() => {
+      if (!S.runner) return clearInterval(countdownHandle);
+      count -= 1;
+      R.countdownValue = count;
+      if (Sfx) Sfx.countdownBeep(count);
+      if (count <= 0) {
+        renderLiveParticipantOverlay();
+        setTimeout(() => {
+          clearInterval(countdownHandle);
+          if (!S.runner) return;
+          R.countdownValue = null;
+          onComplete();
+        }, 550);
+      } else {
+        renderLiveParticipantOverlay();
+      }
+    }, 850);
+  }
+
+  function launchSimulatedSquadCountdown() {
+    const R = S.runner;
+    if (!R || !R.isSimulated) return;
+    if (!R.myReady) {
+      R.myReady = true;
+      if (Sfx) Sfx.readyLockIn();
+    }
+    triggerLaunchCountdownUi(() => advanceSimulatedLiveDemo('start'));
   }
 
   function updateLiveRunnerTimerDom() {
@@ -649,13 +863,19 @@
     const elapsed = (Date.now() - (R.session.questionStartedAtMs || Date.now())) / 1000;
     const rem = Math.max(0, Math.ceil(dur - elapsed));
     const txt = document.getElementById('liveTimerText');
-    const circle = document.getElementById('liveTimerRing');
-    if (txt) txt.textContent = `${rem}s`;
-    if (circle) {
-      const circ = 2 * Math.PI * 26;
-      const frac = Math.max(0, Math.min(1, (dur - elapsed) / dur));
-      circle.setAttribute('stroke-dashoffset', String(circ * (1 - frac)));
-      circle.setAttribute('stroke', rem <= 5 ? '#f43f5e' : '#fbbf24');
+    const bar = document.getElementById('liveTimerBar');
+    if (txt) {
+      txt.textContent = `${rem}s`;
+      txt.style.color = rem <= 5 ? 'var(--crimson)' : 'var(--gold)';
+    }
+    if (bar) {
+      const pct = Math.max(0, Math.min(100, ((dur - elapsed) / dur) * 100));
+      bar.style.width = `${pct}%`;
+      bar.classList.toggle('is-urgent', rem <= 5);
+    }
+    if (rem > 0 && rem <= 5 && rem !== lastUrgentTickSec) {
+      lastUrgentTickSec = rem;
+      if (Sfx) Sfx.tickUrgent();
     }
   }
 
@@ -669,15 +889,13 @@
       st.currentQuestion = R.quiz.questions[0];
       st.questionStartedAtMs = Date.now();
       st.revealedAnswerKey = null;
+      lastUrgentTickSec = -1;
     } else if (step === 'next') {
       const next = st.currentQuestionIndex + 1;
       if (next >= R.quiz.questions.length) {
         st.status = 'ended';
         st.leaderboard = buildSimLeaderboard(R);
-        AI.gameSounds.podium();
-        AI.launchConfetti(2800);
-        // Save attempt stats cleanly
-        awardXpAndAttemptFromSimLive(R);
+        recordXpAndAttemptAfterLiveMatch(R);
       } else {
         st.status = 'active';
         st.currentQuestionIndex = next;
@@ -686,25 +904,93 @@
         st.revealedAnswerKey = null;
         R.localSubmittedIdx = -1;
         R.selectedChoice = null;
+        lastUrgentTickSec = -1;
       }
+    } else if (step === 'lobby') {
+      st.status = 'lobby';
+      st.currentQuestionIndex = 0;
+      R.localSubmittedIdx = -1;
+      R.selectedChoice = null;
+      R.myGrade = { score: 0, streak: 0, bestStreak: 0, rank: 1, correctCount: 0 };
+      R.bots.forEach(b => { b.score = 0; b.streak = 0; b.bestStreak = 0; b.correctCount = 0; });
     }
     renderLiveParticipantOverlay();
   }
 
   function buildSimLeaderboard(R) {
+    const totalQ = (R.quiz.questions || []).length || 1;
+    const myAv = S.profile?.avatarConfig || (Av ? Av.loadLocalAvatarConfig() : null);
     const list = [
-      { name: R.playerName, score: R.myGrade.score, streak: R.myGrade.streak },
-      ...R.bots
-    ].sort((a, b) => b.score - a.score);
+      {
+        uid: R.uid,
+        name: R.playerName,
+        score: R.myGrade.score || 0,
+        streak: R.myGrade.streak || 0,
+        bestStreak: R.myGrade.bestStreak || R.myGrade.streak || 0,
+        correctCount: R.myGrade.correctCount || 0,
+        accuracyPct: Math.round(((R.myGrade.correctCount || 0) / totalQ) * 100),
+        avatarConfig: myAv
+      },
+      ...R.bots.map(b => ({
+        uid: b.uid,
+        name: b.name,
+        score: b.score || 0,
+        streak: b.streak || 0,
+        bestStreak: b.bestStreak || 0,
+        correctCount: b.correctCount || 0,
+        accuracyPct: Math.round(((b.correctCount || 0) / totalQ) * 100),
+        avatarConfig: b.avatarConfig
+      }))
+    ].sort((a, b) => b.score - a.score || b.correctCount - a.correctCount);
     return list;
   }
 
-  async function awardXpAndAttemptFromSimLive(R) {
-    const earnedXp = Math.max(50, Math.round((R.myGrade.score || 0) / 15));
-    S.profile.xp = (S.profile.xp || 0) + earnedXp;
-    S.profile.streak = Math.max(S.profile.streak || 0, R.myGrade.streak || 0);
-    if (S.user) await FB.updateUserProfile(S.user.uid, { xp: S.profile.xp, streak: S.profile.streak });
+  async function recordXpAndAttemptAfterLiveMatch(R) {
+    if (R._xpRecorded) return;
+    R._xpRecorded = true;
+    const prevXp = S.profile?.xp || 0;
+    R.prevXpBeforeMatch = prevXp;
+    const earnedXp = Math.max(60, Math.round((R.myGrade.score || 0) / 14) + (R.myGrade.correctCount || 0) * 20);
+    R.lastXpAwarded = earnedXp;
+
+    const totalQ = R.session?.totalQuestions || (R.quiz?.questions || []).length || 1;
+    const accPct = Math.round(((R.myGrade.correctCount || 0) / totalQ) * 100);
+    const savedAtt = await FB.saveAttempt({
+      quizId: R.quiz?.id || 'live_match',
+      quizTitle: R.quiz?.title || 'Live Match',
+      ownerUid: R.quiz?.ownerUid || R.uid,
+      participantUid: R.uid,
+      participantName: R.playerName,
+      isGuest: !S.user || S.user.isAnonymous,
+      mode: 'live',
+      status: 'graded',
+      score: R.myGrade.score || 0,
+      rawScore: R.myGrade.score || 0,
+      maxScore: Math.max(1000, totalQ * 1500),
+      accuracyPct: accPct,
+      correctCount: R.myGrade.correctCount || 0,
+      incorrectCount: Math.max(0, totalQ - (R.myGrade.correctCount || 0)),
+      unansweredCount: 0,
+      passed: accPct >= (R.quiz?.passingPercent || 50),
+      durationSec: totalQ * (R.session?.questionDurationSec || 25)
+    }).catch(() => null);
+    if (savedAtt) {
+      S.workspace.attempts = [savedAtt, ...(S.workspace.attempts || []).filter(a => a.id !== savedAtt.id)];
+    }
+
+    const oldLv = root.getPlayerLevelInfo ? root.getPlayerLevelInfo(prevXp).level : Math.floor(prevXp / 500) + 1;
+    S.profile.xp = prevXp + earnedXp;
+    const newLv = root.getPlayerLevelInfo ? root.getPlayerLevelInfo(S.profile.xp).level : Math.floor(S.profile.xp / 500) + 1;
+    S.profile.streak = Math.max(S.profile.streak || 0, R.myGrade.bestStreak || R.myGrade.streak || 0);
+
+    if (S.user && !S.user.isAnonymous) {
+      await FB.updateUserProfile(S.user.uid, { xp: S.profile.xp, streak: S.profile.streak }).catch(() => {});
+    }
     root.updateHud();
+
+    if (newLv > oldLv && Sfx) Sfx.levelUp();
+    else if (Sfx) Sfx.podium();
+    AI.launchConfetti(2800);
   }
 
   async function selectLiveTileAnswer(optionIdOrBool, explicitObj = null) {
@@ -734,28 +1020,38 @@
 
     R.selectedChoice = optionIdOrBool;
     R.localSubmittedIdx = qIdx;
-    AI.gameSounds.click();
+    if (Sfx) Sfx.click();
 
     if (R.isSimulated) {
       const fullQ = (R.quiz._localKeys || [])[qIdx] || q;
       const g = E.gradeQuestion(fullQ, answerObj);
       if (g.isCorrect || g.awardedMarks > 0) {
         R.myGrade.streak = (R.myGrade.streak || 0) + 1;
+        R.myGrade.bestStreak = Math.max(R.myGrade.bestStreak || 0, R.myGrade.streak);
         R.myGrade.correctCount = (R.myGrade.correctCount || 0) + 1;
-        const pts = 1000 + Math.max(0, 500 - Math.round(elapsedMs / 25)) + Math.min(R.myGrade.streak - 1, 5) * 150;
+        const mult = R.myGrade.streak >= 4 ? 3 : R.myGrade.streak >= 3 ? 2 : R.myGrade.streak >= 2 ? 1.5 : 1;
+        const pts = Math.round((1000 + Math.max(0, 500 - Math.round(elapsedMs / 25))) * mult);
         R.myGrade.score = (R.myGrade.score || 0) + pts;
         R.myGrade.lastQuestionCorrect = true;
         R.myGrade.lastPointsDelta = pts;
-        AI.gameSounds.correct();
+        if (Sfx) Sfx.correct(R.myGrade.streak);
+        spawnFloatingXpPopup(`+${Math.max(25, Math.round(pts / 16))} XP`);
         if (R.myGrade.streak >= 2) AI.launchConfetti(1400);
       } else {
         R.myGrade.streak = 0;
         R.myGrade.lastQuestionCorrect = false;
         R.myGrade.lastPointsDelta = 0;
-        AI.gameSounds.wrong();
+        if (Sfx) Sfx.wrong();
       }
       R.bots.forEach(b => {
-        if (Math.random() < 0.72) b.score += 950 + Math.floor(Math.random() * 450);
+        if (Math.random() < 0.72) {
+          b.correctCount = (b.correctCount || 0) + 1;
+          b.streak = (b.streak || 0) + 1;
+          b.bestStreak = Math.max(b.bestStreak || 0, b.streak);
+          b.score += 950 + Math.floor(Math.random() * 550);
+        } else {
+          b.streak = 0;
+        }
       });
       R.session.status = 'revealed';
       R.session.revealedAnswerKey = fullQ.answerKey;
@@ -768,13 +1064,91 @@
     renderLiveParticipantOverlay();
   }
 
-  function toggleLiveMultiChoice(optId) {
-    const R = S.runner;
-    if (!R || R.session.status !== 'active') return;
-    if (!R.multiLiveSelection) R.multiLiveSelection = new Set();
-    if (R.multiLiveSelection.has(optId)) R.multiLiveSelection.delete(optId);
-    else R.multiLiveSelection.add(optId);
-    renderLiveParticipantOverlay();
+  function renderVictoryPodiumAndLeaderboardHtml({ title, leaderboard, selfUid, mySummary, earnedXp = 0, prevXp = 0, canPlayAgain = false }) {
+    const newXp = prevXp + earnedXp;
+    const oldLvInfo = root.getPlayerLevelInfo ? root.getPlayerLevelInfo(prevXp) : { level: 1, pct: 0 };
+    const newLvInfo = root.getPlayerLevelInfo ? root.getPlayerLevelInfo(newXp) : { level: 1, pct: 20, within: 0 };
+    const leveledUp = newLvInfo.level > oldLvInfo.level;
+    const topOrder = [1, 0, 2]; // 2nd (left), 1st (center gold), 3rd (right bronze)
+    const startBarPct = leveledUp ? 0 : oldLvInfo.pct;
+    setTimeout(() => {
+      const bar = document.getElementById('podiumXpBar');
+      if (bar) bar.style.width = `${newLvInfo.pct}%`;
+    }, 80);
+
+    return `
+      <div class="runner-hud">
+        <div style="display:flex; align-items:center; gap:10px;">
+          <span class="game-pill pill-warn">🏆 MATCH COMPLETE</span>
+          <strong style="font-family:var(--font-display); font-size:1.25rem; letter-spacing:0.05em;">${E.escapeHtml(title)}</strong>
+        </div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          ${canPlayAgain ? `<button class="btn-aaa btn-aaa-gold btn-sm-aaa" onclick="advanceSimulatedLiveDemo('lobby')">↻ PLAY AGAIN (LOBBY)</button>` : ''}
+          <button class="btn-aaa btn-aaa-ghost btn-sm-aaa" onclick="cleanupRunner(); switchTab('locker');">🛡️ CUSTOMIZE AVATAR</button>
+          <button class="btn-aaa btn-aaa-primary btn-sm-aaa" onclick="cleanupRunner(); switchTab('studio');">🏠 HOME</button>
+        </div>
+      </div>
+
+      <div class="runner-body">
+        <div class="game-card" style="text-align:center; padding:26px 20px;">
+          <span class="aaa-kicker">VICTORY PODIUM</span>
+          <h1 style="font-size:2.4rem; margin-top:6px;">${E.escapeHtml(mySummary)}</h1>
+
+          <div class="podium-stage">
+            ${topOrder.map(lbIdx => {
+              const entry = leaderboard[lbIdx];
+              const rank = lbIdx + 1;
+              if (!entry) return `<div></div>`;
+              const medal = rank === 1 ? '👑 #1' : rank === 2 ? '🥈 #2' : '🥉 #3';
+              const avCfg = entry.avatarConfig || (Av ? Av.generateBotAvatarConfig(entry.uid || entry.name) : null);
+              return `
+                <div class="podium-slot podium-${rank}">
+                  ${Av ? Av.renderAvatarHtml(avCfg, { mode: 'full', animate: true }) : ''}
+                  <div class="podium-pedestal">
+                    <div style="font-family:var(--font-display); font-size:1.35rem; font-weight:800; color:${rank === 1 ? 'var(--gold)' : 'var(--focus-white)'};">${medal}</div>
+                    <div style="font-weight:700; font-size:0.95rem; margin:2px 0;">${E.escapeHtml(entry.name)}</div>
+                    <div style="font-size:0.84rem; color:var(--text-sub);">${entry.score} PTS</div>
+                  </div>
+                </div>`;
+            }).join('')}
+          </div>
+        </div>
+
+        <div class="game-card">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:10px;">
+            <div>
+              <span class="aaa-kicker">CAREER PROGRESSION</span>
+              <h3 style="font-size:1.35rem;">+${earnedXp} XP EARNED · LEVEL ${newLvInfo.level}</h3>
+            </div>
+            ${leveledUp ? `<span class="game-pill pill-warn">⚡ LEVEL UP UNLOCKED!</span>` : `<span class="game-pill pill-neutral">${newLvInfo.within} / 500 TO LV.${newLvInfo.level + 1}</span>`}
+          </div>
+          <div class="progress-track">
+            <div id="podiumXpBar" class="progress-fill" style="width:${startBarPct}%;"></div>
+          </div>
+        </div>
+
+        <div class="game-card">
+          <h3 style="font-size:1.35rem; margin-bottom:12px;">FULL MATCH LEADERBOARD</h3>
+          <div class="aaa-leaderboard-table">
+            ${leaderboard.map((p, i) => `
+              <div class="aaa-lb-row ${p.uid === selfUid ? 'is-self' : ''}">
+                <strong style="font-family:var(--font-display); font-size:1.15rem; color:${i === 0 ? 'var(--gold)' : 'var(--text-main)'};">#${i + 1}</strong>
+                <div class="aaa-lb-portrait">${Av ? Av.renderAvatarHtml(p.avatarConfig || (Av ? Av.generateBotAvatarConfig(p.name) : null), { mode: 'portrait', animate: false }) : ''}</div>
+                <strong style="font-size:0.95rem;">${E.escapeHtml(p.name)}</strong>
+                <span class="aaa-lb-col-hide-sm" style="color:var(--text-sub); font-size:0.84rem;">${p.accuracyPct ?? 0}% ACC</span>
+                <span class="aaa-lb-col-hide-sm" style="color:var(--gold); font-size:0.84rem; font-weight:700;">🔥 ${p.bestStreak ?? p.streak ?? 0}</span>
+                <strong style="font-family:var(--font-display); font-size:1.15rem; text-align:right;">${p.score} PTS</strong>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+
+        <div style="display:flex; justify-content:center; gap:12px; flex-wrap:wrap; padding-bottom:16px;">
+          ${canPlayAgain ? `<button class="btn-aaa btn-aaa-gold" onclick="advanceSimulatedLiveDemo('lobby')">↻ PLAY AGAIN (LOBBY)</button>` : ''}
+          <button class="btn-aaa btn-aaa-ghost" onclick="cleanupRunner(); switchTab('locker');">🛡️ CUSTOMIZE AVATAR</button>
+          <button class="btn-aaa btn-aaa-primary" onclick="cleanupRunner(); switchTab('studio');">🏠 HOME</button>
+        </div>
+      </div>`;
   }
 
   function renderLiveParticipantOverlay() {
@@ -782,99 +1156,133 @@
     const R = S.runner;
     if (!ov || !R) return;
     const st = R.session;
-    const circ = 2 * Math.PI * 26;
 
+    // 1. Cinematic 3-2-1 Countdown Launch
+    if (R.countdownValue !== null && R.countdownValue !== undefined) {
+      ov.innerHTML = `
+        <div class="aaa-countdown-screen">
+          <span class="aaa-kicker">INITIALIZING ARENA</span>
+          <div class="aaa-countdown-num">${R.countdownValue <= 0 ? 'GO!' : R.countdownValue}</div>
+          <h2 style="font-size:1.8rem; margin-top:12px;">${E.escapeHtml(st.title)}</h2>
+          <p style="color:var(--text-sub); margin-top:6px;">Lock in fast — keys 1–4 / A–D active!</p>
+        </div>`;
+      return;
+    }
+
+    // 2. Pre-Quiz Multiplayer Lobby ("Squad Ready Room")
     if (st.status === 'lobby') {
+      const myAv = S.profile?.avatarConfig || (Av ? Av.loadLocalAvatarConfig() : null);
+      const roster = R.isSimulated
+        ? [
+            { uid: R.uid, displayName: R.playerName, level: R.myLevel, isReady: R.myReady, avatarConfig: myAv, isBot: false },
+            ...R.bots
+          ]
+        : Object.values(R.remotePlayers || {}).length
+          ? Object.values(R.remotePlayers).map(p => ({ ...p, isBot: false }))
+          : [{ uid: R.uid, displayName: R.playerName, level: R.myLevel, isReady: R.myReady, avatarConfig: myAv, isBot: false }];
+
+      const maxCap = Math.min(Number(R.quiz?.maxParticipants) || 8, 2000);
       ov.innerHTML = `
         <div class="runner-hud">
-          <strong>🎮 QuizPilot Live Room · ${E.escapeHtml(st.code)}</strong>
-          <button class="btn-arcade btn-arcade-surface btn-sm-arcade" onclick="cleanupRunner()">Exit</button>
+          <div style="display:flex; align-items:center; gap:10px;">
+            <span class="game-pill pill-live">SQUAD READY ROOM</span>
+            <strong style="font-family:var(--font-display); font-size:1.25rem; letter-spacing:0.06em;">${E.escapeHtml(st.code)}</strong>
+          </div>
+          <button class="btn-aaa btn-aaa-ghost btn-sm-aaa" onclick="cleanupRunner()">EXIT LOBBY</button>
         </div>
-        <div class="runner-body" style="text-align:center; padding-top:40px;">
-          <div class="game-card" style="padding:36px 24px;">
-            <span class="game-pill pill-live" style="margin-bottom:12px;">⏳ PLAYER WAITING ROOM</span>
-            <h1 style="font-size:2rem; margin-bottom:8px;">${E.escapeHtml(st.title)}</h1>
-            <p style="color:var(--text-sub); margin-bottom:20px;">You’re in as <strong>${E.escapeHtml(R.playerName)}</strong>! ${R.isSimulated ? 'Ready to start this interactive demo arena.' : 'Waiting for the host to launch question 1...'}</p>
-            ${R.isSimulated ? `<button class="btn-arcade btn-arcade-gold" onclick="advanceSimulatedLiveDemo('start')">🚀 Launch Arena Now</button>` : '<div class="game-pill pill-exam">Synced Realtime via Cloud Firestore</div>'}
+
+        <div class="runner-body">
+          <div class="aaa-squad-header">
+            <div>
+              <span class="aaa-kicker">PRE-MATCH LOBBY</span>
+              <h1 style="font-size:2.2rem; margin-top:4px;">${E.escapeHtml(st.title)}</h1>
+              <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px;">
+                <span class="game-pill pill-exam">${st.totalQuestions} ROUNDS • ${R.isSimulated ? 'SOLO SCRIMMAGE' : 'RANKED LIVE'}</span>
+                <span class="game-pill pill-warn">${roster.length} / ${maxCap} PLAYERS</span>
+              </div>
+            </div>
+            <button type="button" class="btn-aaa btn-aaa-ghost btn-sm-aaa" onclick="copyShareLink('${E.escapeAttr(st.code)}')">ROOM CODE: ${E.escapeHtml(st.code)} 📋</button>
+          </div>
+
+          ${renderPedestalStageHtml(roster, R.uid, maxCap)}
+
+          <div class="aaa-squad-action-bar">
+            <div style="display:flex; gap:10px; flex-wrap:wrap;">
+              <button type="button" class="btn-aaa btn-aaa-ghost" onclick="openAvatarEditModal(() => renderLiveParticipantOverlay())">🛡️ EDIT AVATAR</button>
+              <button type="button" class="btn-aaa ${R.myReady ? 'btn-aaa-emerald' : 'btn-aaa-primary'}" onclick="toggleLiveReadyState()">
+                ${R.myReady ? '✓ READY LOCKED' : '⚡ READY UP'}
+              </button>
+            </div>
+            ${R.isSimulated
+              ? `<button type="button" class="btn-aaa btn-aaa-gold" onclick="launchSimulatedSquadCountdown()">🚀 START MATCH</button>`
+              : `<div class="game-pill pill-exam">SYNCED · WAITING FOR HOST START</div>`}
           </div>
         </div>`;
       return;
     }
 
+    // 3. Post-Quiz Victory Podium & Full Leaderboard
     if (st.status === 'ended') {
       const lb = st.leaderboard || [];
-      const top3 = [lb[1], lb[0], lb[2]]; // visual silver - gold - bronze
-      ov.innerHTML = `
-        <div class="runner-hud">
-          <strong>🏆 Final Podium · ${E.escapeHtml(st.title)}</strong>
-          <button class="btn-arcade btn-arcade-indigo btn-sm-arcade" onclick="cleanupRunner()">Back to Studio</button>
-        </div>
-        <div class="runner-body">
-          <div class="game-card" style="text-align:center;">
-            <span class="game-pill pill-warn">🎉 MATCH COMPLETE</span>
-            <h1 style="font-size:2rem; margin-top:8px;">Your Score: ${R.myGrade.score || 0} pts</h1>
-            <p style="color:var(--text-sub); margin-top:4px;">Correct Answers: ${R.myGrade.correctCount || 0} / ${st.totalQuestions}</p>
-            <div class="podium-stage">
-              ${[1, 0, 2].map((lbIdx, slotIdx) => {
-                const entry = lb[lbIdx];
-                const rank = lbIdx + 1;
-                if (!entry) return `<div></div>`;
-                return `
-                  <div class="podium-slot podium-${rank}">
-                    <div style="font-weight:900; font-size:0.95rem;">${rank===1?'🥇':rank===2?'🥈':'🥉'} ${E.escapeHtml(entry.name)}</div>
-                    <div class="podium-pedestal">
-                      <div style="font-size:1.3rem;">#${rank}</div>
-                      <div style="font-size:0.86rem; opacity:0.9;">${entry.score} pts</div>
-                    </div>
-                  </div>`;
-              }).join('')}
-            </div>
-          </div>
-          <div class="game-card">
-            <h3 style="margin-bottom:10px;">Full Standings</h3>
-            ${lb.map((p, i) => `<div style="display:flex; justify-content:space-between; padding:10px 12px; border-bottom:1px solid var(--border-color);"><span><strong>#${i+1}</strong> ${E.escapeHtml(p.name)}</span><strong>${p.score} pts</strong></div>`).join('')}
-          </div>
-        </div>`;
+      ov.innerHTML = renderVictoryPodiumAndLeaderboardHtml({
+        title: st.title,
+        leaderboard: lb,
+        selfUid: R.uid,
+        mySummary: `${R.myGrade.score || 0} PTS · ${R.myGrade.correctCount || 0}/${st.totalQuestions} CORRECT`,
+        earnedXp: R.lastXpAwarded || 60,
+        prevXp: R.prevXpBeforeMatch || 0,
+        canPlayAgain: R.isSimulated
+      });
       return;
     }
 
+    // 4. Active Match Arena HUD + 2x2 Tactile Keyboard-Bound Tiles
     const q = st.currentQuestion;
     const isRevealed = st.status === 'revealed';
     const isAnswered = R.localSubmittedIdx === st.currentQuestionIndex;
     const opts = q?.type === 'true_false'
       ? [{ id: true, textMd: 'True' }, { id: false, textMd: 'False' }]
       : (q?.options || []);
+    const streak = R.myGrade.streak || 0;
+    const comboMult = streak >= 4 ? '3X' : streak >= 3 ? '2X' : streak >= 2 ? '1.5X' : '1X';
+    const liveRank = R.myGrade.rank || ((st.leaderboard || []).findIndex(x => x.uid === R.uid) + 1) || 1;
+    const myAv = S.profile?.avatarConfig || (Av ? Av.loadLocalAvatarConfig() : null);
 
     ov.innerHTML = `
       <div class="runner-hud">
-        <div style="display:flex; align-items:center; gap:10px;">
-          <span class="game-pill pill-exam">Q${st.currentQuestionIndex + 1}/${st.totalQuestions}</span>
-          <span class="game-pill pill-warn">🔥 ${R.myGrade.streak || 0}x · ${R.myGrade.score || 0} pts</span>
+        <div class="aaa-live-player-strip">
+          <div class="aaa-live-player-mini">${Av ? Av.renderAvatarHtml(myAv, { mode: 'portrait', animate: false }) : ''}</div>
+          <div>
+            <strong style="font-family:var(--font-display); font-size:0.95rem;">#${liveRank} ${E.escapeHtml(R.playerName)}</strong>
+            <div style="font-size:0.75rem; color:var(--gold); font-weight:700;">${R.myGrade.score || 0} PTS · ${comboMult} COMBO</div>
+          </div>
         </div>
         <div style="display:flex; align-items:center; gap:10px;">
-          <div class="circular-timer-wrap">
-            <svg viewBox="0 0 68 68">
-              <circle cx="34" cy="34" r="26" fill="none" stroke="rgba(255,255,255,0.16)" stroke-width="6"/>
-              <circle id="liveTimerRing" cx="34" cy="34" r="26" fill="none" stroke="#fbbf24" stroke-width="6" stroke-linecap="round" stroke-dasharray="${circ}" stroke-dashoffset="0"/>
-            </svg>
-            <span id="liveTimerText" class="circular-timer-text">${st.questionDurationSec || 25}s</span>
-          </div>
-          <button class="btn-arcade btn-arcade-surface btn-sm-arcade" onclick="cleanupRunner()">Exit</button>
+          <span class="game-pill pill-warn">ROUND ${st.currentQuestionIndex + 1} / ${st.totalQuestions}</span>
+          <strong id="liveTimerText" style="font-family:var(--font-display); font-size:1.45rem; color:var(--gold); min-width:44px; text-align:right;">${st.questionDurationSec || 25}s</strong>
+          <button class="btn-aaa btn-aaa-ghost btn-sm-aaa" onclick="cleanupRunner()">EXIT</button>
         </div>
       </div>
 
       <div class="runner-body">
+        <div class="aaa-match-progress-segments">
+          ${Array.from({ length: st.totalQuestions || 1 }).map((_, idx) => `
+            <span class="aaa-prog-seg ${idx < st.currentQuestionIndex ? 'is-done' : idx === st.currentQuestionIndex ? 'is-current' : ''}"></span>
+          `).join('')}
+        </div>
+        <div class="aaa-shrinking-timer-track"><div id="liveTimerBar" class="aaa-shrinking-timer-fill"></div></div>
+
         ${isRevealed ? `
           <div class="game-card" style="background:${R.myGrade.lastQuestionCorrect ? 'var(--emerald-soft)' : 'var(--crimson-soft)'}; border-color:${R.myGrade.lastQuestionCorrect ? 'var(--emerald)' : 'var(--crimson)'}; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
             <div>
-              <strong style="font-size:1.15rem;">${R.myGrade.lastQuestionCorrect ? `🎉 Correct! +${R.myGrade.lastPointsDelta || 1000} pts` : isAnswered ? '❌ Missed this round!' : '⏱ Time Up!'}</strong>
+              <strong style="font-size:1.15rem;">${R.myGrade.lastQuestionCorrect ? `✓ ROUND CLEARED! +${R.myGrade.lastPointsDelta || 1000} PTS` : isAnswered ? '✕ INCORRECT CHOICE' : '⏱ TIME EXPIRED'}</strong>
               ${st.revealedExplanation ? `<div style="font-size:0.88rem; margin-top:4px; color:var(--text-main);">${E.renderMathHtml(st.revealedExplanation)}</div>` : ''}
             </div>
-            ${R.isSimulated ? `<button class="btn-arcade btn-arcade-indigo" onclick="advanceSimulatedLiveDemo('next')">${st.currentQuestionIndex+1>=st.totalQuestions?'🏁 View Podium':'Next Question →'}</button>` : ''}
+            ${R.isSimulated ? `<button class="btn-aaa btn-aaa-gold" onclick="advanceSimulatedLiveDemo('next')">${st.currentQuestionIndex+1>=st.totalQuestions?'🏆 VIEW VICTORY PODIUM':'NEXT ROUND →'}</button>` : ''}
           </div>` : ''}
 
         <div class="game-card" style="padding:26px;">
-          <div style="font-size:1.25rem; font-weight:800; line-height:1.5;">${E.renderMathHtml(q?.stemMd || 'Waiting for next question...')}</div>
+          <div style="font-size:1.25rem; font-weight:700; line-height:1.55;">${E.renderMathHtml(q?.stemMd || 'Waiting for next round...')}</div>
           ${q?.cropDataUrl ? `<img src="${q.cropDataUrl}" class="crop-thumb" style="margin-top:14px;" alt="Question visual">` : ''}
         </div>
 
@@ -889,19 +1297,19 @@
                 else if (sel) stateCls = 'is-wrong';
                 else stateCls = 'is-dimmed';
               }
-              return `<button type="button" class="arena-tile tile-theme-${idx % 6} ${stateCls}" ${isRevealed || isAnswered ? 'disabled' : ''} onclick="toggleLiveMultiChoice('${E.escapeAttr(o.id)}')">
-                <span class="arena-shape-icon">${sel ? '✓' : SHAPE_SVGS[idx % 6]}</span>
+              return `<button type="button" class="arena-tile ${stateCls}" ${isRevealed || isAnswered ? 'disabled' : ''} onclick="toggleLiveMultiChoice('${E.escapeAttr(o.id)}')">
+                <span class="arena-key-badge">${sel ? '✓' : (KEY_LETTERS[idx] || idx + 1)}</span>
                 <span style="flex:1;">${E.renderMathHtml(o.textMd, true)}</span>
               </button>`;
             }).join('')}
           </div>
-          ${!isRevealed && !isAnswered ? `<button class="btn-arcade btn-arcade-emerald" onclick="selectLiveTileAnswer('multi')">✓ Lock In Selected Options</button>` : ''}
+          ${!isRevealed && !isAnswered ? `<button class="btn-aaa btn-aaa-emerald" onclick="selectLiveTileAnswer('multi')">✓ LOCK IN SELECTION</button>` : ''}
         ` : (q?.type === 'numeric' || q?.type === 'short_answer') ? `
           <div class="game-card" style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
             ${q.type === 'numeric'
               ? `<input id="liveNumInput" type="number" step="any" class="arcade-input" style="flex:1 1 200px;" placeholder="Enter numeric answer...">`
               : `<input id="liveShortInput" type="text" class="arcade-input" style="flex:1 1 200px;" placeholder="Type your answer...">`}
-            <button class="btn-arcade btn-arcade-emerald" ${isRevealed || isAnswered ? 'disabled' : ''} onclick="selectLiveTileAnswer('text')">🚀 Submit Answer</button>
+            <button class="btn-aaa btn-aaa-emerald" ${isRevealed || isAnswered ? 'disabled' : ''} onclick="selectLiveTileAnswer('text')">🚀 SUBMIT</button>
           </div>
           ${isRevealed && st.revealedAnswerKey ? `<div class="game-card"><strong>Accepted Answer:</strong> ${E.escapeHtml(root.formatAnswerKeySummary({ answerKey: st.revealedAnswerKey }))}</div>` : ''}
         ` : `
@@ -916,8 +1324,8 @@
                 else stateCls = 'is-dimmed';
               } else if (selected) stateCls = 'selected';
               return `
-                <button type="button" class="arena-tile tile-theme-${idx % 6} ${stateCls}" ${isRevealed || isAnswered ? 'disabled' : ''} onclick="selectLiveTileAnswer(${typeof o.id === 'boolean' ? o.id : `'${E.escapeAttr(o.id)}'`})">
-                  <span class="arena-shape-icon">${SHAPE_SVGS[idx % 6]}</span>
+                <button type="button" class="arena-tile ${stateCls}" ${isRevealed || isAnswered ? 'disabled' : ''} onclick="selectLiveTileAnswer(${typeof o.id === 'boolean' ? o.id : `'${E.escapeAttr(o.id)}'`})">
+                  <span class="arena-key-badge">${KEY_LETTERS[idx] || idx + 1}</span>
                   <span style="flex:1;">${E.renderMathHtml(o.textMd, true)}</span>
                 </button>`;
             }).join('')}
@@ -980,6 +1388,7 @@
     document.body.classList.add('scroll-locked');
     document.getElementById('runnerOverlay').style.display = 'flex';
     document.addEventListener('visibilitychange', onRunnerVisibilityChange);
+    document.addEventListener('keydown', onArenaKeyDown);
     renderExamRunnerOverlay();
   }
 
@@ -992,6 +1401,7 @@
     document.body.classList.add('scroll-locked');
     document.getElementById('runnerOverlay').style.display = 'flex';
     document.addEventListener('visibilitychange', onRunnerVisibilityChange);
+    document.addEventListener('keydown', onArenaKeyDown);
     startExamTimerLoop();
     renderExamRunnerOverlay();
   }
@@ -1164,13 +1574,22 @@
     S.runner.reviewKeys = keyData;
     S.runner.phase = 'results';
 
-    if (savedAttempt.accuracyPct >= 70) {
-      AI.gameSounds.correct();
+    const prevXp = S.profile?.xp || 0;
+    const oldLv = root.getPlayerLevelInfo ? root.getPlayerLevelInfo(prevXp).level : Math.floor(prevXp / 500) + 1;
+    const gainedXp = 40 + (savedAttempt.correctCount || 0) * 25;
+    S.runner.prevXpBeforeMatch = prevXp;
+    S.runner.lastXpAwarded = gainedXp;
+    S.profile.xp = prevXp + gainedXp;
+    const newLv = root.getPlayerLevelInfo ? root.getPlayerLevelInfo(S.profile.xp).level : Math.floor(S.profile.xp / 500) + 1;
+    if (S.user && !S.user.isAnonymous) await FB.updateUserProfile(S.user.uid, { xp: S.profile.xp }).catch(() => {});
+
+    if (newLv > oldLv && Sfx) Sfx.levelUp();
+    else if (savedAttempt.accuracyPct >= 70) {
+      if (Sfx) Sfx.podium();
       AI.launchConfetti(2200);
+    } else if (Sfx) {
+      Sfx.podium();
     }
-    const gainedXp = 40 + savedAttempt.correctCount * 25;
-    S.profile.xp = (S.profile.xp || 0) + gainedXp;
-    if (S.user) await FB.updateUserProfile(S.user.uid, { xp: S.profile.xp });
     root.updateHud();
     renderExamRunnerOverlay();
   }
@@ -1209,39 +1628,57 @@
     if (R.phase === 'results') {
       const a = R.gradedResult;
       const isPending = a.status === 'submitted_pending_grade';
-      ov.innerHTML = `
-        <div class="runner-hud">
-          <strong>📊 Assessment Complete</strong>
-          <button class="btn-arcade btn-arcade-indigo btn-sm-arcade" onclick="cleanupRunner(); renderCurrentView();">Return to Studio</button>
-        </div>
-        <div class="runner-body">
-          <div class="game-card" style="text-align:center; padding:30px;">
-            <span class="game-pill ${isPending ? 'pill-warn' : a.passed ? 'pill-practice' : 'pill-live'}">${isPending ? '⏳ AWAITING CREATOR GRADING' : a.passed ? '🏆 PASSED' : 'TRY AGAIN'}</span>
-            <h1 style="font-size:2.3rem; margin-top:10px;">${isPending ? 'Submitted Safely' : `${a.score} / ${a.maxScore} Marks (${a.accuracyPct}%)`}</h1>
-            <p style="color:var(--text-sub); margin-top:6px;">
-              ${isPending ? 'Answer keys are protected by the creator for this exam. Your score will appear once released.' : `Correct: ${a.correctCount} · Incorrect: ${a.incorrectCount} · Unanswered: ${a.unansweredCount} · Time: ${a.durationSec}s`}
-            </p>
-          </div>
+      const myAv = S.profile?.avatarConfig || (Av ? Av.loadLocalAvatarConfig() : null);
+      const earnedXp = R.lastXpAwarded ?? (isPending ? 40 : 40 + (a.correctCount || 0) * 25);
+      const prevXp = R.prevXpBeforeMatch ?? Math.max(0, (S.profile?.xp || 0) - earnedXp);
+      const rivalBots = buildBotCompetitors().map((b, bi) => ({
+        uid: b.uid,
+        name: b.name,
+        avatarConfig: b.avatarConfig,
+        accuracyPct: Math.min(98, Math.max(48, Math.round((a.accuracyPct || 65) + (bi === 0 ? 8 : -7 * bi)))),
+        bestStreak: Math.max(1, 4 - bi),
+        score: Math.max(200, Math.round((a.score || 1) * 100 + (bi === 0 ? 120 : -80 * bi)))
+      }));
+      const myRow = {
+        uid: R.uid,
+        name: R.playerName,
+        avatarConfig: myAv,
+        accuracyPct: a.accuracyPct || 0,
+        bestStreak: a.correctCount || 0,
+        score: isPending ? 0 : Math.round((a.score || 0) * 100)
+      };
+      const lb = isPending ? [myRow] : [myRow, ...rivalBots].sort((x, y) => y.score - x.score);
 
-          ${!isPending && R.quiz.allowReview !== false ? `
+      ov.innerHTML = `
+        ${renderVictoryPodiumAndLeaderboardHtml({
+          title: R.quiz.title,
+          leaderboard: lb,
+          selfUid: R.uid,
+          mySummary: isPending ? 'SUBMITTED · AWAITING CREATOR GRADING' : `${a.score} / ${a.maxScore} MARKS (${a.accuracyPct}%)`,
+          earnedXp,
+          prevXp,
+          canPlayAgain: false
+        })}
+        ${!isPending && R.quiz.allowReview !== false ? `
+          <div class="runner-body" style="padding-top:0;">
             <div class="game-card">
-              <h3 style="margin-bottom:12px;">Answer Breakdown &amp; Explanations</h3>
+              <h3 style="font-size:1.3rem; margin-bottom:12px;">ANSWER BREAKDOWN &amp; EXPLANATIONS</h3>
               <div style="display:flex; flex-direction:column; gap:12px;">
                 ${R.questions.map((q, i) => {
                   const resItem = (a.results || []).find(r => r.questionId === q.id);
                   const exp = R.reviewKeys?.explanationsByQuestionId?.[q.id] || q.explanationMd;
                   return `
                     <div style="padding:14px; border-radius:14px; background:var(--bg-inset); border-left:4px solid ${resItem?.isCorrect ? 'var(--emerald)' : resItem?.isUnanswered ? 'var(--gold)' : 'var(--crimson)'};">
-                      <div style="font-weight:800; margin-bottom:6px;">Q${i+1}. ${E.renderMathHtml(q.stemMd)}</div>
-                      <div style="font-size:0.84rem; color:${resItem?.isCorrect?'var(--emerald)':'var(--crimson)'}; font-weight:800;">
+                      <div style="font-weight:700; margin-bottom:6px;">Q${i+1}. ${E.renderMathHtml(q.stemMd)}</div>
+                      <div style="font-size:0.84rem; color:${resItem?.isCorrect?'var(--emerald)':'var(--crimson)'}; font-weight:700;">
                         ${resItem?.isCorrect ? `✓ Correct (+${resItem.effectiveMarks})` : resItem?.isUnanswered ? '— Unanswered (0)' : `✕ Incorrect (${resItem?.effectiveMarks ?? 0})`}
                       </div>
                       ${exp && R.quiz.showExplanations !== false ? `<div style="font-size:0.84rem; color:var(--text-sub); margin-top:6px;">💡 ${E.renderMathHtml(exp)}</div>` : ''}
                     </div>`;
                 }).join('')}
               </div>
-            </div>` : ''}
-        </div>`;
+            </div>
+          </div>` : ''}`;
       return;
     }
 
@@ -1268,6 +1705,12 @@
       </div>
 
       <div class="runner-body">
+        <div class="aaa-match-progress-segments">
+          ${R.questions.map((pq, idx) => `
+            <span class="aaa-prog-seg ${idx === R.currentIndex ? 'is-current' : R.answers[pq.id] ? 'is-done' : ''}"></span>
+          `).join('')}
+        </div>
+
         ${R.calcOpen ? `
           <div class="game-card" style="padding:14px;">
             <div style="display:flex; gap:8px; align-items:center;">
@@ -1319,8 +1762,8 @@
           if (o.id === practiceKey.correctOptionId) cls = 'is-correct';
           else if (sel) cls = 'is-wrong';
         }
-        return `<button type="button" class="arena-tile tile-theme-${idx % 6} ${cls}" onclick="setExamAnswer('${E.escapeAttr(q.id)}', {type:'single_mcq', optionId:'${E.escapeAttr(o.id)}'})">
-          <span class="arena-shape-icon">${SHAPE_SVGS[idx % 6]}</span>
+        return `<button type="button" class="arena-tile ${cls}" onclick="setExamAnswer('${E.escapeAttr(q.id)}', {type:'single_mcq', optionId:'${E.escapeAttr(o.id)}'})">
+          <span class="arena-key-badge">${KEY_LETTERS[idx] || idx + 1}</span>
           <span style="flex:1;">${E.renderMathHtml(o.textMd, true)}</span>
         </button>`;
       }).join('')}</div>`;
@@ -1329,16 +1772,16 @@
       const chosen = myAns?.optionIds || [];
       return `<div class="arena-tiles-grid">${(q.options || []).map((o, idx) => {
         const sel = chosen.includes(o.id);
-        return `<button type="button" class="arena-tile tile-theme-${idx % 6} ${sel ? 'selected' : ''}" onclick="toggleMultiMcqOption('${E.escapeAttr(q.id)}','${E.escapeAttr(o.id)}')">
-          <span class="arena-shape-icon">${sel ? '✓' : SHAPE_SVGS[idx % 6]}</span>
+        return `<button type="button" class="arena-tile ${sel ? 'selected' : ''}" onclick="toggleMultiMcqOption('${E.escapeAttr(q.id)}','${E.escapeAttr(o.id)}')">
+          <span class="arena-key-badge">${sel ? '✓' : (KEY_LETTERS[idx] || idx + 1)}</span>
           <span style="flex:1;">${E.renderMathHtml(o.textMd, true)}</span>
         </button>`;
       }).join('')}</div>`;
     }
     if (q.type === 'true_false') {
       return `<div class="arena-tiles-grid">
-        <button type="button" class="arena-tile tile-theme-3 ${myAns?.value===true?'selected':''}" onclick="setExamAnswer('${E.escapeAttr(q.id)}',{type:'true_false', value:true})"><span class="arena-shape-icon">✓</span>True</button>
-        <button type="button" class="arena-tile tile-theme-0 ${myAns?.value===false?'selected':''}" onclick="setExamAnswer('${E.escapeAttr(q.id)}',{type:'true_false', value:false})"><span class="arena-shape-icon">✕</span>False</button>
+        <button type="button" class="arena-tile ${myAns?.value===true?'selected':''}" onclick="setExamAnswer('${E.escapeAttr(q.id)}',{type:'true_false', value:true})"><span class="arena-key-badge">A</span>True</button>
+        <button type="button" class="arena-tile ${myAns?.value===false?'selected':''}" onclick="setExamAnswer('${E.escapeAttr(q.id)}',{type:'true_false', value:false})"><span class="arena-key-badge">B</span>False</button>
       </div>`;
     }
     if (q.type === 'numeric') {
@@ -1669,6 +2112,9 @@
     startLocalOrRemoteQuiz,
     cleanupRunner,
     advanceSimulatedLiveDemo,
+    launchSimulatedSquadCountdown,
+    toggleLiveReadyState,
+    renderLiveParticipantOverlay,
     selectLiveTileAnswer,
     toggleLiveMultiChoice,
     resumeSavedExam,

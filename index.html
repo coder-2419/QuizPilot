@@ -8,21 +8,21 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="referrer" content="strict-origin-when-cross-origin">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://www.gstatic.com https://apis.google.com https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; worker-src 'self' blob: https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net; font-src 'self' https://fonts.gstatic.com https://cdn.jsdelivr.net data:; img-src 'self' data: blob: https:; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://tessdata.projectnaptha.com https://generativelanguage.googleapis.com https://api.openai.com https://api.groq.com https://openrouter.ai http://localhost:* http://127.0.0.1:*; frame-src 'self' blob: https://quizpilot-2419.firebaseapp.com https://accounts.google.com; object-src 'none'; base-uri 'self';">
-  <title>QuizPilot — Live Quiz Arena, Exam &amp; Question Studio</title>
-  <meta name="description" content="Gamified live quiz platform, universal PDF/DOCX/OCR question bank builder, exam engine, and optional AI analytics powered by Firebase.">
+  <title>QuizPilot — AAA Multiplayer Quiz Arena &amp; Assessment Client</title>
+  <meta name="description" content="AAA multiplayer quiz client, customizable vector avatar locker, squad lobby pedestals, universal PDF/DOCX/OCR bank engine, and Firebase realtime arena.">
   <meta name="author" content="coder-2419">
 
   <!-- Open Graph -->
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="coder-2419 · QuizPilot">
-  <meta property="og:title" content="QuizPilot — Live Quiz Arena &amp; Question Studio">
-  <meta property="og:description" content="Turn papers into live game shows, scheduled exams, and smart practice arenas.">
+  <meta property="og:title" content="QuizPilot — AAA Multiplayer Quiz Arena &amp; Assessment Client">
+  <meta property="og:description" content="Create, customize avatars, launch squad lobbies, and compete in real-time multiplayer quizzes.">
   <meta property="og:image" content="https://github.com/coder-2419.png">
 
-  <!-- Game Display & UI Fonts: Outfit (Display), Plus Jakarta Sans (Body), Lexend (Readable Mode) -->
+  <!-- AAA Display & Tactical UI Fonts: Barlow Condensed (700/800) + Inter (400/500/600/700) + optional Lexend -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Lexend:wght@500;600;700;800&family=Outfit:wght@600;700;800;900&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800&family=Inter:wght@400;500;600;700&family=Lexend:wght@400;600;700&display=swap" rel="stylesheet">
 
   <!-- KaTeX Math Rendering -->
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" crossorigin="anonymous">
@@ -39,123 +39,125 @@
   <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore-compat.js"></script>
 
-  <link rel="stylesheet" href="styles.css?v=2">
+  <link rel="stylesheet" href="styles.css?v=3">
   <link rel="manifest" href="manifest.json">
   <link rel="icon" type="image/svg+xml" href="icon.svg">
-  <meta name="theme-color" content="#0b0d17">
+  <meta name="theme-color" content="#08090C">
 </head>
-<body class="dark-mode">
+<body class="aaa-obsidian">
 
-  <!-- Celebratory Confetti Canvas (for Podium & Streaks) -->
+  <!-- Dynamic Radial Ambient Spotlight (shifts to match active mode or equipped player aura) -->
+  <div id="aaaAmbientSpotlight" class="aaa-ambient-spotlight" aria-hidden="true"></div>
+
+  <!-- Faint SVG Film Grain Overlay (opacity: 0.03) -->
+  <svg class="aaa-film-grain" aria-hidden="true" width="100%" height="100%">
+    <filter id="aaaFilmGrainFilter">
+      <feTurbulence type="fractalNoise" baseFrequency="0.78" numOctaves="3" stitchTiles="stitch"/>
+      <feColorMatrix type="saturate" values="0"/>
+    </filter>
+    <rect width="100%" height="100%" filter="url(#aaaFilmGrainFilter)"/>
+  </svg>
+
+  <!-- Celebratory Confetti Canvas (Podium & Combo Streaks) -->
   <canvas id="confettiCanvas" class="confetti-canvas" aria-hidden="true"></canvas>
 
-  <!-- Top Floating Game Navigation Header -->
+  <!-- Persistent AAA Game Client Top Navigation Bar -->
   <header class="game-header">
     <div class="game-header-inner">
       <div class="brand-cluster">
-        <button class="icon-circle-btn mobile-menu-trigger" id="menuToggleBtn" onclick="toggleMenu()" aria-label="Open Game Menu">
+        <button class="icon-circle-btn mobile-menu-trigger" id="menuToggleBtn" onclick="toggleMenu()" aria-label="Open Command Drawer">
           <span>☰</span>
         </button>
         <div class="brand-logo" onclick="switchTab('studio')" role="button" tabindex="0">
           <div class="brand-badge-3d" aria-hidden="true">
             <svg viewBox="0 0 32 32" width="22" height="22" fill="none">
-              <circle cx="15" cy="15" r="8.5" stroke="#ffffff" stroke-width="3.4"/>
-              <path d="M20.5 20.5L26 26" stroke="#ffffff" stroke-width="3.4" stroke-linecap="round"/>
-              <path d="M12.5 15.2L14.6 17.4L18.4 12.6" stroke="#fbbf24" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+              <polygon points="16,2 29,9.5 29,22.5 16,30 3,22.5 3,9.5" stroke="#F8FAFC" stroke-width="2.2" fill="rgba(245,158,11,0.12)"/>
+              <path d="M11 16.5L14.5 20L21.5 12" stroke="#F59E0B" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
             </svg>
           </div>
           <div class="brand-text">
-            <span class="brand-title">QuizPilot</span>
-            <span class="brand-sub">GAME STUDIO</span>
+            <span class="brand-title">QUIZPILOT</span>
+            <span class="brand-sub">GAME CLIENT</span>
           </div>
         </div>
       </div>
 
-      <!-- Desktop Floating Game Nav Pills -->
-      <nav class="top-game-nav" aria-label="Primary Navigation">
-        <button class="top-nav-pill active" id="top-nav-studio" onclick="switchTab('studio')">
-          <span aria-hidden="true">🎮</span> Arena
-        </button>
-        <button class="top-nav-pill" id="top-nav-banks" onclick="navigateTo('banks','repo')">
-          <span aria-hidden="true">🏦</span> Banks
-        </button>
-        <button class="top-nav-pill" id="top-nav-import" onclick="navigateTo('banks','import')">
-          <span aria-hidden="true">📥</span> Import
-        </button>
-        <button class="top-nav-pill" id="top-nav-ai" onclick="navigateTo('banks','ai')">
-          <span aria-hidden="true">✨</span> AI Studio
-        </button>
-        <button class="top-nav-pill" id="top-nav-quizzes" onclick="navigateTo('quizzes','builder')">
-          <span aria-hidden="true">⚡</span> Quizzes
-        </button>
-        <button class="top-nav-pill" id="top-nav-live" onclick="navigateTo('quizzes','live')">
-          <span aria-hidden="true">📡</span> Live Room
-        </button>
-        <button class="top-nav-pill" id="top-nav-analytics" onclick="navigateTo('quizzes','analytics')">
-          <span aria-hidden="true">📊</span> Analytics
-        </button>
+      <!-- Desktop Client Tabs with Sliding Active Indicator -->
+      <nav class="top-game-nav" id="topGameNav" aria-label="Client Navigation">
+        <span class="top-nav-indicator" id="topNavIndicator" aria-hidden="true"></span>
+        <button class="top-nav-pill active" id="top-nav-play" onclick="switchTab('studio')">PLAY</button>
+        <button class="top-nav-pill" id="top-nav-locker" onclick="switchTab('locker')">LOCKER / AVATAR</button>
+        <button class="top-nav-pill" id="top-nav-leaderboard" onclick="switchTab('leaderboard')">LEADERBOARD</button>
+        <button class="top-nav-pill" id="top-nav-creator" onclick="navigateTo('quizzes','builder')">STUDIO</button>
       </nav>
 
-      <!-- Right Game HUD Controls -->
+      <!-- Right Player Identity Plate -->
       <div class="hud-controls">
-        <button type="button" class="hud-chip hud-xp-pill" id="hudXpPill" onclick="switchTab('settings')" title="Player XP &amp; Streak">
-          <span>🔥</span> <strong id="hudXpVal">0 XP</strong>
-        </button>
-        <button type="button" class="icon-circle-btn" id="soundToggleBtn" onclick="toggleSoundFx()" title="Toggle Game Sound Effects" aria-label="Toggle Sound Effects">
+        <div class="player-identity-plate" title="Open Avatar Locker or Player Card">
+          <button type="button" class="identity-avatar-btn" id="hudAvatarPortrait" onclick="switchTab('locker')" aria-label="Customize Avatar"></button>
+          <div class="identity-meta" onclick="switchTab('settings')">
+            <div class="identity-row-top">
+              <strong id="hudPlayerName" class="identity-name">PLAYER</strong>
+              <span id="hudLevelBadge" class="identity-lvl-badge">LV.1</span>
+            </div>
+            <div class="identity-xp-row">
+              <div class="identity-xp-track"><div id="hudXpFill" class="identity-xp-fill" style="width:0%"></div></div>
+              <span id="hudXpVal" class="identity-xp-label">0 XP</span>
+            </div>
+          </div>
+          <span class="identity-streak-pill" id="hudStreakPill" title="Current Best Streak">🔥 <span id="hudStreakVal">0</span></span>
+        </div>
+
+        <button type="button" class="icon-circle-btn" id="soundToggleBtn" onclick="toggleSoundFx()" title="Mute / Unmute Audio" aria-label="Toggle Sound Effects">
           <span id="soundToggleIcon">🔊</span>
         </button>
-        <button type="button" class="icon-circle-btn" id="themeToggleBtn" onclick="toggleDarkMode()" title="Switch Arena Theme" aria-label="Switch Light or Dark Theme">
-          <span id="themeToggleIcon">🌙</span>
-        </button>
-        <button type="button" class="btn-arcade btn-arcade-gold btn-sm-arcade" onclick="openQuickJoinModal()">
-          🎫 PIN
-        </button>
-        <button type="button" class="btn-arcade btn-arcade-indigo btn-sm-arcade" id="headerAuthBtn" onclick="openModal('authModal')">
-          Sign In
-        </button>
+        <button type="button" class="btn-aaa btn-aaa-gold btn-sm-aaa" onclick="openQuickJoinModal()">PIN</button>
+        <button type="button" class="btn-aaa btn-aaa-glass btn-sm-aaa" id="headerAuthBtn" onclick="openModal('authModal')">SIGN IN</button>
       </div>
     </div>
   </header>
 
-  <!-- Slide-out Command Drawer (Mobile & Extra Tools) -->
+  <!-- Slide-out Command Drawer -->
   <div class="overlay" id="menuOverlay" onclick="toggleMenu()"></div>
-  <aside class="sidebar" id="sidebar" aria-label="Game Navigation Drawer">
+  <aside class="sidebar" id="sidebar" aria-label="Command Navigation Drawer">
     <div class="drawer-header">
-      <div class="drawer-brand">⚡ QuizPilot Menu</div>
+      <div class="drawer-brand">⚡ QUIZPILOT CLIENT</div>
       <button class="close-btn-inline" onclick="toggleMenu()" aria-label="Close Menu">×</button>
     </div>
 
     <div class="theme-toggle-row">
-      <button type="button" class="btn-arcade btn-arcade-surface" style="flex:1;" onclick="toggleDarkMode()">
-        <span id="drawerThemeLabel">🌙 Midnight Arena</span>
+      <button type="button" class="btn-aaa btn-aaa-ghost" style="flex:1;" onclick="toggleSoundFx()">
+        <span id="drawerSoundLabel">🔊 Sound: ON</span>
       </button>
-      <button type="button" class="btn-arcade btn-arcade-surface" onclick="toggleReadableMode()">
+      <button type="button" class="btn-aaa btn-aaa-ghost" onclick="toggleReadableMode()">
         🔤 Readable
       </button>
     </div>
 
     <ul class="drawer-list">
       <li id="authMenuItem" onclick="openModal('authModal')" class="drawer-highlight">🔑 Sign In / Creator Account</li>
-      <li onclick="toggleMenu(); openQuickJoinModal();">🎫 Enter Game PIN</li>
-      <li onclick="toggleMenu(); switchTab('studio');">🎮 Arena Lobby</li>
+      <li onclick="toggleMenu(); switchTab('studio');">🎮 Play Lobby</li>
+      <li onclick="toggleMenu(); switchTab('locker');">🛡️ Avatar Locker Studio</li>
+      <li onclick="toggleMenu(); switchTab('leaderboard');">🏆 Global Leaderboard</li>
+      <li onclick="toggleMenu(); openQuickJoinModal();">🎫 Enter Room PIN</li>
       <li onclick="toggleMenu(); navigateTo('banks','repo');">🏦 Question Banks</li>
       <li onclick="toggleMenu(); navigateTo('banks','import');">📥 Universal Paper Import</li>
       <li onclick="toggleMenu(); navigateTo('banks','ai');">✨ AI Studio (Optional)</li>
       <li onclick="toggleMenu(); navigateTo('quizzes','builder');">⚡ Quiz Builder</li>
-      <li onclick="toggleMenu(); navigateTo('quizzes','live');">📡 Live Multiplayer Host</li>
-      <li onclick="toggleMenu(); navigateTo('quizzes','analytics');">📊 Cohort &amp; Student Analytics</li>
-      <li onclick="toggleMenu(); switchTab('settings');">⚙️ Player Card &amp; Settings</li>
-      <li onclick="openModal('userManual')">📘 Player &amp; Host Guide</li>
+      <li onclick="toggleMenu(); navigateTo('quizzes','live');">📡 Host Squad Lobby</li>
+      <li onclick="toggleMenu(); navigateTo('quizzes','analytics');">📊 Cohort &amp; Exam Analytics</li>
+      <li onclick="toggleMenu(); switchTab('settings');">⚙️ Settings &amp; Player Card</li>
+      <li onclick="openModal('userManual')">📘 Client &amp; Host Guide</li>
       <li onclick="openModal('reportAbuse')">🛡️ Report Issue / Abuse</li>
     </ul>
   </aside>
 
-  <!-- Global Game Modal Overlay -->
+  <!-- Global Glass Modal Overlay -->
   <div class="modal-overlay" id="modalOverlay" onclick="closeModal(event)">
     <div class="modal-content" id="modalContent" onclick="event.stopPropagation()"></div>
   </div>
 
-  <!-- Branded Arcade Confirmation / Prompt Dialog -->
+  <!-- Branded Prompt / Confirm Overlay -->
   <div class="app-prompt-overlay" id="appPromptOverlay" aria-hidden="true"></div>
 
   <!-- Split-Screen Source Page & Diagram Cropper -->
@@ -168,10 +170,10 @@
       <div class="setup-header">
         <h3 id="cropperTitle">Source Paper · Drag box around diagram to crop</h3>
         <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-          <button type="button" class="btn-arcade btn-arcade-surface btn-sm-arcade" id="cropperPrevBtn" onclick="stepCropperPage(-1)">◀ Prev</button>
-          <span id="cropperPageLabel" style="font-size:0.84rem; font-weight:800; color:var(--text-sub);">Page 1</span>
-          <button type="button" class="btn-arcade btn-arcade-surface btn-sm-arcade" id="cropperNextBtn" onclick="stepCropperPage(1)">Next ▶</button>
-          <button type="button" class="btn-arcade btn-arcade-emerald btn-sm-arcade" onclick="applySelectedCrop()">✓ Attach Diagram</button>
+          <button type="button" class="btn-aaa btn-aaa-ghost btn-sm-aaa" id="cropperPrevBtn" onclick="stepCropperPage(-1)">◀ Prev</button>
+          <span id="cropperPageLabel" style="font-size:0.84rem; font-weight:700; color:var(--text-sub);">Page 1</span>
+          <button type="button" class="btn-aaa btn-aaa-ghost btn-sm-aaa" id="cropperNextBtn" onclick="stepCropperPage(1)">Next ▶</button>
+          <button type="button" class="btn-aaa btn-aaa-emerald btn-sm-aaa" onclick="applySelectedCrop()">✓ Attach Diagram</button>
         </div>
       </div>
       <div id="cropperPreviewInfo" class="setup-container" style="padding:18px 20px;"></div>
@@ -180,48 +182,52 @@
 
   <!-- Main Workspace Container -->
   <main class="main-content" id="mainAppContainer">
-    <section id="studioSection" class="tab-panel" aria-label="Arena Lobby Dashboard"></section>
+    <section id="studioSection" class="tab-panel" aria-label="Play Command Lobby"></section>
+    <section id="lockerSection" class="tab-panel" style="display:none;" aria-label="Avatar Locker Studio"></section>
+    <section id="leaderboardSection" class="tab-panel" style="display:none;" aria-label="Global Leaderboard"></section>
     <section id="banksSection" class="tab-panel" style="display:none;" aria-label="Question Banks &amp; Importer"></section>
-    <section id="quizzesSection" class="tab-panel" style="display:none;" aria-label="Quiz Builder, Live &amp; Analytics"></section>
+    <section id="quizzesSection" class="tab-panel" style="display:none;" aria-label="Quiz Builder, Squad Lobby &amp; Analytics"></section>
 
     <section id="settingsSection" class="tab-panel" style="display:none;" aria-label="Player Profile &amp; Settings">
       <div class="settings-hub" id="settingsHub"></div>
       <div class="settings-subview" id="settingsSubView" style="display:none;">
         <div style="margin-bottom:12px;">
-          <button type="button" class="btn-arcade btn-arcade-surface btn-sm-arcade" onclick="showSettingsHub()">← Back to Settings</button>
+          <button type="button" class="btn-aaa btn-aaa-ghost btn-sm-aaa" onclick="showSettingsHub()">← Back to Settings</button>
         </div>
         <div class="settings-panel" id="settingsPanel"></div>
       </div>
     </section>
   </main>
 
-  <!-- Fullscreen Distraction-Free Live Game Arena & Exam Runner -->
+  <!-- Fullscreen Distraction-Free Squad Lobby, Active Arena & Podium Overlay -->
   <div id="runnerOverlay" class="runner-overlay" style="display:none;" aria-live="polite"></div>
 
-  <!-- Mobile Bottom Game Dock -->
+  <!-- Mobile Bottom Tactical Dock -->
   <nav class="bottom-nav" aria-label="Mobile Navigation">
     <button class="nav-btn active" id="nav-studio" onclick="switchTab('studio')">
       <span class="nav-icon" aria-hidden="true">🎮</span>
-      <span>Arena</span>
+      <span>PLAY</span>
     </button>
-    <button class="nav-btn" id="nav-banks" onclick="switchTab('banks')">
-      <span class="nav-icon" aria-hidden="true">🏦</span>
-      <span>Banks</span>
+    <button class="nav-btn" id="nav-locker" onclick="switchTab('locker')">
+      <span class="nav-icon" aria-hidden="true">🛡️</span>
+      <span>LOCKER</span>
     </button>
-    <button class="nav-btn" id="nav-quizzes" onclick="switchTab('quizzes')">
-      <span class="nav-icon" aria-hidden="true">⚡</span>
-      <span>Quizzes</span>
-    </button>
-    <button class="nav-btn" id="nav-settings" onclick="switchTab('settings')">
+    <button class="nav-btn" id="nav-leaderboard" onclick="switchTab('leaderboard')">
       <span class="nav-icon" aria-hidden="true">🏆</span>
-      <span>Profile</span>
+      <span>RANKS</span>
+    </button>
+    <button class="nav-btn" id="nav-quizzes" onclick="navigateTo('quizzes','builder')">
+      <span class="nav-icon" aria-hidden="true">⚡</span>
+      <span>STUDIO</span>
     </button>
   </nav>
 
-  <script src="parser.js?v=2"></script>
-  <script src="ai-studio.js?v=2"></script>
-  <script src="firebase-sync.js?v=2"></script>
-  <script src="script.js?v=2"></script>
-  <script src="arena-runner.js?v=2"></script>
+  <script src="soundEngine.js?v=3"></script>
+  <script src="avatar.js?v=3"></script>
+  <script src="parser.js?v=3"></script>
+  <script src="ai-studio.js?v=3"></script>
+  <script src="firebase-sync.js?v=3"></script>
+  <script src="script.js?v=3"></script>
+  <script src="arena-runner.js?v=3"></script>
 </body>
 </html>
