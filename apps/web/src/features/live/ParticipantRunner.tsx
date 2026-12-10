@@ -21,6 +21,7 @@ import type {
   SubmittedAnswerValue,
 } from '@quizpilot/shared';
 import { MathText } from '../../components/MathText.js';
+import { ShapeMarker } from '../../components/ShapeMarker.js';
 import {
   Alert,
   Badge,
@@ -460,15 +461,15 @@ export function ParticipantRunner({
       {/* Active Question / Pause Overlay */}
       {(status === 'question_active' || status === 'paused') && question ? (
         <div className="relative space-y-4 animate-pop-in">
-          {/* Timer Progress Strip */}
-          <div className="space-y-1.5">
+          {/* Timer Progress Strip & Circular Ring */}
+          <div className="space-y-2">
             <div className="flex items-center justify-between text-xs font-bold">
               <span className="text-violet-200">
                 Question {currentIndex + 1} of {totalQuestions}
               </span>
               <span
                 className={cn(
-                  'inline-flex items-center gap-1.5 rounded-full px-3 py-1 tabular-nums',
+                  'inline-flex items-center gap-2 rounded-full px-3 py-1 tabular-nums',
                   status === 'paused'
                     ? 'bg-amber-400 text-slate-950'
                     : remainingMs <= 5000
@@ -476,7 +477,21 @@ export function ParticipantRunner({
                       : 'bg-white/15 text-white'
                 )}
               >
-                <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+                <svg viewBox="0 0 24 24" className="h-4 w-4 -rotate-90" aria-hidden="true">
+                  <circle cx="12" cy="12" r="9" fill="none" stroke="rgba(255,255,255,0.25)" strokeWidth="3" />
+                  <circle
+                    cx="12"
+                    cy="12"
+                    r="9"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="3"
+                    strokeDasharray={56.55}
+                    strokeDashoffset={56.55 * (1 - timerPct / 100)}
+                    strokeLinecap="round"
+                  />
+                </svg>
+                <Clock className="h-3.5 w-3.5 hidden" aria-hidden="true" />
                 {formatMs(remainingMs)}
               </span>
             </div>
@@ -545,11 +560,11 @@ export function ParticipantRunner({
                     >
                       <span
                         className={cn(
-                          'inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border text-sm font-extrabold',
+                          'inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border text-xs font-extrabold gap-0.5',
                           theme.badge
                         )}
                       >
-                        {String.fromCharCode(65 + idx)}
+                        <ShapeMarker index={idx} className="h-4 w-4" />
                       </span>
                       <span className="min-w-0 flex-1 text-sm sm:text-base font-semibold">
                         <MathText content={opt.textMd} inline className="tile-prose text-white" />
@@ -742,8 +757,8 @@ export function ParticipantRunner({
               className={cn(
                 'rounded-2xl px-5 py-4 flex flex-wrap items-center justify-between gap-3 border-2 shadow-lg',
                 lastOutcome
-                  ? 'bg-emerald-500 border-emerald-300 text-white'
-                  : 'bg-rose-600 border-rose-300 text-white'
+                  ? 'bg-emerald-500 border-emerald-300 text-white animate-bounce-pop'
+                  : 'bg-rose-600 border-rose-300 text-white animate-shake'
               )}
             >
               <div className="flex items-center gap-2.5">
@@ -868,7 +883,23 @@ export function ParticipantRunner({
       {status === 'ended' ? (
         <div className="space-y-5 animate-pop-in">
           <div className="rounded-3xl bg-white/10 backdrop-blur-md border border-white/20 p-6 text-center space-y-3 relative overflow-hidden">
-            <div className="inline-flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-400 text-slate-950 shadow-lg mx-auto">
+            <div className="pointer-events-none absolute inset-x-0 top-0 h-28 overflow-hidden" aria-hidden="true">
+              {[
+                { left: '10%', delay: '0s', bg: 'bg-amber-400' },
+                { left: '24%', delay: '0.3s', bg: 'bg-teal-400' },
+                { left: '42%', delay: '0.6s', bg: 'bg-rose-400' },
+                { left: '60%', delay: '0.2s', bg: 'bg-sky-400' },
+                { left: '76%', delay: '0.5s', bg: 'bg-fuchsia-400' },
+                { left: '90%', delay: '0.1s', bg: 'bg-emerald-400' },
+              ].map((dot, i) => (
+                <span
+                  key={i}
+                  className={`confetti-dot absolute top-0 h-2.5 w-2.5 rounded-sm ${dot.bg}`}
+                  style={{ left: dot.left, animationDelay: dot.delay }}
+                />
+              ))}
+            </div>
+            <div className="inline-flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-400 text-slate-950 shadow-lg mx-auto relative z-10">
               <Trophy className="h-7 w-7" aria-hidden="true" />
             </div>
             <h2 className="font-display text-2xl sm:text-3xl font-extrabold text-white">

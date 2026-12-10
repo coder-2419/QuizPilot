@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import type { PublicQuizQuestion, SubmittedAnswerValue } from '@quizpilot/shared';
 import { MathText } from '../../components/MathText.js';
+import { ShapeMarker } from '../../components/ShapeMarker.js';
 import {
   Alert,
   Badge,
@@ -803,7 +804,7 @@ export function AttemptPage(): React.ReactElement {
                                 badgeColors[oIdx % badgeColors.length]
                               }`}
                             >
-                              {String.fromCharCode(65 + oIdx)}
+                              <ShapeMarker index={oIdx} className="h-3.5 w-3.5" />
                             </span>
                             <div className="min-w-0 flex-1 text-sm font-medium">
                               <MathText content={opt.textMd} inline />

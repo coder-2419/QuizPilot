@@ -5,6 +5,7 @@ import { ApiError, authApi } from '../../lib/api.js';
 import { isStaticDemoMode } from '../../lib/localDemoEngine.js';
 import { gameSounds } from '../../lib/soundFx.js';
 import { useAuth } from '../auth/AuthContext.js';
+import { ShapeMarker } from '../../components/ShapeMarker.js';
 import {
   Alert,
   Badge,
@@ -62,7 +63,13 @@ export function JoinPage(): React.ReactElement {
   }
 
   return (
-    <div className="game-arena-bg -mx-4 sm:-mx-6 lg:-mx-8 -my-6 px-4 py-10 sm:py-14 min-h-[calc(100vh-4rem)] flex items-center justify-center relative overflow-hidden">
+    <div className="game-arena-bg rounded-3xl px-4 py-10 sm:py-14 min-h-[calc(100vh-7rem)] flex items-center justify-center relative overflow-hidden shadow-2xl">
+      <div className="pointer-events-none absolute inset-0 overflow-hidden opacity-15" aria-hidden="true">
+        <ShapeMarker index={0} className="absolute top-10 left-10 h-16 w-16 text-sky-300 animate-float-slow" />
+        <ShapeMarker index={1} className="absolute bottom-14 left-16 h-14 w-14 text-teal-300 animate-float-slow" />
+        <ShapeMarker index={2} className="absolute top-16 right-14 h-16 w-16 text-amber-300 animate-float-slow" />
+        <ShapeMarker index={3} className="absolute bottom-12 right-16 h-14 w-14 text-rose-300 animate-float-slow" />
+      </div>
       <div className="w-full max-w-lg space-y-6 relative z-10 animate-pop-in">
         <div className="text-center space-y-2">
           <div className="inline-flex items-center gap-2 rounded-full bg-white/10 border border-white/20 px-3.5 py-1 text-xs font-bold text-amber-300 backdrop-blur-xs">

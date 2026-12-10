@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import type { LiveRoomStatus } from '@quizpilot/shared';
 import { MathText } from '../../components/MathText.js';
+import { ShapeMarker } from '../../components/ShapeMarker.js';
 import {
   Alert,
   Badge,
@@ -399,7 +400,7 @@ export function HostConsole({
                                   barColors[idx % barColors.length]
                                 )}
                               >
-                                {String.fromCharCode(65 + idx)}
+                                <ShapeMarker index={idx} className="h-3.5 w-3.5" />
                               </span>
                               <MathText content={opt.textMd} inline />
                             </div>
