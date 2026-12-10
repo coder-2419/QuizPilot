@@ -19,10 +19,10 @@
   <meta property="og:description" content="Create, customize avatars, launch squad lobbies, and compete in real-time multiplayer quizzes.">
   <meta property="og:image" content="https://github.com/coder-2419.png">
 
-  <!-- AAA Display & Tactical UI Fonts: Barlow Condensed (700/800) + Inter (400/500/600/700) + optional Lexend -->
+  <!-- Clean Geometric UI & Display Fonts: Plus Jakarta Sans + Inter + JetBrains Mono + Lexend -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800&family=Inter:wght@400;500;600;700&family=Lexend:wght@400;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@600;700&family=Lexend:wght@400;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
 
   <!-- KaTeX Math Rendering -->
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" crossorigin="anonymous">
@@ -42,9 +42,9 @@
   <link rel="stylesheet" href="styles.css?v=3">
   <link rel="manifest" href="manifest.json">
   <link rel="icon" type="image/svg+xml" href="icon.svg">
-  <meta name="theme-color" content="#0A0E1A">
+  <meta name="theme-color" content="#F5F7FB">
 </head>
-<body class="aaa-obsidian">
+<body class="studio-daylight">
 
   <!-- AAA Boot / Loading Page (triggers immediately on site open) -->
   <div id="aaaBootLoader" class="aaa-boot-loader" role="status" aria-live="polite" aria-label="Loading QuizPilot">
@@ -115,10 +115,10 @@
       <!-- Desktop Client Tabs with Sliding Active Indicator -->
       <nav class="top-game-nav" id="topGameNav" aria-label="Client Navigation">
         <span class="top-nav-indicator" id="topNavIndicator" aria-hidden="true"></span>
-        <button class="top-nav-pill active" id="top-nav-play" onclick="switchTab('studio')">PLAY</button>
-        <button class="top-nav-pill" id="top-nav-locker" onclick="switchTab('locker')">LOCKER / AVATAR</button>
-        <button class="top-nav-pill" id="top-nav-leaderboard" onclick="switchTab('leaderboard')">LEADERBOARD</button>
-        <button class="top-nav-pill" id="top-nav-creator" onclick="navigateTo('quizzes','builder')">QUIZ STUDIO</button>
+        <button class="top-nav-pill active" id="top-nav-play" onclick="switchTab('studio')">Home</button>
+        <button class="top-nav-pill" id="top-nav-locker" onclick="switchTab('locker')">Avatar Locker</button>
+        <button class="top-nav-pill" id="top-nav-leaderboard" onclick="switchTab('leaderboard')">Leaderboard</button>
+        <button class="top-nav-pill" id="top-nav-creator" onclick="navigateTo('quizzes','builder')">Quiz Studio</button>
       </nav>
 
       <!-- Right Player Identity Plate -->
@@ -138,6 +138,9 @@
           <span class="identity-streak-pill" id="hudStreakPill" title="Current Best Streak">🔥 <span id="hudStreakVal">0</span></span>
         </div>
 
+        <button type="button" class="icon-circle-btn" id="themeToggleBtn" onclick="toggleStudioTheme()" title="Switch Light / Dark Theme" aria-label="Switch Theme">
+          <span id="themeToggleIcon">🌙</span>
+        </button>
         <button type="button" class="icon-circle-btn" id="soundToggleBtn" onclick="toggleSoundFx()" title="Mute / Unmute Audio" aria-label="Toggle Sound Effects">
           <span id="soundToggleIcon">🔊</span>
         </button>

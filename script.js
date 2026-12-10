@@ -13,6 +13,7 @@
   const Av = root.QuizPilotAvatar;
 
   const READABLE_KEY = 'quizpilot_readable_v2';
+  const THEME_KEY = 'quizpilot_theme_v3';
   const CRASH_RECOVERY_KEY = 'quizpilot_active_attempt_v2';
 
   const initialAvatar = Av ? Av.loadLocalAvatarConfig() : null;
@@ -113,6 +114,16 @@
   function applyStoredPreferences() {
     const readable = localStorage.getItem(READABLE_KEY) === 'true';
     document.body.classList.toggle('readable-font', readable);
+    const theme = localStorage.getItem(THEME_KEY) || 'light';
+    document.body.classList.toggle('dark-theme', theme === 'dark');
+    updateHud();
+  }
+
+  function toggleStudioTheme() {
+    const nextDark = !document.body.classList.contains('dark-theme');
+    document.body.classList.toggle('dark-theme', nextDark);
+    try { localStorage.setItem(THEME_KEY, nextDark ? 'dark' : 'light'); } catch {}
+    if (Sfx) Sfx.click();
     updateHud();
   }
 
@@ -146,6 +157,9 @@
   }
 
   function updateHud() {
+    const isDark = document.body.classList.contains('dark-theme');
+    const tIcon = document.getElementById('themeToggleIcon');
+    if (tIcon) tIcon.textContent = isDark ? '☀️' : '🌙';
     const soundOn = Sfx ? Sfx.isSoundEnabled() : AI.isSoundEnabled();
     const sIcon = document.getElementById('soundToggleIcon');
     const sLabel = document.getElementById('drawerSoundLabel');
@@ -634,11 +648,16 @@
         <div class="aaa-command-banner surface-3d">
           <div class="hero-3d-grid" aria-hidden="true"></div>
           <div style="position:relative; z-index:2; min-width:0;">
-            <span class="aaa-kicker">QUIZ CREATION • EXAMINATIONS • LIVE ARENA</span>
-            <h1 class="hero-headline">CREATE QUIZZES, RUN EXAMS &amp; HOST LIVE ARENAS</h1>
+            <span class="aaa-kicker">QUIZ &amp; EXAMINATION STUDIO</span>
+            <h1 class="hero-headline">Turn any paper or topic into a quiz or live exam.</h1>
             <p class="hero-lead">
-              Extract structured question banks from PDFs, Word papers, or images, generate optional AI questions, and run timed exams or multiplayer quiz lobbies.
+              Upload PDFs, Word documents, or images to build question banks, generate optional AI drafts, and run timed exams or multiplayer quiz rooms.
             </p>
+            <div class="workflow-strip">
+              <span class="workflow-step-pill">1. Upload or AI Draft</span>
+              <span class="workflow-step-pill">2. Review &amp; Verify</span>
+              <span class="workflow-step-pill">3. Host Live or Exam</span>
+            </div>
             <div style="display:flex; gap:10px; flex-wrap:wrap;">
               <button type="button" class="btn-aaa btn-aaa-gold" onclick="openQuizBuilderModal()">Build a Quiz</button>
               <button type="button" class="btn-aaa btn-aaa-primary" onclick="navigateTo('banks','import')">Import Paper</button>
@@ -2433,6 +2452,7 @@
     switchTab,
     navigateTo,
     toggleReadableMode,
+    toggleStudioTheme,
     toggleSoundFx,
     getPlayerLevelInfo,
     applyAmbientAuraRgb,
