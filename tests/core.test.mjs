@@ -115,7 +115,7 @@ test('AvatarEngine sanitizes invalid inputs and renders layered full & portrait 
   assert.equal(Av.SKIN_TONES.length, 6);
   assert.ok(Av.HEAD_STYLES.length >= 8);
   assert.ok(Av.FACE_STYLES.length >= 6);
-  assert.ok(Av.OUTFIT_STYLES.length >= 8);
+  assert.ok(Av.OUTFIT_STYLES.length >= 14);
   assert.ok(Av.BACK_GEAR.length >= 6);
   assert.equal(Av.BACKDROP_AURAS.length, 6);
 
@@ -126,6 +126,10 @@ test('AvatarEngine sanitizes invalid inputs and renders layered full & portrait 
     outfitAccent: '#F59E0B',
     backdropAura: 'solar_gold'
   });
+  for (const outfit of Av.OUTFIT_STYLES) {
+    const svg = Av.renderAvatarSvg({ ...clean, outfitStyle: outfit.id }, { mode: 'full' });
+    assert.match(svg, /<svg[^>]*viewBox="0 0 240 280"/);
+  }
   assert.equal(clean.skinTone, Av.DEFAULT_AVATAR_CONFIG.skinTone);
   assert.equal(clean.headStyle, Av.DEFAULT_AVATAR_CONFIG.headStyle);
   assert.equal(clean.hairColor, Av.DEFAULT_AVATAR_CONFIG.hairColor);

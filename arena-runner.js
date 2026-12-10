@@ -93,7 +93,15 @@
   async function openQuizBuilderModal() {
     const banks = S.workspace.banks || [];
     if (!banks.length) {
-      return root.showAppPrompt({ title: 'Create or Import Questions First', message: 'Add at least one Question Bank before building a quiz.' });
+      const go = await root.showAppPrompt({
+        kind: 'confirm',
+        title: 'Create or Import a Question Bank First',
+        message: 'Add at least one Question Bank (manually or by importing a PDF/DOCX/CSV) before building a quiz.',
+        confirmText: 'Go to Banks / Import',
+        cancelText: 'Cancel'
+      });
+      if (go) navigateTo('banks', 'import');
+      return;
     }
 
     // Ensure bank questions loaded

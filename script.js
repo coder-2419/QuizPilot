@@ -631,15 +631,16 @@
       <div class="aaa-play-hero">
         <div class="aaa-command-banner">
           <div style="position:relative; z-index:2;">
-            <span class="aaa-kicker">MULTIPLAYER QUIZ ENGINE · FIREBASE SYNCED</span>
-            <h1 style="font-size:clamp(2.1rem, 4vw, 3.1rem); margin-top:8px;">DEPLOY TO THE ARENA</h1>
-            <p style="color:var(--text-sub); font-size:0.94rem; line-height:1.55; margin:10px 0 18px; max-width:56ch;">
-              Import PDF, Word, or scanned exams into custom question banks, squad up in synchronized multiplayer lobbies, or launch timed assessments.
+            <span class="aaa-kicker">QUIZ CREATION • TIMED EXAMS • LIVE MULTIPLAYER ARENAS</span>
+            <h1 style="font-size:clamp(2.05rem, 3.8vw, 3rem); margin-top:8px;">CREATE QUIZZES, RUN EXAMS &amp; HOST LIVE ARENAS</h1>
+            <p style="color:var(--text-sub); font-size:0.94rem; line-height:1.55; margin:10px 0 18px; max-width:58ch;">
+              Upload PDFs, Word documents, or scanned images to extract question banks, generate optional AI questions, conduct timed examinations or self-paced practice, and host live multiplayer quizzes.
             </p>
             <div style="display:flex; gap:10px; flex-wrap:wrap;">
-              <button type="button" class="btn-aaa btn-aaa-gold" onclick="switchTab('locker')">🛡️ CUSTOMIZE AVATAR</button>
-              <button type="button" class="btn-aaa btn-aaa-primary" onclick="openQuizBuilderModal()">⚡ BUILD QUIZ</button>
-              <button type="button" class="btn-aaa btn-aaa-ghost" onclick="navigateTo('banks','import')">📥 IMPORT PAPER</button>
+              <button type="button" class="btn-aaa btn-aaa-gold" onclick="openQuizBuilderModal()">⚡ BUILD A QUIZ</button>
+              <button type="button" class="btn-aaa btn-aaa-primary" onclick="navigateTo('banks','import')">📥 IMPORT PDF / DOCX</button>
+              <button type="button" class="btn-aaa btn-aaa-ghost" onclick="navigateTo('banks','repo')">🏦 QUESTION BANKS</button>
+              <button type="button" class="btn-aaa btn-aaa-ghost" onclick="switchTab('locker')">🛡️ AVATAR LOCKER</button>
               ${isGuest ? `<button type="button" class="btn-aaa btn-aaa-ghost" onclick="openModal('authModal')">🔑 SIGN IN</button>` : ''}
             </div>
           </div>
@@ -695,8 +696,26 @@
         </div>
       </div>
 
+      <div class="cards-grid-2" style="grid-template-columns:repeat(auto-fit, minmax(260px, 1fr));">
+        <div class="game-card" style="cursor:pointer;" onclick="navigateTo('quizzes','live')">
+          <span class="game-pill pill-live" style="margin-bottom:8px;">MODE 1 · LIVE QUIZ</span>
+          <h3 style="font-size:1.25rem; margin-bottom:4px;">📡 Synchronized Squad Arena</h3>
+          <p style="font-size:0.86rem; color:var(--text-sub);">Host real-time quizzes with Room PINs, avatar ready lobbies, live leaderboards &amp; streak multipliers.</p>
+        </div>
+        <div class="game-card" style="cursor:pointer;" onclick="navigateTo('quizzes','builder')">
+          <span class="game-pill pill-exam" style="margin-bottom:8px;">MODE 2 · TIMED EXAM</span>
+          <h3 style="font-size:1.25rem; margin-bottom:4px;">📝 Scheduled Examination</h3>
+          <p style="font-size:0.86rem; color:var(--text-sub);">Protected answer keys, question pools, negative marking, tab-switch logs &amp; deterministic grading.</p>
+        </div>
+        <div class="game-card" style="cursor:pointer;" onclick="navigateTo('banks','ai')">
+          <span class="game-pill pill-practice" style="margin-bottom:8px;">MODE 3 · PRACTICE &amp; AI</span>
+          <h3 style="font-size:1.25rem; margin-bottom:4px;">🎯 Self-Paced &amp; AI Coaching</h3>
+          <p style="font-size:0.86rem; color:var(--text-sub);">Instant feedback, step-by-step explanations, topic mastery analytics &amp; optional BYOK/Ollama AI.</p>
+        </div>
+      </div>
+
       <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
-        <h2 style="font-size:1.55rem;">⚡ YOUR DEPLOYABLE QUIZZES</h2>
+        <h2 style="font-size:1.55rem;">⚡ YOUR QUIZZES &amp; EXAMINATIONS</h2>
         <div style="display:flex; gap:8px; flex-wrap:wrap;">
           <button type="button" class="btn-aaa btn-aaa-ghost btn-sm-aaa" onclick="navigateTo('banks','repo')">Manage Banks</button>
           <button type="button" class="btn-aaa btn-aaa-primary btn-sm-aaa" onclick="openQuizBuilderModal()">+ New Quiz</button>

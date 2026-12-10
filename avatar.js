@@ -80,11 +80,17 @@
     { id: 'techwear_jacket', name: 'Techwear Jacket', rarity: 'RARE' },
     { id: 'neon_hoodie', name: 'Neon Hoodie', rarity: 'COMMON' },
     { id: 'esports_jersey', name: 'Esports Pro Jersey', rarity: 'COMMON' },
-    { id: 'cyberpunk_armor', name: 'Cyberpunk Armor', rarity: 'EPIC' },
-    { id: 'flight_suit', name: 'Orbital Flight Suit', rarity: 'RARE' },
+    { id: 'varsity_letterman', name: 'Varsity Letterman', rarity: 'COMMON' },
+    { id: 'oxford_blazer', name: 'Oxford Debate Blazer', rarity: 'RARE' },
+    { id: 'lab_coat', name: 'Quantum Lab Coat', rarity: 'RARE' },
     { id: 'streetwear_bomber', name: 'Streetwear Bomber', rarity: 'COMMON' },
+    { id: 'flight_suit', name: 'Orbital Flight Suit', rarity: 'RARE' },
+    { id: 'cyberpunk_armor', name: 'Cyberpunk Armor', rarity: 'EPIC' },
+    { id: 'graduation_gown', name: 'Valedictorian Regalia', rarity: 'EPIC' },
+    { id: 'stealth_tactician', name: 'Stealth Tactician', rarity: 'EPIC' },
     { id: 'royal_cloak', name: 'Royal Cloak', rarity: 'LEGENDARY' },
-    { id: 'lab_coat', name: 'Quantum Lab Coat', rarity: 'RARE' }
+    { id: 'astronaut_eva', name: 'Deep-Space EVA Suit', rarity: 'LEGENDARY' },
+    { id: 'cyber_samurai', name: 'Cyber Ronin Haori', rarity: 'LEGENDARY' }
   ];
 
   const BACK_GEAR = [
@@ -351,6 +357,67 @@
           <path d="M74 130 L166 130 L162 224 L132 224 L126 168 L114 168 L108 224 L78 224 Z" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1.2"/>
           <polygon points="106,130 134,130 128,176 112,176" fill="${pri}"/>
           <rect x="136" y="158" width="16" height="8" rx="2" fill="${acc}"/>`;
+        break;
+      case 'varsity_letterman':
+        torso = `
+          ${lowerSilhouette}
+          <path d="M74 132 L52 178 L63 206 L79 202 L72 176 L86 146 Z" fill="#F1F5F9" stroke="${acc}" stroke-width="1.4"/>
+          <path d="M166 132 L188 178 L177 206 L161 202 L168 176 L154 146 Z" fill="#F1F5F9" stroke="${acc}" stroke-width="1.4"/>
+          <circle cx="70" cy="208" r="8" fill="${skin.base}"/>
+          <circle cx="170" cy="208" r="8" fill="${skin.base}"/>
+          <path d="M74 130 L166 130 L158 214 L82 214 Z" fill="${pri}" stroke="rgba(255,255,255,0.14)" stroke-width="1.2"/>
+          <path d="M98 130 L120 144 L142 130" fill="none" stroke="${acc}" stroke-width="3"/>
+          <line x1="120" y1="144" x2="120" y2="212" stroke="#F8FAFC" stroke-width="2" stroke-dasharray="2 8" stroke-linecap="round"/>
+          <polygon points="136,154 144,154 140,166" fill="${acc}"/>
+          <rect x="82" y="204" width="76" height="8" rx="2" fill="${priDark}" stroke="${acc}" stroke-width="1.2"/>`;
+        break;
+      case 'oxford_blazer':
+        torso = `
+          ${lowerSilhouette}${armsBase}
+          <path d="M74 130 L166 130 L158 216 L82 216 Z" fill="${pri}" stroke="rgba(255,255,255,0.16)" stroke-width="1.2"/>
+          <polygon points="104,130 136,130 120,174" fill="#F8FAFC"/>
+          <polygon points="116,134 124,134 122,168 120,174 118,168" fill="${acc}"/>
+          <path d="M96 130 L114 166 M144 130 L126 166" stroke="${priLight}" stroke-width="2.5"/>
+          <rect x="134" y="160" width="14" height="5" rx="1.5" fill="${acc}"/>`;
+        break;
+      case 'graduation_gown':
+        torso = `
+          ${lowerSilhouette}${armsBase}
+          <path d="M70 130 L170 130 L166 232 L74 232 Z" fill="${priDark}" stroke="rgba(255,255,255,0.14)" stroke-width="1.2"/>
+          <path d="M94 128 L108 228 L118 228 L108 128 Z" fill="${acc}" stroke="#FDE68A" stroke-width="1"/>
+          <path d="M146 128 L132 228 L122 228 L132 128 Z" fill="${acc}" stroke="#FDE68A" stroke-width="1"/>
+          <polygon points="120,148 127,156 120,164 113,156" fill="#F59E0B" stroke="#FDE68A" stroke-width="1.2"/>`;
+        break;
+      case 'stealth_tactician':
+        torso = `
+          ${lowerSilhouette}${armsBase}
+          <path d="M74 130 L166 130 L158 214 L82 214 Z" fill="#141824" stroke="rgba(255,255,255,0.12)" stroke-width="1.2"/>
+          <polygon points="84,138 156,138 150,188 90,188" fill="${pri}" stroke="${acc}" stroke-width="1.4"/>
+          <rect x="96" y="148" width="18" height="22" rx="3" fill="#0B0E17" stroke="${acc}" stroke-width="1.2"/>
+          <rect x="126" y="148" width="18" height="22" rx="3" fill="#0B0E17" stroke="${acc}" stroke-width="1.2"/>
+          <line x1="120" y1="138" x2="120" y2="206" stroke="${auraHex}" stroke-width="2.4"/>`;
+        break;
+      case 'astronaut_eva':
+        torso = `
+          ${lowerSilhouette}
+          <path d="M74 132 L50 178 L62 206 L78 202 L72 176 L86 146 Z" fill="#E2E8F0" stroke="${acc}" stroke-width="1.4"/>
+          <path d="M166 132 L190 178 L178 206 L162 202 L168 176 L154 146 Z" fill="#E2E8F0" stroke="${acc}" stroke-width="1.4"/>
+          <circle cx="70" cy="208" r="8" fill="#334155"/>
+          <circle cx="170" cy="208" r="8" fill="#334155"/>
+          <path d="M72 130 L168 130 L160 214 L80 214 Z" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1.4"/>
+          <ellipse cx="120" cy="133" rx="24" ry="8" fill="#0F172A" stroke="${auraHex}" stroke-width="2.2"/>
+          <rect x="98" y="148" width="44" height="34" rx="5" fill="#1E293B" stroke="${acc}" stroke-width="1.6"/>
+          <circle cx="110" cy="164" r="4.5" fill="${auraHex}"/>
+          <rect x="120" y="158" width="16" height="4" rx="2" fill="${acc}"/>
+          <rect x="120" y="166" width="12" height="4" rx="2" fill="#10B981"/>`;
+        break;
+      case 'cyber_samurai':
+        torso = `
+          ${lowerSilhouette}${armsBase}
+          <path d="M70 130 L170 130 L164 224 L76 224 Z" fill="${pri}" stroke="${acc}" stroke-width="1.6"/>
+          <path d="M88 128 L120 176 L152 128 L142 128 L120 160 L98 128 Z" fill="${acc}"/>
+          <rect x="80" y="190" width="80" height="16" rx="2" fill="${priDark}" stroke="${auraHex}" stroke-width="1.5"/>
+          <circle cx="120" cy="198" r="5" fill="${auraHex}"/>`;
         break;
       case 'techwear_jacket':
       default:
