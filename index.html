@@ -156,34 +156,34 @@
   <div class="overlay" id="menuOverlay" onclick="toggleMenu()"></div>
   <aside class="sidebar" id="sidebar" aria-label="Command Navigation Drawer">
     <div class="drawer-header">
-      <div class="drawer-brand">⚡ QUIZPILOT CLIENT</div>
+      <div class="drawer-brand">QUIZPILOT CLIENT</div>
       <button class="close-btn-inline" onclick="toggleMenu()" aria-label="Close Menu">×</button>
     </div>
 
     <div class="theme-toggle-row">
-      <button type="button" class="btn-aaa btn-aaa-ghost" style="flex:1;" onclick="toggleSoundFx()">
-        <span id="drawerSoundLabel">🔊 Sound: ON</span>
+      <button type="button" class="btn-tier-2 btn-tier-sm" style="flex:1;" onclick="toggleSoundFx()">
+        <span id="drawerSoundLabel">Audio FX: ON</span>
       </button>
-      <button type="button" class="btn-aaa btn-aaa-ghost" onclick="toggleReadableMode()">
-        🔤 Readable
+      <button type="button" class="btn-tier-2 btn-tier-sm" onclick="toggleReadableMode()">
+        Readable Font
       </button>
     </div>
 
     <ul class="drawer-list">
-      <li id="authMenuItem" onclick="openModal('authModal')" class="drawer-highlight">🔑 Sign In / Creator Account</li>
-      <li onclick="toggleMenu(); switchTab('studio');">🎮 Play Lobby</li>
-      <li onclick="toggleMenu(); switchTab('locker');">🛡️ Avatar Locker Studio</li>
-      <li onclick="toggleMenu(); switchTab('leaderboard');">🏆 Global Leaderboard</li>
-      <li onclick="toggleMenu(); openQuickJoinModal();">🎫 Enter Room PIN</li>
-      <li onclick="toggleMenu(); navigateTo('banks','repo');">🏦 Question Banks</li>
-      <li onclick="toggleMenu(); navigateTo('banks','import');">📥 Universal Paper Import</li>
-      <li onclick="toggleMenu(); navigateTo('banks','ai');">✨ AI Studio (Optional)</li>
-      <li onclick="toggleMenu(); navigateTo('quizzes','builder');">⚡ Quiz Builder</li>
-      <li onclick="toggleMenu(); navigateTo('quizzes','live');">📡 Host Squad Lobby</li>
-      <li onclick="toggleMenu(); navigateTo('quizzes','analytics');">📊 Cohort &amp; Exam Analytics</li>
-      <li onclick="toggleMenu(); switchTab('settings');">⚙️ Settings &amp; Player Card</li>
-      <li onclick="openModal('userManual')">📘 Client &amp; Host Guide</li>
-      <li onclick="openModal('reportAbuse')">🛡️ Report Issue / Abuse</li>
+      <li id="authMenuItem" onclick="openModal('authModal')" class="drawer-highlight">Sign In / Creator Account</li>
+      <li onclick="toggleMenu(); switchTab('studio');">Play Lobby</li>
+      <li onclick="toggleMenu(); switchTab('locker');">Avatar Locker</li>
+      <li onclick="toggleMenu(); switchTab('leaderboard');">Global Leaderboard</li>
+      <li onclick="toggleMenu(); openQuickJoinModal();">Enter Room Code</li>
+      <li onclick="toggleMenu(); navigateTo('banks','repo');">Question Banks</li>
+      <li onclick="toggleMenu(); navigateTo('banks','import');">Universal Paper Import</li>
+      <li onclick="toggleMenu(); navigateTo('banks','ai');">AI Studio (Optional)</li>
+      <li onclick="toggleMenu(); navigateTo('quizzes','builder');">Quiz Builder</li>
+      <li onclick="toggleMenu(); navigateTo('quizzes','live');">Host Squad Lobby</li>
+      <li onclick="toggleMenu(); navigateTo('quizzes','analytics');">Cohort &amp; Exam Analytics</li>
+      <li onclick="toggleMenu(); switchTab('settings');">Settings &amp; Player Card</li>
+      <li onclick="openModal('userManual')">Client &amp; Host Guide</li>
+      <li onclick="openModal('reportAbuse')">Report Issue / Abuse</li>
     </ul>
   </aside>
 
@@ -205,10 +205,10 @@
       <div class="setup-header">
         <h3 id="cropperTitle">Source Paper · Drag box around diagram to crop</h3>
         <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-          <button type="button" class="btn-aaa btn-aaa-ghost btn-sm-aaa" id="cropperPrevBtn" onclick="stepCropperPage(-1)">◀ Prev</button>
-          <span id="cropperPageLabel" style="font-size:0.84rem; font-weight:700; color:var(--text-sub);">Page 1</span>
-          <button type="button" class="btn-aaa btn-aaa-ghost btn-sm-aaa" id="cropperNextBtn" onclick="stepCropperPage(1)">Next ▶</button>
-          <button type="button" class="btn-aaa btn-aaa-emerald btn-sm-aaa" onclick="applySelectedCrop()">✓ Attach Diagram</button>
+          <button type="button" class="btn-tier-2 btn-tier-sm" id="cropperPrevBtn" onclick="stepCropperPage(-1)">PREV</button>
+          <span id="cropperPageLabel" style="font-size:0.84rem; font-family:var(--font-mono); font-weight:700; color:var(--text-sub);">Page 1</span>
+          <button type="button" class="btn-tier-2 btn-tier-sm" id="cropperNextBtn" onclick="stepCropperPage(1)">NEXT</button>
+          <button type="button" class="btn-tier-1 btn-tier-sm" onclick="applySelectedCrop()">ATTACH DIAGRAM</button>
         </div>
       </div>
       <div id="cropperPreviewInfo" class="setup-container" style="padding:18px 20px;"></div>
@@ -227,7 +227,7 @@
       <div class="settings-hub" id="settingsHub"></div>
       <div class="settings-subview" id="settingsSubView" style="display:none;">
         <div style="margin-bottom:12px;">
-          <button type="button" class="btn-aaa btn-aaa-ghost btn-sm-aaa" onclick="showSettingsHub()">← Back to Settings</button>
+          <button type="button" class="btn-tier-3" onclick="showSettingsHub()">← BACK TO SETTINGS</button>
         </div>
         <div class="settings-panel" id="settingsPanel"></div>
       </div>

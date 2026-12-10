@@ -1058,6 +1058,17 @@
     }
   }
 
+  function setHudRoomPill(code) {
+    const pill = document.getElementById('hudRoomPill');
+    if (!pill) return;
+    if (code) {
+      pill.textContent = `ROOM · ${String(code).toUpperCase()}`;
+      pill.style.display = 'inline-flex';
+    } else {
+      pill.style.display = 'none';
+    }
+  }
+
   function cleanupRunner() {
     if (liveUnsubRunnerRoom) { liveUnsubRunnerRoom(); liveUnsubRunnerRoom = null; }
     if (liveUnsubRunnerPlayers) { liveUnsubRunnerPlayers(); liveUnsubRunnerPlayers = null; }
@@ -1072,6 +1083,7 @@
     document.removeEventListener('copy', onRunnerCopyPaste);
     document.removeEventListener('paste', onRunnerCopyPaste);
     exitTestFullscreen();
+    setHudRoomPill(null);
     S.runner = null;
     const ov = document.getElementById('runnerOverlay');
     if (ov) { ov.style.display = 'none'; ov.innerHTML = ''; }
@@ -1113,6 +1125,7 @@
       hostLevel: myLevel
     });
 
+    setHudRoomPill(code);
     S.runner = {
       type: 'live',
       code,
@@ -1871,6 +1884,7 @@
       seed: `${quiz.id}_${user.uid}_${Date.now()}`
     });
 
+    setHudRoomPill(code);
     S.runner = {
       type: 'exam',
       mode,
@@ -1908,6 +1922,7 @@
     try { saved = JSON.parse(localStorage.getItem(root.CRASH_RECOVERY_KEY) || 'null'); } catch {}
     if (!saved) return;
     cleanupRunner();
+    setHudRoomPill(code);
     S.runner = { ...saved, phase: 'active' };
     document.body.classList.add('scroll-locked');
     document.getElementById('runnerOverlay').style.display = 'flex';
