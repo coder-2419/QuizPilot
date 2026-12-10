@@ -6,9 +6,11 @@ import type {
   TopicBreakdownItem,
   UserBadge,
 } from '@quizpilot/shared';
+import {
+  getConfiguredApiBase,
+  isStaticDemoMode,
+} from '../../lib/localDemoEngine.js';
 import { ApiError, apiRequest } from '../../lib/api.js';
-
-const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/+$/, '');
 
 export interface OverviewMetrics {
   totalBanks: number;
@@ -269,18 +271,40 @@ export const analyticsApi = {
     ),
 
   downloadQuizCsv: async (quizId: string, filenameSlug: string): Promise<void> => {
-    const response = await fetch(
-      `${API_BASE}/api/analytics/quizzes/${encodeURIComponent(quizId)}/export?format=csv`,
-      { credentials: 'include' }
-    );
-    if (!response.ok) {
-      throw new ApiError(
-        response.status,
-        'EXPORT_FAILED',
-        `CSV export failed (${response.status})`
+    let blob: Blob;
+    if (isStaticDemoMode()) {
+      const data = await apiRequest<{ attempts: QuizAttemptRow[] }>(
+        `/api/analytics/quizzes/${encodeURIComponent(quizId)}/attempts`
       );
+      const header = 'Attempt ID,Participant,Status,Score,Max Score,Percentage,Correct,Incorrect';
+      const lines = data.attempts.map((a) =>
+        [
+          a.id,
+          `"${a.displayName.replace(/"/g, '""')}"`,
+          a.status,
+          a.score ?? 0,
+          a.maxScore ?? 0,
+          a.percentage ?? 0,
+          a.correctCount,
+          a.incorrectCount,
+        ].join(',')
+      );
+      blob = new Blob([[header, ...lines].join('\n')], { type: 'text/csv;charset=utf-8' });
+    } else {
+      const apiBase = getConfiguredApiBase();
+      const response = await fetch(
+        `${apiBase}/api/analytics/quizzes/${encodeURIComponent(quizId)}/export?format=csv`,
+        { credentials: 'include' }
+      );
+      if (!response.ok) {
+        throw new ApiError(
+          response.status,
+          'EXPORT_FAILED',
+          `CSV export failed (${response.status})`
+        );
+      }
+      blob = await response.blob();
     }
-    const blob = await response.blob();
     const url = URL.createObjectURL(blob);
     try {
       const anchor = document.createElement('a');

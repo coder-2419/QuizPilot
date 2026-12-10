@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import type { UserRole } from '@quizpilot/shared';
 import { ApiError, authApi } from '../../lib/api.js';
+import { getConfiguredApiBase } from '../../lib/localDemoEngine.js';
 import { useAuth } from './AuthContext.js';
 import {
   Alert,
@@ -152,21 +153,23 @@ export function LoginPage(): React.ReactElement {
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col justify-center py-10 px-4">
-      <div className="mx-auto w-full max-w-lg space-y-6">
+    <div className="min-h-screen game-arena-bg flex flex-col justify-center py-10 px-4">
+      <div className="mx-auto w-full max-w-lg space-y-6 animate-pop-in">
         <div className="flex items-center justify-between">
-          <Link to="/" className="inline-flex items-center gap-2.5 group">
-            <img
-              src="/favicon.svg"
-              alt=""
-              className="h-9 w-9 rounded-lg"
-            />
+          <Link to="/" className="inline-flex items-center gap-3 group">
+            <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-violet-500 to-fuchsia-500 shadow-[0_4px_0_0_#4c1d95] group-hover:scale-105 transition-transform">
+              <img
+                src={`${import.meta.env.BASE_URL}favicon.svg`}
+                alt=""
+                className="h-7 w-7 rounded"
+              />
+            </div>
             <div>
-              <span className="text-lg font-bold tracking-tight text-slate-900">
+              <span className="font-display text-xl font-extrabold tracking-tight text-white block">
                 QuizPilot
               </span>
-              <span className="block text-xs text-slate-500">
-                Assessment &amp; Live Quiz Platform
+              <span className="block text-xs text-violet-200">
+                Game Show &amp; Assessment Studio
               </span>
             </div>
           </Link>
@@ -177,7 +180,7 @@ export function LoginPage(): React.ReactElement {
           ) : null}
         </div>
 
-        <Card>
+        <Card className="border-2 border-white/15 shadow-[0_24px_60px_-15px_rgba(0,0,0,0.65)]">
           <CardHeader>
             <CardTitle className="text-xl">Sign in or join a quiz</CardTitle>
             <CardDescription>
@@ -198,7 +201,7 @@ export function LoginPage(): React.ReactElement {
                     variant="outline"
                     disabled={!providers.github}
                     onClick={() => {
-                      window.location.href = '/api/auth/github';
+                      window.location.href = `${getConfiguredApiBase()}/api/auth/github`;
                     }}
                     className="w-full justify-center"
                     title={
@@ -214,7 +217,7 @@ export function LoginPage(): React.ReactElement {
                     variant="outline"
                     disabled={!providers.google}
                     onClick={() => {
-                      window.location.href = '/api/auth/google';
+                      window.location.href = `${getConfiguredApiBase()}/api/auth/google`;
                     }}
                     className="w-full justify-center"
                     title={

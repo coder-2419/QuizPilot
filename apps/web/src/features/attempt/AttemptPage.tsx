@@ -40,6 +40,7 @@ import {
   getPendingAttemptAnswers,
 } from '../../lib/attemptQueue.js';
 import { useAuth } from '../auth/AuthContext.js';
+import { getConfiguredApiBase } from '../../lib/localDemoEngine.js';
 import {
   attemptApi,
   type AttemptResultsResponse,
@@ -48,7 +49,9 @@ import {
 } from './api.js';
 import { CalculatorWidget } from './CalculatorWidget.js';
 
-const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/+$/, '');
+function getAttemptAssetBase(): string {
+  return getConfiguredApiBase();
+}
 
 function formatCountdown(ms: number): string {
   const clamped = Math.max(0, Math.floor(ms / 1000));
@@ -749,7 +752,7 @@ export function AttemptPage(): React.ReactElement {
                   {currentQ.cropAssetKey ? (
                     <div className="rounded-lg border border-slate-200 bg-white p-2 flex justify-center">
                       <img
-                        src={`${API_BASE}/api/attempts/${encodeURIComponent(session.attempt.id)}/assets?key=${encodeURIComponent(currentQ.cropAssetKey)}`}
+                        src={`${getAttemptAssetBase()}/api/attempts/${encodeURIComponent(session.attempt.id)}/assets?key=${encodeURIComponent(currentQ.cropAssetKey)}`}
                         alt="Question diagram"
                         className="max-h-72 object-contain rounded"
                       />
@@ -760,11 +763,23 @@ export function AttemptPage(): React.ReactElement {
 
                   {/* Single MCQ */}
                   {currentQ.type === 'single_mcq' ? (
-                    <div className="space-y-2.5" role="radiogroup">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3" role="radiogroup">
                       {currentQ.options.map((opt, oIdx) => {
                         const checked =
                           currentAns?.type === 'single_mcq' &&
                           currentAns.optionId === opt.id;
+                        const badgeColors = [
+                          'bg-blue-600 text-white border-blue-600',
+                          'bg-teal-600 text-white border-teal-600',
+                          'bg-amber-500 text-white border-amber-500',
+                          'bg-rose-600 text-white border-rose-600',
+                        ];
+                        const chosenRings = [
+                          'border-blue-600 bg-blue-50 text-blue-950 shadow-[0_3px_0_0_#2563eb]',
+                          'border-teal-600 bg-teal-50 text-teal-950 shadow-[0_3px_0_0_#0d9488]',
+                          'border-amber-500 bg-amber-50 text-amber-950 shadow-[0_3px_0_0_#d97706]',
+                          'border-rose-600 bg-rose-50 text-rose-950 shadow-[0_3px_0_0_#e11d48]',
+                        ];
                         return (
                           <button
                             key={opt.id}
@@ -777,37 +792,37 @@ export function AttemptPage(): React.ReactElement {
                                 optionId: opt.id,
                               })
                             }
-                            className={`w-full min-h-12 flex items-center gap-3 rounded-xl border px-3.5 py-3 text-left transition-colors cursor-pointer ${
+                            className={`w-full min-h-14 flex items-center gap-3 rounded-2xl border-2 px-4 py-3.5 text-left transition-all cursor-pointer ${
                               checked
-                                ? 'border-indigo-600 bg-indigo-50/70 text-indigo-950'
-                                : 'border-slate-200 bg-white hover:bg-slate-50'
+                                ? chosenRings[oIdx % chosenRings.length]
+                                : 'border-violet-200 bg-white hover:border-violet-400 hover:bg-violet-50/40 shadow-[0_2px_0_0_#ede9fe]'
                             }`}
                           >
                             <span
-                              className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full border text-xs font-semibold ${
-                                checked
-                                  ? 'border-indigo-600 bg-indigo-600 text-white'
-                                  : 'border-slate-300 text-slate-700'
+                              className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border text-xs font-extrabold ${
+                                badgeColors[oIdx % badgeColors.length]
                               }`}
                             >
                               {String.fromCharCode(65 + oIdx)}
                             </span>
-                            <div className="min-w-0 flex-1 text-sm">
+                            <div className="min-w-0 flex-1 text-sm font-medium">
                               <MathText content={opt.textMd} inline />
                             </div>
                           </button>
                         );
                       })}
                       {currentAns ? (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() =>
-                            handleAnswerChange(currentQ.questionVersionId, null)
-                          }
-                        >
-                          Clear selection
-                        </Button>
+                        <div className="sm:col-span-2">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() =>
+                              handleAnswerChange(currentQ.questionVersionId, null)
+                            }
+                          >
+                            Clear selection
+                          </Button>
+                        </div>
                       ) : null}
                     </div>
                   ) : null}

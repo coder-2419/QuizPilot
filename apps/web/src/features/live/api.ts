@@ -7,6 +7,7 @@ import type {
   ResultsReleaseMode,
 } from '@quizpilot/shared';
 import { apiRequest } from '../../lib/api.js';
+import { getConfiguredApiBase } from '../../lib/localDemoEngine.js';
 
 export interface LiveSessionListItem {
   id: string;
@@ -75,11 +76,10 @@ export interface LiveTicketResponse {
   expiresAt: string;
 }
 
-const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/+$/, '');
-
 export function buildLiveWebSocketUrl(relativeWsUrl: string): string {
-  if (API_BASE) {
-    const wsBase = API_BASE.replace(/^http:\/\//i, 'ws://').replace(/^https:\/\//i, 'wss://');
+  const apiBase = getConfiguredApiBase();
+  if (apiBase) {
+    const wsBase = apiBase.replace(/^http:\/\//i, 'ws://').replace(/^https:\/\//i, 'wss://');
     return `${wsBase}${relativeWsUrl}`;
   }
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -87,7 +87,7 @@ export function buildLiveWebSocketUrl(relativeWsUrl: string): string {
 }
 
 export function liveAssetUrl(joinCode: string, key: string): string {
-  return `${API_BASE}/api/live/${encodeURIComponent(joinCode)}/assets?key=${encodeURIComponent(key)}`;
+  return `${getConfiguredApiBase()}/api/live/${encodeURIComponent(joinCode)}/assets?key=${encodeURIComponent(key)}`;
 }
 
 export const liveApi = {

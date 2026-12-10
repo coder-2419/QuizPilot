@@ -28,16 +28,16 @@ export function Dialog({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto p-4 sm:p-6"
       role="dialog"
       aria-modal="true"
     >
       <div
-        className="fixed inset-0 bg-slate-950/45"
+        className="fixed inset-0 bg-indigo-950/60 backdrop-blur-xs"
         onClick={() => onOpenChange(false)}
         aria-hidden="true"
       />
-      <div className="relative z-10 w-full max-w-lg">{children}</div>
+      <div className="relative z-10 w-full flex justify-center my-auto">{children}</div>
     </div>
   );
 }
@@ -56,7 +56,7 @@ export function DialogContent({
   return (
     <div
       className={cn(
-        'rounded-xl border border-slate-200 bg-white p-6 shadow-xl text-slate-900',
+        'relative w-full max-w-lg max-h-[88vh] overflow-y-auto rounded-2xl border border-violet-200 bg-white p-6 shadow-2xl text-slate-900',
         className
       )}
       {...props}

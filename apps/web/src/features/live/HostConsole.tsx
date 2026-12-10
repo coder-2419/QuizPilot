@@ -117,7 +117,12 @@ export function HostConsole({
 
   const joinUrl =
     typeof window !== 'undefined'
-      ? `${window.location.origin}/live?code=${encodeURIComponent(quizMeta.joinCode)}`
+      ? `${window.location.origin}${import.meta.env.BASE_URL}${
+          import.meta.env.VITE_ROUTER_MODE === 'hash' ||
+          window.location.hostname.endsWith('.github.io')
+            ? '#/'
+            : ''
+        }live?code=${encodeURIComponent(quizMeta.joinCode)}`
       : `/live?code=${quizMeta.joinCode}`;
 
   const statusMeta = STATUS_LABELS[status];
@@ -131,10 +136,10 @@ export function HostConsole({
   return (
     <div className="space-y-6">
       {/* Top Control Header */}
-      <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between border-b border-slate-200 pb-5">
+      <div className="studio-hero-bg rounded-3xl p-5 sm:p-6 text-white shadow-lg flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
         <div className="space-y-1.5">
           <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+            <h1 className="font-display text-2xl font-extrabold tracking-tight text-white">
               {quizMeta.title}
             </h1>
             <Badge variant={statusMeta.variant}>{statusMeta.label}</Badge>
@@ -159,18 +164,20 @@ export function HostConsole({
                   : socket.connectionStatus}
             </Badge>
           </div>
-          <p className="text-sm text-slate-600">
-            Host Console · Join code{' '}
-            <span className="font-mono font-semibold text-slate-900 tracking-wider">
-              {quizMeta.joinCode}
-            </span>{' '}
-            · {socket.participantCount} participant{socket.participantCount === 1 ? '' : 's'}
+          <p className="text-sm text-violet-100 flex flex-wrap items-center gap-2">
+            <span>Host Console</span>
+            <span className="rounded-lg bg-amber-400 text-slate-950 font-mono font-extrabold px-2.5 py-0.5 tracking-widest">
+              PIN {quizMeta.joinCode}
+            </span>
+            <span>
+              · {socket.participantCount} participant{socket.participantCount === 1 ? '' : 's'}
+            </span>
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           <Button
-            variant="outline"
+            variant="gold"
             size="sm"
             onClick={() => void copyValue('code', quizMeta.joinCode)}
           >
@@ -368,35 +375,48 @@ export function HostConsole({
                             ? socket.review.correctAnswer.correctOptionIds.includes(opt.id)
                             : false;
 
+                      const barColors = [
+                        'bg-blue-600',
+                        'bg-teal-600',
+                        'bg-amber-500',
+                        'bg-rose-600',
+                      ];
                       return (
                         <div
                           key={opt.id}
                           className={cn(
-                            'rounded-lg border px-3.5 py-2.5 text-sm',
+                            'rounded-xl border-2 px-3.5 py-2.5 text-sm',
                             isCorrectOpt
-                              ? 'border-emerald-300 bg-emerald-50/70'
-                              : 'border-slate-200 bg-white'
+                              ? 'border-emerald-400 bg-emerald-50/80'
+                              : 'border-violet-200 bg-white'
                           )}
                         >
                           <div className="flex items-center justify-between gap-3">
                             <div className="flex items-center gap-2.5 min-w-0">
-                              <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-slate-100 text-xs font-semibold text-slate-700">
+                              <span
+                                className={cn(
+                                  'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-xs font-extrabold text-white',
+                                  barColors[idx % barColors.length]
+                                )}
+                              >
                                 {String.fromCharCode(65 + idx)}
                               </span>
                               <MathText content={opt.textMd} inline />
                             </div>
                             {socket.review ? (
-                              <span className="shrink-0 text-xs font-medium text-slate-700 tabular-nums">
+                              <span className="shrink-0 text-xs font-bold text-slate-700 tabular-nums">
                                 {count} ({pct}%)
                               </span>
                             ) : null}
                           </div>
                           {socket.review ? (
-                            <div className="mt-2 h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
+                            <div className="mt-2 h-2 w-full rounded-full bg-slate-100 overflow-hidden">
                               <div
                                 className={cn(
                                   'h-full rounded-full transition-all duration-300',
-                                  isCorrectOpt ? 'bg-emerald-600' : 'bg-indigo-600'
+                                  isCorrectOpt
+                                    ? 'bg-emerald-500'
+                                    : barColors[idx % barColors.length]
                                 )}
                                 style={{ width: `${pct}%` }}
                               />

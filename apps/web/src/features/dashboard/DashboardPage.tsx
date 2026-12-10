@@ -7,16 +7,21 @@ import {
   BookOpen,
   ClipboardList,
   FileUp,
+  Flame,
+  Gamepad2,
   LogIn,
+  Play,
   Radio,
   Sparkles,
   Ticket,
   Trophy,
+  Zap,
 } from 'lucide-react';
 import { useAuth } from '../auth/AuthContext.js';
 import { MathText } from '../../components/MathText.js';
+import { isStaticDemoMode } from '../../lib/localDemoEngine.js';
+import { gameSounds } from '../../lib/soundFx.js';
 import {
-  Alert,
   Badge,
   Button,
   Card,
@@ -38,55 +43,61 @@ const SAMPLE_MATH_STEM = String.raw`Evaluate the definite integral and identify 
 
 $$\int_{0}^{\pi} \sin(x)\,dx = 2$$
 
-Inline symbolic expressions like $E = mc^2$ and $\nabla \cdot \mathbf{E} = \frac{\rho}{\varepsilon_0}$ render via KaTeX with DOMPurify sanitization.`;
+Inline symbolic expressions like $E = mc^2$ and $\nabla \cdot \mathbf{E} = \frac{\rho}{\varepsilon_0}$ render via KaTeX.`;
 
 const QUICK_WORKFLOWS = [
   {
+    title: 'Host Live Arena',
+    description:
+      'Run synchronized Wayground-style multiplayer game shows with streaks, power timers & podiums.',
+    to: '/live',
+    icon: Radio,
+    accent: 'from-rose-500 to-pink-600 shadow-rose-200',
+    roles: ['creator', 'admin', 'participant'],
+  },
+  {
     title: 'Question Banks',
     description:
-      'Create versioned banks, shared reading stimuli, and search across tags and topics.',
+      'Build versioned STEM banks, reading groups, and instant duplicate checks across 300+ items.',
     to: '/banks',
     icon: BookOpen,
+    accent: 'from-violet-600 to-indigo-600 shadow-violet-200',
     roles: ['creator', 'admin'],
   },
   {
     title: 'Universal Import',
     description:
-      'Extract questions and crop diagrams locally from PDF, DOCX, and scanned images.',
+      'Extract questions and crop diagrams locally from PDF, DOCX, and scanned images via Web Workers.',
     to: '/import',
     icon: FileUp,
+    accent: 'from-teal-500 to-emerald-600 shadow-teal-200',
     roles: ['creator', 'admin'],
   },
   {
     title: 'AI Studio',
     description:
-      'Optional BYOK or local Ollama question generation, quality checks, and explanations.',
+      'Optional Cloud BYOK or browser-direct local Ollama generator, explainer & quality reviewer.',
     to: '/ai',
     icon: Sparkles,
+    accent: 'from-amber-500 to-orange-500 shadow-amber-200',
     roles: ['creator', 'admin'],
   },
   {
     title: 'Quiz Builder',
     description:
-      'Build practice, scheduled, or live quizzes with immutable version snapshots.',
+      'Compose practice, scheduled, or live games with stratified pools and immutable snapshots.',
     to: '/quizzes',
     icon: ClipboardList,
+    accent: 'from-sky-500 to-blue-600 shadow-sky-200',
     roles: ['creator', 'admin'],
-  },
-  {
-    title: 'Live Sessions',
-    description:
-      'Run or join synchronized classroom quizzes backed by WebSocket Hibernation.',
-    to: '/live',
-    icon: Radio,
-    roles: ['creator', 'admin', 'participant'],
   },
   {
     title: 'Analytics & Exports',
     description:
-      'Inspect pool-accurate question telemetry, badges, and Excel/PDF/CSV reports.',
+      'Explore pool-accurate question telemetry, earned badges, and Excel/PDF/CSV reports.',
     to: '/analytics',
     icon: BarChart3,
+    accent: 'from-fuchsia-600 to-purple-600 shadow-fuchsia-200',
     roles: ['creator', 'admin', 'participant'],
   },
 ];
@@ -109,6 +120,7 @@ function quizStatusVariant(status: string) {
 export function DashboardPage(): React.ReactElement {
   const { actor, loading: authLoading } = useAuth();
   const navigate = useNavigate();
+  const demoMode = isStaticDemoMode();
 
   const [joinCodeInput, setJoinCodeInput] = React.useState('');
   const [overview, setOverview] = React.useState<AnalyticsOverviewResponse | null>(null);
@@ -151,6 +163,7 @@ export function DashboardPage(): React.ReactElement {
 
   function handleQuickJoin(event: React.FormEvent) {
     event.preventDefault();
+    gameSounds.click();
     const code = joinCodeInput.trim().toUpperCase();
     if (!code) {
       navigate('/join');
@@ -164,25 +177,29 @@ export function DashboardPage(): React.ReactElement {
     : QUICK_WORKFLOWS;
 
   return (
-    <div className="space-y-6">
-      {/* Header */}
+    <div className="space-y-6 animate-pop-in">
+      {/* Top Bar Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="space-y-1">
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-            Workspace Dashboard
-          </h1>
+          <div className="flex items-center gap-2">
+            <h1 className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900">
+              Dashboard
+            </h1>
+            {demoMode ? (
+              <Badge variant="warning">Interactive Demo</Badge>
+            ) : null}
+          </div>
           <p className="text-sm text-slate-600">
-            Manage question banks, publish assessments, monitor analytics, or join a
-            live session.
+            Host high-energy quiz games, build versioned STEM banks, or jump straight in with a PIN.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
           <ReportAbuseButton buttonLabel="Report Quiz / Bank" />
           <Link to="/join">
-            <Button variant="outline">
-              <Ticket className="h-4 w-4 text-indigo-600" aria-hidden="true" />
-              Join with Code
+            <Button variant="gold">
+              <Ticket className="h-4 w-4" aria-hidden="true" />
+              Enter Game PIN
             </Button>
           </Link>
           {!authLoading && !actor ? (
@@ -196,137 +213,170 @@ export function DashboardPage(): React.ReactElement {
         </div>
       </div>
 
-      {/* Inline Join-by-Code + Landing CTA */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        <Card className="lg:col-span-2 bg-gradient-to-br from-slate-900 via-slate-900 to-indigo-950 text-white border-slate-800">
-          <CardHeader>
+      {/* Wayground-Inspired Hero Launchpad + Quick PIN Entry */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+        <div className="lg:col-span-2 studio-hero-bg rounded-3xl p-6 sm:p-7 text-white shadow-[0_14px_38px_-12px_rgba(46,16,101,0.5)] relative overflow-hidden flex flex-col justify-between gap-5">
+          <div className="relative z-10 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <Badge variant="indigo" className="bg-indigo-500/20 text-indigo-200 border-indigo-400/30">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-white/15 backdrop-blur-xs border border-white/20 px-3 py-1 text-xs font-semibold text-amber-200">
+                <Zap className="h-3.5 w-3.5 text-amber-300" />
                 {actor
                   ? actor.isGuest
-                    ? 'Active Guest Session'
-                    : `Signed in · ${actor.role}`
-                  : 'Zero-Cost Assessment Engine'}
-              </Badge>
-              {actor ? (
-                <span className="text-xs text-slate-300">
-                  {actor.name}
-                  {actor.email ? ` (${actor.email})` : ''}
+                    ? `Player Mode · ${actor.name}`
+                    : `${actor.role.toUpperCase()} STUDIO · ${actor.name}`
+                  : 'ARCADE QUIZ & EXAM PLATFORM'}
+              </span>
+              {demoMode ? (
+                <span className="text-[11px] font-medium text-violet-200 bg-black/25 px-2.5 py-1 rounded-full">
+                  GitHub Pages Static Mode
                 </span>
               ) : null}
             </div>
-            <CardTitle className="text-xl text-white pt-1">
+
+            <h2 className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight text-white">
               {actor
-                ? `Welcome back, ${actor.name}`
-                : 'Build, Import, and Host Live & Scheduled Quizzes'}
-            </CardTitle>
-            <CardDescription className="text-slate-300">
+                ? `Ready to launch, ${actor.name}?`
+                : 'Turn Any Paper or Topic Into a Live Game Show'}
+            </h2>
+            <p className="text-sm text-violet-100/90 max-w-xl leading-relaxed">
               {actor?.isGuest
-                ? 'Your guest token is scoped to your active quiz. Resume your session or enter a new code.'
-                : actor
-                  ? 'Jump back into recent assessments, inspect live analytics, or create a new question bank.'
-                  : 'Create versioned STEM banks, extract questions from PDF/DOCX/images, or join any quiz immediately as a guest.'}
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="flex flex-wrap items-center gap-2.5">
+                ? 'Your scoped guest ticket is ready. Jump back into your live game or timed assessment.'
+                : 'Import PDFs, DOCX, or scanned tests in your browser, craft optional AI questions, and host synchronized multiplayer quizzes.'}
+            </p>
+          </div>
+
+          <div className="relative z-10 flex flex-wrap items-center gap-3">
             {!authLoading && !actor ? (
               <>
                 <Link to="/login">
-                  <Button variant="primary">
-                    <LogIn className="h-4 w-4" aria-hidden="true" />
-                    Sign In / Get Started
+                  <Button variant="gold" size="lg">
+                    <LogIn className="h-4 w-4" />
+                    Sign In / Host Game
                   </Button>
                 </Link>
                 <Link to="/join">
-                  <Button
-                    variant="outline"
-                    className="border-slate-600 bg-slate-800/70 text-white hover:bg-slate-800"
-                  >
-                    Enter Quiz as Guest
+                  <Button variant="arcade" size="lg">
+                    <Gamepad2 className="h-4 w-4" />
+                    Play with PIN
                   </Button>
                 </Link>
               </>
             ) : actor?.isGuest && actor.scopedQuizId ? (
               <>
                 <Link to={`/attempt/${encodeURIComponent(actor.scopedQuizId)}`}>
-                  <Button variant="primary">
-                    Resume Quiz Attempt
-                    <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                  <Button variant="gold" size="lg">
+                    <Play className="h-4 w-4" />
+                    Resume Assessment
                   </Button>
                 </Link>
                 <Link to="/live">
-                  <Button
-                    variant="outline"
-                    className="border-slate-600 bg-slate-800/70 text-white hover:bg-slate-800"
-                  >
-                    Open Live Room
+                  <Button variant="arcade" size="lg">
+                    Open Live Arena
                   </Button>
                 </Link>
               </>
             ) : isCreatorOrAdmin ? (
               <>
-                <Link to="/quizzes">
-                  <Button variant="primary">
-                    <ClipboardList className="h-4 w-4" aria-hidden="true" />
-                    Create / Manage Quizzes
+                <Link to={demoMode ? '/live?code=SPACE24' : '/live'}>
+                  <Button variant="gold" size="lg">
+                    <Radio className="h-4 w-4" />
+                    {demoMode ? 'Host Demo Game (SPACE24)' : 'Host Live Game'}
                   </Button>
                 </Link>
-                <Link to="/banks">
+                <Link to="/quizzes">
+                  <Button variant="arcade" size="lg">
+                    <ClipboardList className="h-4 w-4" />
+                    Quiz Builder
+                  </Button>
+                </Link>
+                <Link to="/import">
                   <Button
                     variant="outline"
-                    className="border-slate-600 bg-slate-800/70 text-white hover:bg-slate-800"
+                    size="lg"
+                    className="border-white/30 bg-white/10 text-white hover:bg-white/20 shadow-none"
                   >
-                    Open Question Banks
+                    <FileUp className="h-4 w-4" />
+                    Import PDF / DOCX
                   </Button>
                 </Link>
               </>
             ) : (
               <>
-                <Link to="/analytics?tab=student">
-                  <Button variant="primary">
-                    <BarChart3 className="h-4 w-4" aria-hidden="true" />
-                    View My Progress &amp; Badges
+                <Link to="/join">
+                  <Button variant="gold" size="lg">
+                    <Gamepad2 className="h-4 w-4" />
+                    Join Live Game
                   </Button>
                 </Link>
-                <Link to="/live">
-                  <Button
-                    variant="outline"
-                    className="border-slate-600 bg-slate-800/70 text-white hover:bg-slate-800"
-                  >
-                    Join Live Room
+                <Link to="/analytics?tab=student">
+                  <Button variant="arcade" size="lg">
+                    <Trophy className="h-4 w-4" />
+                    My Progress &amp; Badges
                   </Button>
                 </Link>
               </>
             )}
-          </CardContent>
-        </Card>
+          </div>
+        </div>
 
-        {/* Quick Join-by-Code Card */}
-        <Card>
+        {/* Arcade PIN Quick-Join Card */}
+        <Card className="border-2 border-violet-200 bg-white shadow-[0_8px_28px_-8px_rgba(109,40,217,0.18)] flex flex-col justify-between">
           <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <Ticket className="h-4 w-4 text-indigo-600" aria-hidden="true" />
-              Join by Code
-            </CardTitle>
+            <div className="flex items-center justify-between">
+              <CardTitle className="flex items-center gap-2 text-lg">
+                <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-amber-100 text-amber-700">
+                  <Ticket className="h-4 w-4" aria-hidden="true" />
+                </div>
+                Join a Game
+              </CardTitle>
+              <Badge variant="indigo">No signup needed</Badge>
+            </div>
             <CardDescription>
-              Have an instructor join code? Jump straight into the session.
+              Enter the room PIN shared by your host to enter immediately.
             </CardDescription>
           </CardHeader>
-          <CardContent>
+          <CardContent className="space-y-3">
             <form onSubmit={handleQuickJoin} className="space-y-3">
               <Input
                 aria-label="Quiz join code"
                 maxLength={12}
                 value={joinCodeInput}
                 onChange={(e) => setJoinCodeInput(e.target.value.toUpperCase())}
-                placeholder="e.g. MATH101"
-                className="font-mono uppercase tracking-wider"
+                placeholder="ENTER GAME PIN"
+                className="h-12 text-center text-lg font-extrabold font-mono uppercase tracking-[0.2em] border-2 border-violet-200 bg-violet-50/40 focus:border-violet-600"
               />
-              <Button type="submit" variant="secondary" className="w-full">
-                Continue to Session
+              <Button type="submit" variant="primary" size="lg" className="w-full">
+                Enter Arena
                 <ArrowRight className="h-4 w-4" aria-hidden="true" />
               </Button>
             </form>
+
+            {demoMode ? (
+              <div className="pt-1 space-y-1.5">
+                <p className="text-[11px] font-semibold text-slate-500 uppercase tracking-wide">
+                  Instant Demo PINs
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    { code: 'SPACE24', label: 'SPACE24 · Live' },
+                    { code: 'CALC101', label: 'CALC101 · Practice' },
+                    { code: 'EXAM99', label: 'EXAM99 · Exam' },
+                  ].map((item) => (
+                    <button
+                      key={item.code}
+                      type="button"
+                      onClick={() => {
+                        gameSounds.click();
+                        navigate(`/join?code=${item.code}`);
+                      }}
+                      className="rounded-lg border border-violet-200 bg-violet-50 px-2.5 py-1 text-[11px] font-bold text-violet-800 hover:bg-violet-100 cursor-pointer transition-colors"
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : null}
           </CardContent>
         </Card>
       </div>
@@ -335,48 +385,47 @@ export function DashboardPage(): React.ReactElement {
       {isAuthenticatedUser ? (
         dataLoading ? (
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-            <Skeleton className="h-24 rounded-xl" />
-            <Skeleton className="h-24 rounded-xl" />
-            <Skeleton className="h-24 rounded-xl" />
-            <Skeleton className="h-24 rounded-xl" />
+            <Skeleton className="h-24 rounded-2xl" />
+            <Skeleton className="h-24 rounded-2xl" />
+            <Skeleton className="h-24 rounded-2xl" />
+            <Skeleton className="h-24 rounded-2xl" />
           </div>
         ) : (
           <div className="space-y-6">
-            {/* Creator Metrics Row */}
             {isCreatorOrAdmin && overview ? (
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-                <Card>
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+                <Card className="border-l-4 border-l-violet-600">
                   <CardContent className="pt-4 pb-4">
-                    <p className="text-xs font-medium text-slate-500">
+                    <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide">
                       Question Banks
                     </p>
-                    <p className="mt-1 text-2xl font-bold tabular-nums text-slate-900">
+                    <p className="mt-1 font-display text-2xl font-extrabold tabular-nums text-slate-900">
                       {overview.metrics.totalBanks}
                     </p>
                     <p className="text-xs text-slate-500 mt-0.5">
-                      {overview.metrics.totalQuestions} active items
+                      {overview.metrics.totalQuestions} active questions
                     </p>
                   </CardContent>
                 </Card>
-                <Card>
+                <Card className="border-l-4 border-l-teal-500">
                   <CardContent className="pt-4 pb-4">
-                    <p className="text-xs font-medium text-slate-500">
+                    <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide">
                       Total Quizzes
                     </p>
-                    <p className="mt-1 text-2xl font-bold tabular-nums text-slate-900">
+                    <p className="mt-1 font-display text-2xl font-extrabold tabular-nums text-slate-900">
                       {overview.metrics.totalQuizzes}
                     </p>
                     <p className="text-xs text-slate-500 mt-0.5">
-                      {overview.metrics.activeQuizzes} published or active
+                      {overview.metrics.activeQuizzes} ready to play
                     </p>
                   </CardContent>
                 </Card>
-                <Card>
+                <Card className="border-l-4 border-l-amber-500">
                   <CardContent className="pt-4 pb-4">
-                    <p className="text-xs font-medium text-slate-500">
-                      Participant Attempts
+                    <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide">
+                      Player Attempts
                     </p>
-                    <p className="mt-1 text-2xl font-bold tabular-nums text-slate-900">
+                    <p className="mt-1 font-display text-2xl font-extrabold tabular-nums text-slate-900">
                       {overview.metrics.completedAttemptsReceived}
                     </p>
                     <p className="text-xs text-slate-500 mt-0.5">
@@ -384,17 +433,17 @@ export function DashboardPage(): React.ReactElement {
                     </p>
                   </CardContent>
                 </Card>
-                <Card>
+                <Card className="border-l-4 border-l-rose-500">
                   <CardContent className="pt-4 pb-4">
-                    <p className="text-xs font-medium text-slate-500">
+                    <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide">
                       Cohort Average
                     </p>
-                    <p className="mt-1 text-2xl font-bold tabular-nums text-indigo-700">
+                    <p className="mt-1 font-display text-2xl font-extrabold tabular-nums text-violet-700">
                       {overview.metrics.averageScorePct}%
                     </p>
                     <Link
                       to="/analytics"
-                      className="inline-flex items-center gap-1 text-xs font-medium text-indigo-700 hover:underline mt-0.5"
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-violet-700 hover:underline mt-0.5"
                     >
                       Open Analytics
                       <ArrowRight className="h-3 w-3" aria-hidden="true" />
@@ -404,15 +453,12 @@ export function DashboardPage(): React.ReactElement {
               </div>
             ) : null}
 
-            {/* Student Metrics Row (for participants or creators who also practice) */}
             {studentMe && (!isCreatorOrAdmin || studentMe.summary.totalAttempts > 0) ? (
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
                 <Card>
                   <CardContent className="pt-4 pb-4">
-                    <p className="text-xs font-medium text-slate-500">
-                      My Completed Quizzes
-                    </p>
-                    <p className="mt-1 text-2xl font-bold tabular-nums text-slate-900">
+                    <p className="text-xs font-semibold text-slate-500">Completed Runs</p>
+                    <p className="mt-1 font-display text-2xl font-extrabold tabular-nums text-slate-900">
                       {studentMe.summary.completedAttempts}
                     </p>
                     <p className="text-xs text-slate-500 mt-0.5">
@@ -422,24 +468,20 @@ export function DashboardPage(): React.ReactElement {
                 </Card>
                 <Card>
                   <CardContent className="pt-4 pb-4">
-                    <p className="text-xs font-medium text-slate-500">
-                      My Average Score
-                    </p>
-                    <p className="mt-1 text-2xl font-bold tabular-nums text-indigo-700">
+                    <p className="text-xs font-semibold text-slate-500">Average Score</p>
+                    <p className="mt-1 font-display text-2xl font-extrabold tabular-nums text-violet-700">
                       {studentMe.summary.averageScorePct}%
                     </p>
                     <p className="text-xs text-slate-500 mt-0.5">
-                      {Math.round(studentMe.summary.overallAccuracyRate * 100)}%
-                      item accuracy
+                      {Math.round(studentMe.summary.overallAccuracyRate * 100)}% item accuracy
                     </p>
                   </CardContent>
                 </Card>
                 <Card>
                   <CardContent className="pt-4 pb-4">
-                    <p className="text-xs font-medium text-slate-500">
-                      Personal Best
-                    </p>
-                    <p className="mt-1 text-2xl font-bold tabular-nums text-emerald-700">
+                    <p className="text-xs font-semibold text-slate-500">Personal Best</p>
+                    <p className="mt-1 font-display text-2xl font-extrabold tabular-nums text-emerald-600 flex items-center gap-1.5">
+                      <Flame className="h-5 w-5 text-orange-500" aria-hidden="true" />
                       {studentMe.personalBests.highestScorePct}%
                     </p>
                     <p className="text-xs text-slate-500 mt-0.5 truncate">
@@ -449,16 +491,14 @@ export function DashboardPage(): React.ReactElement {
                 </Card>
                 <Card>
                   <CardContent className="pt-4 pb-4">
-                    <p className="text-xs font-medium text-slate-500">
-                      Earned Badges
-                    </p>
-                    <p className="mt-1 text-2xl font-bold tabular-nums text-slate-900 flex items-center gap-1.5">
+                    <p className="text-xs font-semibold text-slate-500">Trophy Badges</p>
+                    <p className="mt-1 font-display text-2xl font-extrabold tabular-nums text-slate-900 flex items-center gap-1.5">
                       <Trophy className="h-5 w-5 text-amber-500" aria-hidden="true" />
                       {studentMe.badges.length}
                     </p>
                     <Link
                       to="/analytics?tab=student"
-                      className="inline-flex items-center gap-1 text-xs font-medium text-indigo-700 hover:underline mt-0.5"
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-violet-700 hover:underline mt-0.5"
                     >
                       View Badges
                       <ArrowRight className="h-3 w-3" aria-hidden="true" />
@@ -474,14 +514,14 @@ export function DashboardPage(): React.ReactElement {
                 <Card>
                   <CardHeader className="flex-row items-center justify-between space-y-0">
                     <div>
-                      <CardTitle>Recent Quizzes</CardTitle>
+                      <CardTitle>Ready-to-Launch Quizzes</CardTitle>
                       <CardDescription>
-                        Your latest assessments and participation stats.
+                        Host a live room or jump into practice/exam testing.
                       </CardDescription>
                     </div>
                     <Link
                       to="/quizzes"
-                      className="text-xs font-medium text-indigo-700 hover:underline"
+                      className="text-xs font-semibold text-violet-700 hover:underline"
                     >
                       Manage all
                     </Link>
@@ -497,17 +537,17 @@ export function DashboardPage(): React.ReactElement {
                         </Link>
                       </div>
                     ) : (
-                      <div className="divide-y divide-slate-100">
+                      <div className="divide-y divide-violet-100">
                         {overview.recentQuizzes.slice(0, 5).map((q) => (
                           <div
                             key={q.id}
-                            className="py-2.5 flex flex-wrap items-center justify-between gap-2"
+                            className="py-3 flex flex-wrap items-center justify-between gap-2"
                           >
                             <div className="min-w-0">
-                              <p className="text-sm font-medium text-slate-900 truncate">
+                              <p className="text-sm font-bold text-slate-900 truncate">
                                 {q.title}
                               </p>
-                              <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
+                              <div className="flex flex-wrap items-center gap-1.5 mt-1">
                                 <Badge
                                   variant={quizStatusVariant(q.status)}
                                   className="text-[10px] capitalize"
@@ -526,22 +566,32 @@ export function DashboardPage(): React.ReactElement {
                               </div>
                             </div>
                             <div className="flex items-center gap-1.5">
-                              <Link
-                                to={`/analytics?quizId=${encodeURIComponent(q.id)}`}
-                              >
-                                <Button size="sm" variant="ghost">
-                                  Analytics
-                                </Button>
-                              </Link>
                               {q.mode === 'live' ? (
                                 <Link
                                   to={`/live?code=${encodeURIComponent(q.joinCode)}`}
                                 >
-                                  <Button size="sm" variant="outline">
-                                    Host
+                                  <Button size="sm" variant="gold">
+                                    <Radio className="h-3.5 w-3.5" />
+                                    Host Live
                                   </Button>
                                 </Link>
-                              ) : null}
+                              ) : (
+                                <Link
+                                  to={`/attempt/${encodeURIComponent(q.id)}`}
+                                >
+                                  <Button size="sm" variant="arcade">
+                                    <Play className="h-3.5 w-3.5" />
+                                    Play
+                                  </Button>
+                                </Link>
+                              )}
+                              <Link
+                                to={`/analytics?quizId=${encodeURIComponent(q.id)}`}
+                              >
+                                <Button size="sm" variant="ghost">
+                                  Stats
+                                </Button>
+                              </Link>
                             </div>
                           </div>
                         ))}
@@ -553,14 +603,14 @@ export function DashboardPage(): React.ReactElement {
                 <Card>
                   <CardHeader className="flex-row items-center justify-between space-y-0">
                     <div>
-                      <CardTitle>Recent Question Banks</CardTitle>
+                      <CardTitle>Question Repositories</CardTitle>
                       <CardDescription>
-                        Versioned repositories ready for quiz snapshots.
+                        Versioned banks ready for immutable quiz snapshots.
                       </CardDescription>
                     </div>
                     <Link
                       to="/banks"
-                      className="text-xs font-medium text-indigo-700 hover:underline"
+                      className="text-xs font-semibold text-violet-700 hover:underline"
                     >
                       Open banks
                     </Link>
@@ -583,17 +633,17 @@ export function DashboardPage(): React.ReactElement {
                         </div>
                       </div>
                     ) : (
-                      <div className="divide-y divide-slate-100">
+                      <div className="divide-y divide-violet-100">
                         {overview.recentBanks.slice(0, 5).map((b) => (
                           <div
                             key={b.id}
-                            className="py-2.5 flex items-center justify-between gap-2"
+                            className="py-3 flex items-center justify-between gap-2"
                           >
                             <div className="min-w-0">
-                              <p className="text-sm font-medium text-slate-900 truncate">
+                              <p className="text-sm font-bold text-slate-900 truncate">
                                 {b.title}
                               </p>
-                              <div className="flex items-center gap-1.5 mt-0.5">
+                              <div className="flex items-center gap-1.5 mt-1">
                                 {b.subject ? (
                                   <Badge variant="outline" className="text-[10px]">
                                     {b.subject}
@@ -612,7 +662,7 @@ export function DashboardPage(): React.ReactElement {
                               </div>
                             </div>
                             <Link to="/banks">
-                              <Button size="sm" variant="ghost">
+                              <Button size="sm" variant="outline">
                                 Browse
                               </Button>
                             </Link>
@@ -625,74 +675,33 @@ export function DashboardPage(): React.ReactElement {
               </div>
             ) : null}
 
-            {/* Recent Attempts & Badges Card */}
-            {studentMe && (studentMe.history.length > 0 || studentMe.badges.length > 0) ? (
+            {/* Recent Earned Badges */}
+            {studentMe && studentMe.badges.length > 0 ? (
               <Card>
                 <CardHeader className="flex-row items-center justify-between space-y-0">
                   <div>
-                    <CardTitle>Recent Quiz Attempts &amp; Badges</CardTitle>
+                    <CardTitle className="flex items-center gap-2">
+                      <Award className="h-4 w-4 text-amber-500" aria-hidden="true" />
+                      Earned Badges &amp; Milestones
+                    </CardTitle>
                     <CardDescription>
-                      Your latest submissions and unlocked achievements.
+                      Unlocked through deterministic grading and live streak runs.
                     </CardDescription>
                   </div>
                   <Link
                     to="/analytics?tab=student"
-                    className="text-xs font-medium text-indigo-700 hover:underline"
+                    className="text-xs font-semibold text-violet-700 hover:underline"
                   >
-                    Full history
+                    See all badges
                   </Link>
                 </CardHeader>
-                <CardContent className="space-y-4">
-                  {studentMe.badges.length > 0 ? (
-                    <div className="flex flex-wrap gap-2">
-                      {studentMe.badges.map((badge) => (
-                        <Badge key={badge.id} variant="indigo" className="py-1 px-2.5">
-                          <Award className="h-3 w-3" aria-hidden="true" />
-                          {badge.title}
-                        </Badge>
-                      ))}
-                    </div>
-                  ) : null}
-
-                  {studentMe.history.length > 0 ? (
-                    <div className="divide-y divide-slate-100">
-                      {studentMe.history.slice(0, 5).map((item) => (
-                        <div
-                          key={item.attemptId}
-                          className="py-2.5 flex flex-wrap items-center justify-between gap-2"
-                        >
-                          <div>
-                            <p className="text-sm font-medium text-slate-900">
-                              {item.quizTitle}
-                            </p>
-                            <p className="text-xs text-slate-500">
-                              <span className="font-mono">{item.joinCode}</span> ·{' '}
-                              <span className="capitalize">{item.mode}</span> ·{' '}
-                              {item.status.replace('_', ' ')}
-                            </p>
-                          </div>
-                          <div className="flex items-center gap-2">
-                            {item.score !== null ? (
-                              <Badge variant="success" className="tabular-nums">
-                                {item.score}/{item.maxScore ?? '—'}
-                                {item.percentage !== null
-                                  ? ` (${item.percentage}%)`
-                                  : ''}
-                              </Badge>
-                            ) : (
-                              <Badge variant="outline">In progress</Badge>
-                            )}
-                            <Link
-                              to={`/attempt/${encodeURIComponent(item.quizId)}`}
-                              className="text-xs font-medium text-indigo-700 hover:underline"
-                            >
-                              Open
-                            </Link>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  ) : null}
+                <CardContent className="flex flex-wrap gap-2">
+                  {studentMe.badges.map((badge) => (
+                    <Badge key={badge.id} variant="indigo" className="py-1.5 px-3 text-xs">
+                      <Trophy className="h-3.5 w-3.5 text-amber-500" aria-hidden="true" />
+                      {badge.title}
+                    </Badge>
+                  ))}
                 </CardContent>
               </Card>
             ) : null}
@@ -700,59 +709,55 @@ export function DashboardPage(): React.ReactElement {
         )
       ) : null}
 
-      {!authLoading && !actor ? (
-        <Alert variant="info" title="Sign in or join as a guest">
-          You are browsing in anonymous preview mode. Use{' '}
-          <Link to="/login" className="font-medium underline">
-            Account Sign-In
-          </Link>{' '}
-          (local dev login, magic link, or OAuth) to create banks and quizzes, or
-          enter a quiz code above to participate immediately.
-        </Alert>
-      ) : null}
+      {/* Core Platform Modes Grid */}
+      <section aria-label="Platform capabilities" className="space-y-3">
+        <div className="flex items-center justify-between">
+          <h2 className="font-display text-lg font-extrabold text-slate-900">
+            Studio Modes &amp; Tools
+          </h2>
+          <Badge variant="outline">Free-First Open Source</Badge>
+        </div>
 
-      {/* Quick Workflows */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-        {visibleWorkflows.map((item) => {
-          const Icon = item.icon;
-          return (
-            <Card key={item.to} className="flex flex-col justify-between">
-              <CardHeader>
-                <div className="flex items-center gap-2.5">
-                  <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-100 text-slate-800">
-                    <Icon className="h-4 w-4" aria-hidden="true" />
-                  </div>
-                  <CardTitle>{item.title}</CardTitle>
-                </div>
-                <CardDescription className="pt-1">
-                  {item.description}
-                </CardDescription>
-              </CardHeader>
-              <CardContent>
-                <Link
-                  to={item.to}
-                  className="inline-flex items-center gap-1.5 text-sm font-medium text-indigo-700 hover:text-indigo-900"
-                >
-                  Open {item.title}
-                  <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-                </Link>
-              </CardContent>
-            </Card>
-          );
-        })}
-      </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          {visibleWorkflows.map((item) => {
+            const Icon = item.icon;
+            return (
+              <Link key={item.to} to={item.to} className="group block">
+                <Card className="h-full transition-all duration-150 group-hover:-translate-y-1 group-hover:border-violet-400 group-hover:shadow-[0_12px_28px_-10px_rgba(109,40,217,0.22)]">
+                  <CardHeader>
+                    <div className="flex items-center justify-between">
+                      <div
+                        className={`flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br ${item.accent} text-white shadow-md`}
+                      >
+                        <Icon className="h-5 w-5" aria-hidden="true" />
+                      </div>
+                      <ArrowRight
+                        className="h-4 w-4 text-slate-400 transition-transform group-hover:translate-x-1 group-hover:text-violet-600"
+                        aria-hidden="true"
+                      />
+                    </div>
+                    <CardTitle className="pt-2 text-base font-bold group-hover:text-violet-800">
+                      {item.title}
+                    </CardTitle>
+                    <CardDescription>{item.description}</CardDescription>
+                  </CardHeader>
+                </Card>
+              </Link>
+            );
+          })}
+        </div>
+      </section>
 
-      {/* STEM Preview */}
+      {/* Rich KaTeX Preview */}
       <Card>
         <CardHeader>
-          <CardTitle>STEM &amp; Markdown Rendering Preview</CardTitle>
+          <CardTitle className="text-base">Built-In STEM &amp; LaTeX Math Rendering</CardTitle>
           <CardDescription>
-            Verified KaTeX + DOMPurify pipeline for stems, shared stimuli, and
-            answer explanations.
+            Equations, formulas, and code blocks render cleanly across game tiles, bank editors, and exam reviews.
           </CardDescription>
         </CardHeader>
         <CardContent>
-          <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-4">
+          <div className="rounded-xl border border-violet-200 bg-violet-50/40 p-4 text-sm">
             <MathText content={SAMPLE_MATH_STEM} />
           </div>
         </CardContent>

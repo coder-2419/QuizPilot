@@ -1,4 +1,11 @@
 import type { SessionActor, User, UserRole } from '@quizpilot/shared';
+import {
+  DemoApiHttpError,
+  getConfiguredApiBase,
+  handleDemoApiRequest,
+  isStaticDemoMode,
+  markStaticDemoDetected,
+} from './localDemoEngine.js';
 
 export interface AuthProvidersStatus {
   github: boolean;
@@ -45,25 +52,55 @@ export class ApiError extends Error {
   }
 }
 
-const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/+$/, '');
+function invokeDemo<T>(path: string, init: RequestInit): Promise<T> {
+  return handleDemoApiRequest<T>(path, init).catch((err) => {
+    if (err instanceof DemoApiHttpError) {
+      throw new ApiError(err.status, err.code, err.message);
+    }
+    throw err;
+  });
+}
 
 export async function apiRequest<T>(
   path: string,
   init: RequestInit = {}
 ): Promise<T> {
+  if (isStaticDemoMode()) {
+    return invokeDemo<T>(path, init);
+  }
+
+  const apiBase = getConfiguredApiBase();
   const headers = new Headers(init.headers);
   if (init.body && !headers.has('Content-Type') && !(init.body instanceof FormData)) {
     headers.set('Content-Type', 'application/json');
   }
 
-  const response = await fetch(`${API_BASE}${path}`, {
-    ...init,
-    credentials: 'include',
-    headers,
-  });
+  let response: Response;
+  try {
+    response = await fetch(`${apiBase}${path}`, {
+      ...init,
+      credentials: 'include',
+      headers,
+    });
+  } catch (err) {
+    // If deployed as a static host with no configured API base, gracefully drop into Static Demo Mode.
+    if (!apiBase && typeof window !== 'undefined' && path === '/api/auth/me') {
+      markStaticDemoDetected();
+      return invokeDemo<T>(path, init);
+    }
+    throw err;
+  }
 
   const contentType = response.headers.get('content-type') ?? '';
   const isJson = contentType.includes('application/json');
+  const isBackendResponse = Boolean(response.headers.get('x-request-id')) || isJson;
+
+  // Static hosts (e.g. GitHub Pages custom domain) return HTML 404 without X-Request-Id or JSON.
+  if (!apiBase && !response.ok && !isBackendResponse) {
+    markStaticDemoDetected();
+    return invokeDemo<T>(path, init);
+  }
+
   const payload = isJson ? ((await response.json()) as Record<string, unknown>) : null;
 
   if (!response.ok) {

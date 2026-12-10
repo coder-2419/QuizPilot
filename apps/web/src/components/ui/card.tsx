@@ -8,7 +8,7 @@ export function Card({
   return (
     <div
       className={cn(
-        'rounded-xl border border-slate-200 bg-white text-slate-900',
+        'rounded-2xl border border-violet-200/80 bg-white text-slate-900 shadow-[0_4px_20px_-6px_rgba(46,16,101,0.08)]',
         className
       )}
       {...props}
@@ -35,7 +35,7 @@ export function CardTitle({
   return (
     <h2
       className={cn(
-        'text-base font-semibold tracking-tight text-slate-900',
+        'text-base font-bold tracking-tight text-slate-900',
         className
       )}
       {...props}
@@ -69,7 +69,7 @@ export function CardFooter({
   return (
     <div
       className={cn(
-        'flex items-center justify-between gap-3 border-t border-slate-100 px-5 py-3.5',
+        'flex items-center justify-between gap-3 border-t border-violet-100 px-5 py-3.5',
         className
       )}
       {...props}

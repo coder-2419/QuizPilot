@@ -6,6 +6,11 @@ import type {
   SubmittedAnswerValue,
 } from '@quizpilot/shared';
 import { ApiError } from '../../lib/api.js';
+import {
+  getDemoQuizSnapshotsByCode,
+  isStaticDemoMode,
+  recordDemoLiveAttempts,
+} from '../../lib/localDemoEngine.js';
 import { buildLiveWebSocketUrl, liveApi } from './api.js';
 
 export type LiveConnectionStatus =
@@ -123,6 +128,7 @@ export function useLiveSocket(options: UseLiveSocketOptions): UseLiveSocketResul
     idempotencyKey: string;
   } | null>(null);
   const connectFnRef = React.useRef<(() => void) | null>(null);
+  const demoCommandHandlerRef = React.useRef<((msg: LiveClientMessage) => boolean) | null>(null);
 
   React.useEffect(() => {
     activeNameRef.current = displayName;
@@ -140,6 +146,9 @@ export function useLiveSocket(options: UseLiveSocketOptions): UseLiveSocketResul
   }, []);
 
   const sendRaw = React.useCallback((msg: LiveClientMessage): boolean => {
+    if (isStaticDemoMode() && demoCommandHandlerRef.current) {
+      return demoCommandHandlerRef.current(msg);
+    }
     const ws = wsRef.current;
     if (!ws || ws.readyState !== WebSocket.OPEN) {
       return false;
@@ -152,6 +161,315 @@ export function useLiveSocket(options: UseLiveSocketOptions): UseLiveSocketResul
     if (!enabled || !joinCode.trim()) {
       setConnectionStatus('idle');
       return;
+    }
+
+    // Interactive Client-Side Live Game Simulator for GitHub Pages / Static Demo Mode
+    if (isStaticDemoMode()) {
+      const { quiz, snapshots, actor } = getDemoQuizSnapshotsByCode(joinCode);
+      if (!quiz || snapshots.length === 0) {
+        setConnectionStatus('disconnected');
+        setErrorCode('QUIZ_NOT_FOUND');
+        setErrorMessage(`No live demo quiz found for code ${joinCode}.`);
+        return;
+      }
+
+      const isHost = Boolean(actor && !actor.isGuest && actor.role !== 'participant');
+      const selfId = actor?.userId ?? actor?.guestId ?? 'demo_self';
+      const botProfiles = [
+        { participantId: 'bot_ada', displayName: 'Ada Lovelace', skill: 0.88 },
+        { participantId: 'bot_euler', displayName: 'Leonhard Euler', skill: 0.82 },
+        { participantId: 'bot_turing', displayName: 'Alan Turing', skill: 0.76 },
+        { participantId: 'bot_noether', displayName: 'Emmy Noether', skill: 0.7 },
+        { participantId: 'bot_gauss', displayName: 'Carl Gauss', skill: 0.64 },
+      ];
+
+      let status: 'lobby' | 'question_active' | 'paused' | 'question_review' | 'ended' = 'lobby';
+      let currentIdx = -1;
+      let phaseDeadlineMs: number | null = null;
+      let pausedRemainingMsLocal: number | null = null;
+      const questionDurationMs = Math.max(10, quiz.durationSec ?? 25) * 1000;
+      const scores = new Map<string, { displayName: string; score: number; correctCount: number; totalTimeMs: number }>();
+
+      if (!isHost) {
+        scores.set(selfId, {
+          displayName: activeNameRef.current.trim() || actor?.name || 'Player',
+          score: 0,
+          correctCount: 0,
+          totalTimeMs: 0,
+        });
+      }
+      for (const bot of botProfiles) {
+        scores.set(bot.participantId, {
+          displayName: bot.displayName,
+          score: 0,
+          correctCount: 0,
+          totalTimeMs: 0,
+        });
+      }
+
+      const buildLeaderboard = (): LeaderboardEntry[] => {
+        const sorted = Array.from(scores.entries()).sort((a, b) => {
+          if (b[1].score !== a[1].score) return b[1].score - a[1].score;
+          return a[1].totalTimeMs - b[1].totalTimeMs;
+        });
+        return sorted.map(([participantId, s], idx) => ({
+          rank: idx + 1,
+          participantId,
+          displayName: s.displayName,
+          score: s.score,
+          correctCount: s.correctCount,
+          totalTimeMs: s.totalTimeMs,
+        }));
+      };
+
+      const syncStandings = () => {
+        const lb = buildLeaderboard();
+        setLeaderboard(lb);
+        const selfEntry = lb.find((e) => e.participantId === selfId) ?? null;
+        setSelfRank(selfEntry?.rank ?? null);
+        setSelfScore(selfEntry?.score ?? null);
+        return lb;
+      };
+
+      const pushQuestion = (idx: number) => {
+        const snap = snapshots[idx]!;
+        currentIdx = idx;
+        status = 'question_active';
+        phaseDeadlineMs = Date.now() + questionDurationMs;
+        pausedRemainingMsLocal = null;
+        setPausedRemainingMs(null);
+        setReview(null);
+        setSubmission(null);
+        setCurrentQuestion({
+          type: 'question_push',
+          currentIndex: idx,
+          totalQuestions: snapshots.length,
+          question: {
+            questionVersionId: snap.questionVersionId,
+            orderIndex: idx,
+            type: snap.snapshot.type,
+            stemMd: snap.snapshot.stemMd,
+            stimulusMd: null,
+            mediaAssetKey: null,
+            cropAssetKey: snap.snapshot.cropAssetKey,
+            options: snap.snapshot.options,
+            marks: snap.marksOverride ?? snap.snapshot.marks,
+            negativeMarks: snap.negativeMarksOverride ?? snap.snapshot.negativeMarks,
+          },
+          phaseDeadlineMs,
+          serverNowMs: Date.now(),
+        });
+        setRoomState({
+          type: 'room_state',
+          quizId: quiz.id,
+          status: 'question_active',
+          currentIndex: idx,
+          totalQuestions: snapshots.length,
+          phaseDeadlineMs,
+          pausedRemainingMs: null,
+          serverNowMs: Date.now(),
+          participantCount: scores.size,
+          selfParticipantId: selfId,
+          isHost,
+        });
+      };
+
+      const currentOptionCounts: Record<string, number> = {};
+
+      const revealQuestion = () => {
+        const snap = snapshots[currentIdx];
+        if (!snap) return;
+        status = 'question_review';
+        const counts: Record<string, number> = { ...currentOptionCounts };
+        for (const bot of botProfiles) {
+          const isBotRight = Math.random() < bot.skill;
+          const bScore = scores.get(bot.participantId)!;
+          if (isBotRight) {
+            bScore.score += snap.marksOverride ?? snap.snapshot.marks;
+            bScore.correctCount += 1;
+          }
+          bScore.totalTimeMs += 2500 + Math.round(Math.random() * 6000);
+          if (snap.snapshot.options.length > 0) {
+            const correctId =
+              snap.snapshot.answerKey?.type === 'single_mcq'
+                ? snap.snapshot.answerKey.correctOptionId
+                : snap.snapshot.options[0]!.id;
+            const chosenId = isBotRight
+              ? correctId
+              : snap.snapshot.options[Math.floor(Math.random() * snap.snapshot.options.length)]!.id;
+            counts[chosenId] = (counts[chosenId] ?? 0) + 1;
+          }
+        }
+        const lb = syncStandings();
+        const selfEntry = lb.find((e) => e.participantId === selfId) ?? null;
+        setReview({
+          type: 'question_review',
+          questionVersionId: snap.questionVersionId,
+          correctAnswer: snap.snapshot.answerKey,
+          explanationMd: snap.snapshot.explanationMd,
+          optionCounts: counts,
+          leaderboard: lb,
+          selfRank: selfEntry?.rank ?? null,
+          selfScore: selfEntry?.score ?? null,
+        });
+        setRoomState((prev) => (prev ? { ...prev, status: 'question_review', phaseDeadlineMs: null } : prev));
+        for (const k of Object.keys(currentOptionCounts)) delete currentOptionCounts[k];
+      };
+
+      const endQuiz = () => {
+        status = 'ended';
+        const lb = syncStandings();
+        const selfEntry = lb.find((e) => e.participantId === selfId) ?? null;
+        const maxPossible = snapshots.reduce((s, x) => s + (x.marksOverride ?? x.snapshot.marks), 0);
+        const flushedId = recordDemoLiveAttempts(
+          quiz.id,
+          lb.map((entry) => ({
+            participantId: entry.participantId,
+            displayName: entry.displayName,
+            score: entry.score,
+            maxScore: maxPossible,
+            correctCount: entry.correctCount,
+            incorrectCount: Math.max(0, snapshots.length - entry.correctCount),
+            unansweredCount: 0,
+          }))
+        );
+        setQuizEnded({
+          type: 'quiz_ended',
+          leaderboard: lb,
+          selfRank: selfEntry?.rank ?? null,
+          selfScore: selfEntry?.score ?? null,
+          flushedAttemptId: flushedId,
+        });
+        setRoomState((prev) => (prev ? { ...prev, status: 'ended', phaseDeadlineMs: null } : prev));
+      };
+
+      setConnectionStatus('connected');
+      setErrorCode(null);
+      setErrorMessage(null);
+      setLobby(
+        Array.from(scores.entries()).map(([participantId, s]) => ({
+          participantId,
+          displayName: s.displayName,
+          isConnected: true,
+        }))
+      );
+      setParticipantCount(scores.size);
+      setRoomState({
+        type: 'room_state',
+        quizId: quiz.id,
+        status: 'lobby',
+        currentIndex: -1,
+        totalQuestions: snapshots.length,
+        phaseDeadlineMs: null,
+        pausedRemainingMs: null,
+        serverNowMs: Date.now(),
+        participantCount: scores.size,
+        selfParticipantId: selfId,
+        isHost,
+      });
+      syncStandings();
+
+      let autoRevealTimer: number | null = null;
+      let autoNextTimer: number | null = null;
+
+      // If a participant joins a demo live game directly, auto-start after 2.2s so they experience the game show!
+      const autoStartTimer = !isHost
+        ? window.setTimeout(() => {
+            if (status === 'lobby') pushQuestion(0);
+          }, 2200)
+        : null;
+
+      demoCommandHandlerRef.current = (msg: LiveClientMessage): boolean => {
+        switch (msg.type) {
+          case 'host_start':
+            pushQuestion(0);
+            return true;
+          case 'host_pause':
+            if (status === 'question_active' && phaseDeadlineMs !== null) {
+              pausedRemainingMsLocal = Math.max(0, phaseDeadlineMs - Date.now());
+              status = 'paused';
+              setPausedRemainingMs(pausedRemainingMsLocal);
+              setRoomState((prev) => (prev ? { ...prev, status: 'paused', pausedRemainingMs: pausedRemainingMsLocal } : prev));
+            }
+            return true;
+          case 'host_resume':
+            if (status === 'paused') {
+              status = 'question_active';
+              phaseDeadlineMs = Date.now() + (pausedRemainingMsLocal ?? 15_000);
+              pausedRemainingMsLocal = null;
+              setPausedRemainingMs(null);
+              setCurrentQuestion((prev) => (prev && phaseDeadlineMs ? { ...prev, phaseDeadlineMs } : prev));
+              setRoomState((prev) => (prev ? { ...prev, status: 'question_active', phaseDeadlineMs, pausedRemainingMs: null } : prev));
+            }
+            return true;
+          case 'host_reveal':
+            revealQuestion();
+            return true;
+          case 'host_next':
+            if (currentIdx + 1 < snapshots.length) {
+              pushQuestion(currentIdx + 1);
+            } else {
+              endQuiz();
+            }
+            return true;
+          case 'host_end':
+            endQuiz();
+            return true;
+          case 'submit_answer': {
+            const snap = snapshots[currentIdx];
+            if (!snap || status !== 'question_active') return false;
+            if (msg.answer.type === 'single_mcq') {
+              currentOptionCounts[msg.answer.optionId] = (currentOptionCounts[msg.answer.optionId] ?? 0) + 1;
+            }
+            const submittedAns = msg.answer;
+            let right = false;
+            const ak = snap.snapshot.answerKey;
+            if (ak?.type === 'single_mcq' && submittedAns.type === 'single_mcq') {
+              right = ak.correctOptionId === submittedAns.optionId;
+            } else if (ak?.type === 'true_false' && submittedAns.type === 'true_false') {
+              right = ak.correctBoolean === submittedAns.value;
+            } else if (ak?.type === 'multi_mcq' && submittedAns.type === 'multi_mcq') {
+              right =
+                ak.correctOptionIds.length === submittedAns.optionIds.length &&
+                ak.correctOptionIds.every((id) => submittedAns.optionIds.includes(id));
+            }
+            const selfEntry = scores.get(selfId);
+            if (selfEntry && right) {
+              selfEntry.score += snap.marksOverride ?? snap.snapshot.marks;
+              selfEntry.correctCount += 1;
+            }
+            if (selfEntry) {
+              selfEntry.totalTimeMs += 3000;
+            }
+            setSubmission({
+              questionVersionId: msg.questionVersionId,
+              answer: msg.answer,
+              idempotencyKey: msg.idempotencyKey,
+              status: 'accepted',
+            });
+            syncStandings();
+            if (!isHost) {
+              autoRevealTimer = window.setTimeout(() => {
+                revealQuestion();
+                autoNextTimer = window.setTimeout(() => {
+                  if (currentIdx + 1 < snapshots.length) pushQuestion(currentIdx + 1);
+                  else endQuiz();
+                }, 2600);
+              }, 800);
+            }
+            return true;
+          }
+          default:
+            return true;
+        }
+      };
+
+      return () => {
+        demoCommandHandlerRef.current = null;
+        if (autoStartTimer !== null) window.clearTimeout(autoStartTimer);
+        if (autoRevealTimer !== null) window.clearTimeout(autoRevealTimer);
+        if (autoNextTimer !== null) window.clearTimeout(autoNextTimer);
+      };
     }
 
     let cancelled = false;

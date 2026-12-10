@@ -45,6 +45,7 @@ test.describe('QuizPilot end-to-end flows on local Cloudflare Worker', () => {
     await expect(page.locator('.katex').first()).toBeVisible();
 
     if (SCREENSHOT_DIR) {
+      await expect(page.getByRole('dialog')).toBeHidden();
       await page.screenshot({ path: `${SCREENSHOT_DIR}/02-banks-math.png`, fullPage: false });
     }
 
@@ -191,6 +192,9 @@ test.describe('QuizPilot end-to-end flows on local Cloudflare Worker', () => {
 
     // Guest receives pushed question, submits answer, host reveals & ends
     await expect(liveGuestPage.getByText('2x').first()).toBeVisible();
+    if (SCREENSHOT_DIR) {
+      await liveGuestPage.screenshot({ path: `${SCREENSHOT_DIR}/03b-live-arena-tiles.png`, fullPage: false });
+    }
     await liveGuestPage.locator('button').filter({ hasText: '2x' }).first().click();
     await liveGuestPage.getByRole('button', { name: /Lock In Answer/i }).click();
     await expect(liveGuestPage.getByText(/Answer locked/i).first()).toBeVisible();
