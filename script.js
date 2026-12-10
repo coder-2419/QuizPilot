@@ -1898,30 +1898,9 @@
       { icon: '🎯', title: 'First Attempt', earned: atts.length >= 1 },
       { icon: '💯', title: 'Perfect Score', earned: atts.some(a => a.accuracyPct === 100) },
       { icon: '🔥', title: '5+ Streak', earned: (state.profile.streak || 0) >= 5 },
-      { icon: '🏦', title: 'Bank Architect', earned: banks.some(b => !String(b.id).startsWith('demo_')) },
-      { icon: '📡', title: 'Quiz Creator', earned: quizzes.some(q => !String(q.id).startsWith('demo_')) }
+      { icon: '🏦', title: 'Bank Architect', earned: banks.length >= 1 },
+      { icon: '📡', title: 'Quiz Creator', earned: quizzes.length >= 1 }
     ];
-  }
-
-  function handleProfileAvatarUpload(file) {
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      const img = new Image();
-      img.onload = async () => {
-        const c = document.createElement('canvas');
-        c.width = 160; c.height = 160;
-        const size = Math.min(img.width, img.height);
-        c.getContext('2d').drawImage(img, (img.width - size) / 2, (img.height - size) / 2, size, size, 0, 0, 160, 160);
-        const url = c.toDataURL('image/jpeg', 0.8);
-        state.profile.profilePic = url;
-        if (state.user) await FB.updateUserProfile(state.user.uid, { profilePic: url });
-        renderSettingsSection();
-        showToast('Avatar updated!');
-      };
-      img.src = reader.result;
-    };
-    reader.readAsDataURL(file);
   }
 
   function openEditProfileModal() {
@@ -1940,10 +1919,10 @@
     const institution = document.getElementById('profInst').value.trim();
     state.profile.nickname = nickname;
     state.profile.institution = institution;
-    if (state.user) await FB.updateUserProfile(state.user.uid, { nickname, institution });
+    if (state.user && !state.user.isAnonymous) await FB.updateUserProfile(state.user.uid, { nickname, institution }).catch(() => {});
     forceCloseModal();
     updateHud();
-    renderSettingsSection();
+    renderCurrentView();
     showToast('Player card updated!');
   }
 

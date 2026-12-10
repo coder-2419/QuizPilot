@@ -17,7 +17,7 @@ rules_version = '2';
 //   - nickname: string (optional, <= 60 chars)
 //   - institution: string (optional, <= 120 chars)
 //   - profilePic: string | null (optional, <= 150000 chars, data:image/(jpeg|png|webp);base64,... or http(s) URL)
-//   - avatarConfig: map | null (optional, <= 20 keys)
+//   - avatarConfig: map | null (optional, <= 15 keys, custom vector avatar settings)
 //   - xp: number (optional, >= 0, <= 100000000)
 //   - streak: number (optional, >= 0, <= 100000)
 //   - badges: list (optional, <= 50 items)
@@ -153,7 +153,7 @@ rules_version = '2';
 //   - quizId: string (required, immutable, 1..100 chars)
 //   - hostUid: string (required, immutable, == host UID, <= 128 chars)
 //   - hostName: string (required, <= 100 chars)
-//   - hostAvatarConfig: map | null (optional, <= 20 keys)
+//   - hostAvatarConfig: map | null (optional, <= 15 keys)
 //   - hostLevel: number (optional, >= 1, <= 10000)
 //   - title: string (required, 1..150 chars)
 //   - status: string (required, in ['lobby', 'active', 'paused', 'revealed', 'ended'])
@@ -176,7 +176,7 @@ rules_version = '2';
 // Fields:
 //   - uid: string (required, immutable, == doc uid, <= 128 chars)
 //   - displayName: string (required, 1..60 chars)
-//   - avatarConfig: map | null (optional, <= 20 keys)
+//   - avatarConfig: map | null (optional, <= 15 keys)
 //   - level: number (optional, >= 1, <= 10000)
 //   - isReady: bool (optional)
 //   - joinedAt: timestamp (required, immutable)
@@ -193,6 +193,9 @@ rules_version = '2';
 //   - streak: int (required, >= 0, <= 1000)
 //   - bestStreak: int (required, >= 0, <= 1000)
 //   - correctCount: int (required, >= 0, <= 1000)
+//   - accuracyPct: number (optional, >= 0, <= 100)
+//   - avatarConfig: map | null (optional, <= 15 keys)
+//   - level: number (optional, >= 1, <= 10000)
 //   - lastQuestionCorrect: bool | null (required)
 //   - lastPointsDelta: number (required, >= 0, <= 100000)
 //   - isBot: bool (required)
@@ -248,8 +251,12 @@ service cloud.firestore {
     // Helper Functions
     // ========================================================================
 
-    function isAuthenticated() {
+    function isSignedIn() {
       return request.auth != null;
+    }
+
+    function isAuthenticated() {
+      return isSignedIn();
     }
 
     function isOwner(userId) {
@@ -334,7 +341,18 @@ service cloud.firestore {
     }
 
     function isValidAvatarConfig(cfg) {
-      return cfg == null || (cfg is map && cfg.keys().size() <= 20);
+      return cfg == null ||
+        (cfg is map &&
+         cfg.keys().size() <= 15 &&
+         (!('skinTone' in cfg) || isValidString(cfg.skinTone, 0, 64)) &&
+         (!('headStyle' in cfg) || isValidString(cfg.headStyle, 0, 64)) &&
+         (!('hairColor' in cfg) || isValidString(cfg.hairColor, 0, 64)) &&
+         (!('faceStyle' in cfg) || isValidString(cfg.faceStyle, 0, 64)) &&
+         (!('outfitStyle' in cfg) || isValidString(cfg.outfitStyle, 0, 64)) &&
+         (!('outfitPrimary' in cfg) || isValidString(cfg.outfitPrimary, 0, 64)) &&
+         (!('outfitAccent' in cfg) || isValidString(cfg.outfitAccent, 0, 64)) &&
+         (!('backGear' in cfg) || isValidString(cfg.backGear, 0, 64)) &&
+         (!('backdropAura' in cfg) || isValidString(cfg.backdropAura, 0, 64)));
     }
 
     function isRecent(time) {
@@ -674,6 +692,7 @@ service cloud.firestore {
         ]) &&
         hasOnlyAllowedFields([
           'uid', 'name', 'score', 'streak', 'bestStreak', 'correctCount',
+          'accuracyPct', 'avatarConfig', 'level',
           'lastQuestionCorrect', 'lastPointsDelta', 'isBot', 'rank', 'updatedAt'
         ]) &&
         data.uid is string && data.uid == uid && data.uid.size() <= 128 &&
@@ -682,6 +701,9 @@ service cloud.firestore {
         data.streak is int && data.streak >= 0 && data.streak <= 1000 &&
         data.bestStreak is int && data.bestStreak >= 0 && data.bestStreak <= 1000 &&
         data.correctCount is int && data.correctCount >= 0 && data.correctCount <= 1000 &&
+        (!('accuracyPct' in data) || (data.accuracyPct is number && data.accuracyPct >= 0 && data.accuracyPct <= 100)) &&
+        (!('avatarConfig' in data) || isValidAvatarConfig(data.avatarConfig)) &&
+        (!('level' in data) || (data.level is number && data.level >= 1 && data.level <= 10000)) &&
         (data.lastQuestionCorrect == null || data.lastQuestionCorrect is bool) &&
         data.lastPointsDelta is number && data.lastPointsDelta >= 0 && data.lastPointsDelta <= 100000 &&
         data.isBot is bool &&
@@ -911,8 +933,7 @@ service cloud.firestore {
         resource.data.hostUid == request.auth.uid;
 
       match /participants/{uid} {
-        allow read: if isAuthenticated() &&
-          (request.auth.uid == uid || isLiveSessionHost(code));
+        allow read: if isSignedIn();
         allow create: if isOwner(uid) &&
           uidUnchanged() &&
           exists(/databases/$(database)/documents/liveSessions/$(code)) &&
