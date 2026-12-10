@@ -32,7 +32,7 @@ import {
 } from '@quizpilot/shared/ai-prompts';
 import type { AppEnv, Bindings } from '../env.js';
 import { parseJsonBody } from '../lib/validation.js';
-import { requireRole } from '../middleware/auth.js';
+import { getCookieSecurity, requireRole } from '../middleware/auth.js';
 import {
   AI_BYOK_COOKIE_NAME,
   AI_BYOK_COOKIE_TTL_SECONDS,
@@ -584,7 +584,7 @@ aiRoutes.put('/config', async (c) => {
 
   const keyHint = maskApiKey(apiKey);
   const updatedAt = new Date().toISOString();
-  const secure = shouldUseSecureCookies(c);
+  const { secure, sameSite } = getCookieSecurity(c);
 
   if (mode === 'ephemeral_cookie') {
     const payload: EphemeralAICookiePayload = {
@@ -607,7 +607,7 @@ aiRoutes.put('/config', async (c) => {
 
     setCookie(c, AI_BYOK_COOKIE_NAME, encryptedCookie, {
       httpOnly: true,
-      sameSite: 'Lax',
+      sameSite,
       secure,
       path: '/',
       maxAge: AI_BYOK_COOKIE_TTL_SECONDS,
@@ -645,7 +645,7 @@ aiRoutes.put('/config', async (c) => {
 
     deleteCookie(c, AI_BYOK_COOKIE_NAME, {
       path: '/',
-      sameSite: 'Lax',
+      sameSite,
       secure,
     });
   }
@@ -665,11 +665,11 @@ aiRoutes.put('/config', async (c) => {
 
 aiRoutes.delete('/config', async (c) => {
   const actor = c.get('actor')!;
-  const secure = shouldUseSecureCookies(c);
+  const { secure, sameSite } = getCookieSecurity(c);
 
   deleteCookie(c, AI_BYOK_COOKIE_NAME, {
     path: '/',
-    sameSite: 'Lax',
+    sameSite,
     secure,
   });
 

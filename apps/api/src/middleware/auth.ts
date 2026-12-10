@@ -51,6 +51,26 @@ function shouldUseSecureCookies(c: Context<AppEnv>): boolean {
   return c.env.ENVIRONMENT !== 'local' && c.env.ENVIRONMENT !== 'test';
 }
 
+export function getCookieSecurity(c: Context<AppEnv>): {
+  secure: boolean;
+  sameSite: 'Lax' | 'None';
+} {
+  const secure = shouldUseSecureCookies(c);
+  if (!secure) {
+    return { secure: false, sameSite: 'Lax' };
+  }
+  const reqOrigin = new URL(c.req.url).origin;
+  const origins = (c.env.APP_ORIGIN ?? '')
+    .split(',')
+    .map((o) => o.trim())
+    .filter(Boolean);
+  const isCrossOrigin = origins.some((o) => o !== reqOrigin);
+  return {
+    secure: true,
+    sameSite: isCrossOrigin ? 'None' : 'Lax',
+  };
+}
+
 export async function issueSessionToken(
   env: Pick<Bindings, 'SESSION_SECRET' | 'ENVIRONMENT'>,
   params: { sessionId: string; userId: string; role: UserRole; ttlSeconds?: number }
@@ -98,10 +118,11 @@ export function setSessionCookie(
   token: string,
   maxAgeSeconds = SESSION_TTL_SECONDS
 ): void {
+  const { secure, sameSite } = getCookieSecurity(c);
   setCookie(c, SESSION_COOKIE_NAME, token, {
     httpOnly: true,
-    sameSite: 'Lax',
-    secure: shouldUseSecureCookies(c),
+    sameSite,
+    secure,
     path: '/',
     maxAge: maxAgeSeconds,
   });
@@ -112,19 +133,20 @@ export function setGuestCookie(
   token: string,
   maxAgeSeconds = GUEST_TTL_SECONDS
 ): void {
+  const { secure, sameSite } = getCookieSecurity(c);
   setCookie(c, GUEST_COOKIE_NAME, token, {
     httpOnly: true,
-    sameSite: 'Lax',
-    secure: shouldUseSecureCookies(c),
+    sameSite,
+    secure,
     path: '/',
     maxAge: maxAgeSeconds,
   });
 }
 
 export function clearAuthCookies(c: Context<AppEnv>): void {
-  const secure = shouldUseSecureCookies(c);
-  deleteCookie(c, SESSION_COOKIE_NAME, { path: '/', secure, sameSite: 'Lax' });
-  deleteCookie(c, GUEST_COOKIE_NAME, { path: '/', secure, sameSite: 'Lax' });
+  const { secure, sameSite } = getCookieSecurity(c);
+  deleteCookie(c, SESSION_COOKIE_NAME, { path: '/', secure, sameSite });
+  deleteCookie(c, GUEST_COOKIE_NAME, { path: '/', secure, sameSite });
 }
 
 async function resolveSessionActorFromToken(

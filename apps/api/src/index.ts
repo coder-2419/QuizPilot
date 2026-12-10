@@ -29,10 +29,14 @@ export function createApp(): Hono<AppEnv> {
   });
 
   app.use('/api/*', async (c, next) => {
-    const allowedOrigin = c.env.APP_ORIGIN?.trim() || 'http://localhost:5173';
+    const allowedOrigins = (c.env.APP_ORIGIN ?? 'http://localhost:5173')
+      .split(',')
+      .map((s) => s.trim().replace(/\/+$/, ''))
+      .filter(Boolean);
+    const defaultOrigin = allowedOrigins[0] ?? 'http://localhost:5173';
     const corsMiddleware = cors({
       origin: (origin) => {
-        if (!origin) return allowedOrigin;
+        if (!origin) return defaultOrigin;
         if (
           c.env.ENVIRONMENT === 'local' &&
           (origin.startsWith('http://localhost:') ||
@@ -40,7 +44,7 @@ export function createApp(): Hono<AppEnv> {
         ) {
           return origin;
         }
-        return origin === allowedOrigin ? origin : allowedOrigin;
+        return allowedOrigins.includes(origin) ? origin : defaultOrigin;
       },
       credentials: true,
       allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
