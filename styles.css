@@ -77,6 +77,105 @@ h1, h2, h3, .aaa-display-title {
 
 :focus-visible { outline: 2px solid var(--focus-white); outline-offset: 2px; }
 
+/* AAA Boot / Loading Page */
+.aaa-boot-loader {
+  position: fixed;
+  inset: 0;
+  z-index: 15000;
+  background: #08090C;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  transition: opacity 0.38s ease, transform 0.38s ease;
+}
+.aaa-boot-loader.is-dismissed {
+  opacity: 0;
+  transform: scale(1.02);
+  pointer-events: none;
+}
+.aaa-boot-glow {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(circle at 50% 42%, rgba(245, 158, 11, 0.16), transparent 46%),
+    radial-gradient(circle at 50% 58%, rgba(6, 182, 212, 0.12), transparent 55%);
+  pointer-events: none;
+}
+.aaa-boot-card {
+  position: relative;
+  z-index: 1;
+  width: min(400px, 100%);
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.aaa-boot-emblem {
+  width: 82px; height: 82px;
+  border-radius: 20px;
+  background: rgba(18, 20, 28, 0.86);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 0 40px rgba(245, 158, 11, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  display: grid;
+  place-items: center;
+  margin-bottom: 18px;
+  animation: aaaBootPulse 1.8s ease-in-out infinite;
+}
+@keyframes aaaBootPulse {
+  0%, 100% { transform: scale(1); box-shadow: 0 0 32px rgba(245, 158, 11, 0.18); }
+  50% { transform: scale(1.04); box-shadow: 0 0 48px rgba(245, 158, 11, 0.34); }
+}
+.aaa-boot-title {
+  font-family: var(--font-display);
+  font-size: 2.7rem;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  color: #F8FAFC;
+  line-height: 1;
+}
+.aaa-boot-subtitle {
+  font-family: var(--font-display);
+  font-size: 0.84rem;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  color: var(--gold);
+  margin-top: 6px;
+}
+.aaa-boot-bar-track {
+  width: 100%;
+  height: 5px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+  margin: 22px 0 10px;
+}
+.aaa-boot-bar-fill {
+  width: 24%;
+  height: 100%;
+  border-radius: 99px;
+  background: linear-gradient(90deg, var(--gold), #FDE68A);
+  box-shadow: 0 0 14px var(--gold-glow);
+  transition: width 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.aaa-boot-status {
+  font-family: var(--font-display);
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: var(--text-sub);
+}
+
+.aaa-career-banner {
+  display: grid;
+  grid-template-columns: 160px 1fr;
+  gap: 20px;
+  align-items: center;
+}
+@media (max-width: 600px) {
+  .aaa-career-banner { grid-template-columns: 1fr; text-align: center; }
+}
+
 .aaa-ambient-spotlight {
   position: fixed;
   inset: 0;

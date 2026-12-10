@@ -566,7 +566,7 @@
     const standings = Object.values(byPlayer).sort((a, b) => b.totalScore - a.totalScore || b.bestAccuracy - a.bestAccuracy);
 
     sec.innerHTML = `
-      <div class="game-card" style="display:grid; grid-template-columns:160px 1fr; gap:20px; align-items:center;">
+      <div class="game-card aaa-career-banner">
         <div style="display:grid; place-items:center;">
           ${Av ? Av.renderAvatarHtml(avCfg, { mode: 'full', animate: true }) : ''}
         </div>
@@ -1996,11 +1996,41 @@
     else if (state.activeTab === 'settings') renderSettingsSection();
   }
 
+  function finishBootLoader() {
+    const loader = document.getElementById('aaaBootLoader');
+    if (!loader || loader.dataset.done) return;
+    loader.dataset.done = '1';
+    const bar = document.getElementById('aaaBootBarFill');
+    const txt = document.getElementById('aaaBootStatus');
+    if (bar) bar.style.width = '100%';
+    if (txt) txt.textContent = 'SYSTEMS READY';
+    setTimeout(() => {
+      loader.classList.add('is-dismissed');
+      setTimeout(() => loader.remove(), 420);
+    }, 280);
+  }
+
   async function bootstrapAuthAndApp() {
+    const bootStartedAt = Date.now();
+    const bar = document.getElementById('aaaBootBarFill');
+    const txt = document.getElementById('aaaBootStatus');
+    if (bar) setTimeout(() => { if (!document.getElementById('aaaBootLoader')?.dataset.done) bar.style.width = '64%'; }, 140);
+    if (txt) setTimeout(() => { if (!document.getElementById('aaaBootLoader')?.dataset.done) txt.textContent = 'SYNCING QUIZ WORKSPACE & AVATAR...'; }, 240);
+
+    // Hard failsafe so offline/slow networks never trap user on loading page
+    const failsafeTimer = setTimeout(finishBootLoader, 3200);
+    const dismissWithMinBeat = () => {
+      clearTimeout(failsafeTimer);
+      const elapsed = Date.now() - bootStartedAt;
+      const wait = Math.max(0, 680 - elapsed);
+      setTimeout(finishBootLoader, wait);
+    };
+
     applyStoredPreferences();
     window.addEventListener('resize', updateTopNavHighlight);
 
     if (FB.auth) {
+      let firstAuthResolved = false;
       FB.auth.onAuthStateChanged(async user => {
         state.user = user;
         if (user) {
@@ -2039,11 +2069,16 @@
         updateHud();
         updateTopNavHighlight();
         renderCurrentView();
+        if (!firstAuthResolved) {
+          firstAuthResolved = true;
+          dismissWithMinBeat();
+        }
       });
     } else {
       updateHud();
       updateTopNavHighlight();
       renderCurrentView();
+      dismissWithMinBeat();
     }
 
     // Support direct ?join=QP-4821 invite URLs
