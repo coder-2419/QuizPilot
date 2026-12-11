@@ -1772,6 +1772,7 @@
                       ${(d.warnings || []).map(w => `<span class="game-pill pill-warn">⚠ ${E.escapeHtml(w)}</span>`).join('')}
                     </div>
                     <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                      <a class="btn-arcade btn-arcade-surface btn-sm-arcade" style="text-decoration:none;" href="https://www.google.com/search?q=${encodeURIComponent(d.stemMd + ' ' + (d.options || []).map(o => o.textMd).join(' '))}" target="_blank" rel="noopener noreferrer">🔍 Google</a>
                       ${canCrop ? `<button class="btn-arcade btn-arcade-surface btn-sm-arcade" onclick="openDiagramCropper(${realIdx})">📐 Crop Diagram</button>` : ''}
                       <button class="btn-arcade btn-sm-arcade ${d.status==='approved'?'btn-arcade-emerald':'btn-arcade-surface'}" onclick="setDraftStatus(${realIdx},'approved')">✓ Approve</button>
                       <button class="btn-arcade btn-arcade-surface btn-sm-arcade" onclick="editDraftModal(${realIdx})">✏️ Edit</button>
@@ -1815,8 +1816,10 @@
           ? AI.autoAnswerMissingMcqKeysLocal(res.drafts, res.rawText || '')
           : { answeredCount: 0 };
         totalAutoAnswered += autoRes.answeredCount || 0;
-        if (typeof AI.autoAnswerMissingMcqKeysWithAI === 'function') {
+        if (typeof AI.autoAnswerMissingMcqKeysWithAI === 'function' && AI.loadAiConfig().provider !== 'none') {
           await AI.autoAnswerMissingMcqKeysWithAI(res.drafts, res.rawText || '');
+        } else if (typeof AI.autoAnswerMissingMcqKeysWithWeb === 'function') {
+          await AI.autoAnswerMissingMcqKeysWithWeb(res.drafts);
         }
         rec.status = 'done';
         rec.progress = 100;

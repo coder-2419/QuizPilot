@@ -785,29 +785,11 @@
 
     const stemsMatch = (a, b) => a === b || (a.length >= 5 && b.length >= 5 && (a.startsWith(b.slice(0, 5)) || b.startsWith(a.slice(0, 5))));
 
-    let answeredCount = 0;
-    drafts.forEach(d => {
-      if (!d || d.answerKey || !Array.isArray(d.options) || d.options.length < 2) return;
-      if (d.type !== 'single_mcq' && d.type !== 'multi_mcq') return;
-
+    const scoreDraftWithContext = (d, rawContext) => {
       const isNegativeStem = /\b(not|except|incorrect|false|least|unlike|never)\b/i.test(d.stemMd || '');
       const stemTokens = tokenizeMeaningful(d.stemMd);
-
-      const scoredChunks = chunks.map((ch, idx) => {
-        const lower = ch.toLowerCase();
-        const chSet = chunkTokensList[idx];
-        let hits = 0;
-        stemTokens.forEach(t => {
-          if (lower.includes(t) || Array.from(chSet).some(ct => stemsMatch(ct, t))) {
-            hits += tokenWeight(t);
-          }
-        });
-        return { text: ch, lower, tokens: Array.from(chSet), hits };
-      }).filter(c => c.hits > 0).sort((a, b) => b.hits - a.hits).slice(0, 6);
-
-      const contextText = scoredChunks.map(c => c.lower).join(' ');
-      const contextTokens = scoredChunks.flatMap(c => c.tokens);
-      // Extract numbers/percentages/key terms from stem for local proximity matching
+      const contextText = String(rawContext || '').toLowerCase();
+      const contextTokens = tokenizeMeaningful(contextText);
       const stemAnchors = [
         ...(String(d.stemMd || '').toLowerCase().match(/\b\d+(?:\.\d+)?%?\b/g) || []),
         ...stemTokens.filter(t => t.length >= 5)
@@ -834,19 +816,13 @@
           const optIdx = contextText.indexOf(optLower);
           stemAnchors.forEach(anc => {
             const ancIdx = contextText.indexOf(anc);
-            if (ancIdx >= 0 && Math.abs(ancIdx - optIdx) <= 45) {
-              score += 5;
-            }
+            if (ancIdx >= 0 && Math.abs(ancIdx - optIdx) <= 45) score += 5;
           });
         }
         const optTokens = tokenizeMeaningful(optRaw);
         optTokens.forEach(t => {
-          if (contextText.includes(t) || contextTokens.some(ct => stemsMatch(ct, t))) {
-            score += 2.4 * tokenWeight(t);
-          }
-          if (stemTokens.some(st => stemsMatch(st, t))) {
-            score += 0.9;
-          }
+          if (contextText.includes(t) || contextTokens.some(ct => stemsMatch(ct, t))) score += 2.4 * tokenWeight(t);
+          if (stemTokens.some(st => stemsMatch(st, t))) score += 0.9;
         });
         return { opt, score, isMeta: false };
       });
@@ -866,6 +842,31 @@
           confidence = 'low';
         }
       }
+      return { chosen, confidence };
+    };
+
+    let answeredCount = 0;
+    drafts.forEach(d => {
+      if (!d || d.answerKey || !Array.isArray(d.options) || d.options.length < 2) return;
+      if (d.type !== 'single_mcq' && d.type !== 'multi_mcq') return;
+
+      const stemTokens = tokenizeMeaningful(d.stemMd);
+      const scoredChunks = chunks.map((ch, idx) => {
+        const lower = ch.toLowerCase();
+        const chSet = chunkTokensList[idx];
+        let hits = 0;
+        stemTokens.forEach(t => {
+          if (lower.includes(t) || Array.from(chSet).some(ct => stemsMatch(ct, t))) {
+            hits += tokenWeight(t);
+          }
+        });
+        return { text: ch, lower, hits };
+      }).filter(c => c.hits > 0).sort((a, b) => b.hits - a.hits);
+
+      // Keep only top 2 most specific chunks so unrelated adjacent notes don't pollute options
+      const topChunks = scoredChunks.slice(0, 2);
+      const contextText = topChunks.map(c => c.lower).join(' ');
+      const { chosen, confidence } = scoreDraftWithContext(d, contextText);
 
       if (chosen?.opt) {
         d.type = 'single_mcq';
@@ -878,6 +879,59 @@
     });
 
     return { answeredCount };
+  }
+
+  async function fetchWikipediaSummaryForQuestion(stemText) {
+    if (typeof fetch !== 'function') return '';
+    const terms = tokenizeMeaningful(stemText).slice(0, 4).join(' ');
+    if (!terms) return '';
+    try {
+      const url = `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(terms)}&srlimit=3&utf8=1&format=json&origin=*`;
+      const res = await fetch(url, { signal: AbortSignal.timeout(4500) });
+      if (!res.ok) return '';
+      const json = await res.json();
+      const snippets = (json?.query?.search || [])
+        .map(s => `${s.title} ${String(s.snippet || '').replace(/<[^>]+>/g, ' ')}`)
+        .join(' ');
+      return snippets;
+    } catch {
+      return '';
+    }
+  }
+
+  async function autoAnswerMissingMcqKeysWithWeb(drafts = []) {
+    const targets = (drafts || []).filter(d =>
+      d && Array.isArray(d.options) && d.options.length >= 2 && (!d.answerKey || (d.autoAnswered && d.autoAnswerConfidence === 'low'))
+    );
+    if (!targets.length) return { answeredCount: 0 };
+
+    let upgraded = 0;
+    for (const d of targets.slice(0, 15)) {
+      const wikiText = (await fetchWikipediaSummaryForQuestion(d.stemMd)).toLowerCase();
+      if (!wikiText) continue;
+      const isNegativeStem = /\b(not|except|incorrect|false|least|unlike|never)\b/i.test(d.stemMd || '');
+      const scored = d.options.map(opt => {
+        const optLower = String(opt.textMd || '').trim().toLowerCase();
+        const optTokens = tokenizeMeaningful(optLower);
+        let score = 0;
+        if (optLower.length >= 3 && wikiText.includes(optLower)) score += 10;
+        optTokens.forEach(t => { if (wikiText.includes(t)) score += 3; });
+        return { opt, score };
+      });
+      scored.sort((a, b) => (isNegativeStem ? a.score - b.score : b.score - a.score));
+      const best = scored[0];
+      const second = scored[1];
+      if (best && (!second || Math.abs(best.score - second.score) >= 2)) {
+        d.type = 'single_mcq';
+        d.answerKey = { type: 'single_mcq', correctOptionId: best.opt.id };
+        d.autoAnswered = true;
+        d.autoAnswerConfidence = 'high';
+        d.autoAnswerSource = 'wikipedia';
+        d.warnings = (Array.isArray(d.warnings) ? d.warnings : []).filter(w => w !== 'missing_answer_key');
+        upgraded++;
+      }
+    }
+    return { answeredCount: upgraded };
   }
 
   async function autoAnswerMissingMcqKeysWithAI(drafts = [], rawText = '') {
@@ -941,6 +995,7 @@
     extractQuestionsWithGemini,
     generateQuestionsLocal,
     autoAnswerMissingMcqKeysLocal,
+    autoAnswerMissingMcqKeysWithWeb,
     autoAnswerMissingMcqKeysWithAI,
     classifyQuestionsBatch,
     fetchQuestionsByRequirements,
