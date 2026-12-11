@@ -38,6 +38,7 @@ function base64UrlToUint8Array(b64u) {
 }
 
 async function verifyFirebaseIdToken(token, projectId) {
+  const pid = String(projectId || 'quizpilot-2419').trim();
   const parts = String(token || '').split('.');
   if (parts.length !== 3) throw new Error('Malformed token');
   const [hdrB64, payB64, sigB64] = parts;
@@ -46,8 +47,12 @@ async function verifyFirebaseIdToken(token, projectId) {
 
   if (header.alg !== 'RS256' || !header.kid) throw new Error('Invalid token header');
   const nowSec = Math.floor(Date.now() / 1000);
-  if (payload.aud !== projectId) throw new Error('Token audience mismatch');
-  if (payload.iss !== `https://securetoken.googleapis.com/${projectId}`) throw new Error('Token issuer mismatch');
+  if (payload.aud !== pid && payload.aud !== '254644420114') {
+    throw new Error(`Token audience mismatch (got ${payload.aud})`);
+  }
+  if (payload.iss !== `https://securetoken.googleapis.com/${pid}` && payload.iss !== 'https://securetoken.googleapis.com/254644420114') {
+    throw new Error(`Token issuer mismatch (got ${payload.iss})`);
+  }
   if (!payload.sub || (payload.exp || 0) <= nowSec) throw new Error('Token expired');
 
   const jwksRes = await fetch(JWKS_URL, { cf: { cacheTtl: 3600, cacheEverything: true } });
