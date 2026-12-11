@@ -7,6 +7,14 @@
   box-sizing: border-box;
   margin: 0;
   padding: 0;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+*::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+  display: none;
 }
 
 html, body {
@@ -188,7 +196,10 @@ button, input, select, textarea { font-family: inherit; }
   z-index: 2;
   max-width: 1360px;
   margin: 0 auto;
-  padding: 20px 20px 92px;
+  padding: 16px 20px 32px;
+}
+@media (max-width: 980px) {
+  .main-content { padding: 14px 12px 84px; }
 }
 .tab-panel { display: flex; flex-direction: column; gap: 20px; width: 100%; }
 
@@ -927,7 +938,26 @@ body.role-player-only .creator-only-item { display: none !important; }
   height: 62px; background: var(--surface-card); border-top: 2px solid var(--border-soft);
   display: grid; grid-template-columns: repeat(4, 1fr);
 }
+body.role-player-only .bottom-nav { grid-template-columns: repeat(3, 1fr); }
 @media (min-width: 980px) { .bottom-nav { display: none; } }
+
+@media (max-width: 680px) {
+  .game-header { height: 60px; }
+  .game-header-inner { padding: 0 12px; gap: 8px; }
+  .brand-title { font-size: 1.12rem; }
+  .brand-sub { display: none; }
+  .party-card, .game-card, .tb-frame { padding: 16px; border-radius: 20px; }
+  .tb-stage-center { min-height: auto; padding: 18px 14px; }
+  .tb-avatar-hero-wrap .avatar-renderer.avatar-mode-full { width: 185px; height: 218px; }
+  .tb-nameplate { flex-wrap: wrap; justify-content: center; gap: 8px; padding: 10px 14px; }
+  .aaa-locker-stage { min-height: auto; }
+  .aaa-locker-avatar-mount .avatar-mode-full { width: 185px; height: 218px; }
+  .aaa-locker-drawer-body { max-height: none; padding: 12px; }
+  .aaa-pedestal-slot { width: clamp(144px, 44vw, 196px); padding: 12px 10px; }
+  .modal-content, .entry-gate-card, .app-prompt-card { padding: 18px; border-radius: 20px; }
+  .podium-stage { gap: 10px; }
+  .podium-slot .avatar-mode-full { width: 112px; height: 136px; }
+}
 .nav-btn {
   border: none; background: transparent; color: var(--text-secondary);
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
