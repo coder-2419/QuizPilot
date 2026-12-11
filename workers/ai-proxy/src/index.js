@@ -50,7 +50,7 @@ async function verifyFirebaseIdToken(token, projectId) {
   if (payload.aud !== pid && payload.aud !== '254644420114') {
     throw new Error(`Token audience mismatch (got ${payload.aud})`);
   }
-  if (payload.iss !== `https://securetoken.googleapis.com/${pid}` && payload.iss !== 'https://securetoken.googleapis.com/254644420114') {
+  if (payload.iss !== `https://securetoken.google.com/${pid}` && payload.iss !== 'https://securetoken.google.com/254644420114') {
     throw new Error(`Token issuer mismatch (got ${payload.iss})`);
   }
   if (!payload.sub || (payload.exp || 0) <= nowSec) throw new Error('Token expired');
