@@ -117,10 +117,22 @@
   function applyStoredPreferences() {
     const readable = localStorage.getItem(READABLE_KEY) === 'true';
     document.body.classList.toggle('readable-font', readable);
-    const savedTheme = localStorage.getItem('qp_theme') || 'light';
-    const theme = savedTheme === 'dark' ? 'dark' : 'light';
+    const savedTheme = localStorage.getItem('qp_theme');
+    const prefersDarkMq = typeof window !== 'undefined' && window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+    const theme = savedTheme ? (savedTheme === 'dark' ? 'dark' : 'light') : (prefersDarkMq?.matches ? 'dark' : 'light');
     document.documentElement.setAttribute('data-theme', theme);
     document.body.classList.toggle('dark-theme', theme === 'dark');
+    if (prefersDarkMq?.addEventListener && !prefersDarkMq._qpBound) {
+      prefersDarkMq._qpBound = true;
+      prefersDarkMq.addEventListener('change', ev => {
+        if (!localStorage.getItem('qp_theme')) {
+          const next = ev.matches ? 'dark' : 'light';
+          document.documentElement.setAttribute('data-theme', next);
+          document.body.classList.toggle('dark-theme', next === 'dark');
+          updateHud();
+        }
+      });
+    }
     updateHud();
   }
 

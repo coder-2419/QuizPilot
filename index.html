@@ -50,7 +50,9 @@
   <script>
     (function(){
       try {
-        var t = localStorage.getItem('qp_theme') || 'light';
+        var saved = localStorage.getItem('qp_theme');
+        var sysDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+        var t = saved ? saved : (sysDark ? 'dark' : 'light');
         document.documentElement.setAttribute('data-theme', t === 'dark' ? 'dark' : 'light');
       } catch(e) {}
     })();
