@@ -176,6 +176,13 @@ h1, h2, h3, .tb-display {
   border: 1px solid var(--line-subtle);
   border-radius: var(--radius-xs);
 }
+.tb-frame[data-augmented-ui] {
+  border: none;
+  --aug-border-bg: var(--line-subtle);
+  --aug-border-all: 1px;
+  --aug-tl: 14px;
+  --aug-br: 14px;
+}
 .tb-frame::before, .tb-frame::after {
   content: '+';
   position: absolute;
@@ -184,9 +191,63 @@ h1, h2, h3, .tb-display {
   line-height: 1;
   color: var(--text-muted);
   pointer-events: none;
+  z-index: 3;
 }
-.tb-frame::before { top: 4px; left: 6px; }
-.tb-frame::after { bottom: 4px; right: 6px; }
+.tb-frame::before { top: 6px; left: 8px; }
+.tb-frame::after { bottom: 6px; right: 8px; }
+
+/* Augmented-UI Chamfered HUD Panels & Mission CTA */
+.hud-panel {
+  background: var(--panel-base);
+  padding: 24px;
+  --aug-border-bg: var(--line-subtle);
+  --aug-border-all: 1px;
+  --aug-tl: 14px;
+  --aug-br: 14px;
+}
+
+.hud-tag {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--gold);
+}
+
+.btn-mission {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 46px;
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: 1.15rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--void);
+  background: var(--bone);
+  border: none;
+  padding: 12px 28px;
+  cursor: pointer;
+  --aug-tl: 10px;
+  --aug-br: 10px;
+  clip-path: var(--chamfer-md);
+  transition: transform 0.1s ease, background-color 0.15s ease, color 0.15s ease;
+}
+.btn-mission:hover:not(:disabled) {
+  background: var(--signal);
+  color: #FFFFFF;
+}
+.btn-mission:active:not(:disabled) {
+  transform: scale(0.97);
+}
+.btn-tier-1[data-augmented-ui] {
+  clip-path: none;
+  --aug-tl: 10px;
+  --aug-br: 10px;
+}
 
 /* ==========================================================================
    3-TIER BUTTON HIERARCHY

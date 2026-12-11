@@ -7,7 +7,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="referrer" content="strict-origin-when-cross-origin">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://www.gstatic.com https://apis.google.com https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; worker-src 'self' blob: https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net; font-src 'self' https://fonts.gstatic.com https://cdn.jsdelivr.net data:; img-src 'self' data: blob: https:; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://tessdata.projectnaptha.com https://generativelanguage.googleapis.com https://api.openai.com https://api.groq.com https://openrouter.ai http://localhost:* http://127.0.0.1:*; frame-src 'self' blob: https://quizpilot-2419.firebaseapp.com https://accounts.google.com; object-src 'none'; base-uri 'self';">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://www.gstatic.com https://apis.google.com https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; worker-src 'self' blob: https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net https://unpkg.com; font-src 'self' https://fonts.gstatic.com https://cdn.jsdelivr.net data:; img-src 'self' data: blob: https:; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://unpkg.com https://tessdata.projectnaptha.com https://generativelanguage.googleapis.com https://api.openai.com https://api.groq.com https://openrouter.ai http://localhost:* http://127.0.0.1:*; frame-src 'self' blob: https://quizpilot-2419.firebaseapp.com https://accounts.google.com; object-src 'none'; base-uri 'self';">
   <title>QuizPilot — Gamified Quiz, Exam &amp; Live Arena Platform</title>
   <meta name="description" content="AAA multiplayer quiz client, customizable vector avatar locker, squad lobby pedestals, universal PDF/DOCX/OCR bank engine, and Firebase realtime arena.">
   <meta name="author" content="coder-2419">
@@ -24,6 +24,12 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@700;800&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@500;700&family=Lexend:wght@400;600&display=swap" rel="stylesheet">
 
+  <!-- Augmented-UI: Pure CSS chamfered corners & tactical HUD borders -->
+  <link rel="stylesheet" href="https://unpkg.com/augmented-ui@2/augmented-ui.min.css" crossorigin="anonymous">
+
+  <!-- Canvas Confetti: Lightweight particle bursts for streaks & podium -->
+  <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.3/dist/confetti.browser.min.js" defer crossorigin="anonymous"></script>
+
   <!-- KaTeX Math Rendering -->
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" crossorigin="anonymous">
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" crossorigin="anonymous"></script>
@@ -39,8 +45,8 @@
   <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore-compat.js"></script>
 
-  <link rel="stylesheet" href="theme.css?v=4">
-  <link rel="stylesheet" href="styles.css?v=4">
+  <link rel="stylesheet" href="theme.css?v=5">
+  <link rel="stylesheet" href="styles.css?v=5">
   <link rel="manifest" href="manifest.json">
   <link rel="icon" type="image/svg+xml" href="icon.svg">
   <meta name="theme-color" content="#0E0E10">
@@ -50,7 +56,7 @@
   <!-- AAA Boot / Loading Page (triggers immediately on site open) -->
   <div id="aaaBootLoader" class="aaa-boot-loader" role="status" aria-live="polite" aria-label="Loading QuizPilot">
     <div class="aaa-boot-glow" aria-hidden="true"></div>
-    <div class="aaa-boot-card">
+    <div class="aaa-boot-card hud-panel" data-augmented-ui="tl-clip br-clip border">
       <div class="aaa-boot-emblem" aria-hidden="true">
         <svg viewBox="0 0 64 64" width="56" height="56" fill="none">
           <polygon points="32,4 58,19 58,45 32,60 6,45 6,19" stroke="#F8FAFC" stroke-width="2.4" fill="rgba(245,158,11,0.1)"/>
@@ -257,12 +263,12 @@
     </button>
   </nav>
 
-  <script src="soundEngine.js?v=4"></script>
-  <script src="avatar.js?v=4"></script>
-  <script src="parser.js?v=4"></script>
-  <script src="ai-studio.js?v=4"></script>
-  <script src="firebase-sync.js?v=4"></script>
-  <script src="script.js?v=4"></script>
-  <script src="arena-runner.js?v=4"></script>
+  <script src="soundEngine.js?v=5"></script>
+  <script src="avatar.js?v=5"></script>
+  <script src="parser.js?v=5"></script>
+  <script src="ai-studio.js?v=5"></script>
+  <script src="firebase-sync.js?v=5"></script>
+  <script src="script.js?v=5"></script>
+  <script src="arena-runner.js?v=5"></script>
 </body>
 </html>

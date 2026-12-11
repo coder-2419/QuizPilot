@@ -8,7 +8,10 @@
 (function (root, factory) {
   const api = factory();
   if (typeof module === 'object' && module.exports) module.exports = api;
-  if (root) root.QuizPilotAI = api;
+  if (root) {
+    root.QuizPilotAI = api;
+    root.triggerVictoryBurst = api.triggerVictoryBurst;
+  }
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
 
@@ -81,9 +84,25 @@
   };
 
   // ========================================================================
-  // 2. Canvas Confetti Burst
+  // 2. Canvas Confetti Burst (canvas-confetti CDN + Canvas Fallback)
   // ========================================================================
-  function launchConfetti(durationMs = 2400) {
+  function triggerVictoryBurst(opts = {}) {
+    if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+    if (typeof confetti === 'function') {
+      try {
+        confetti({
+          particleCount: opts.particleCount || 55,
+          spread: opts.spread || 65,
+          origin: opts.origin || { y: 0.65 },
+          colors: opts.colors || ['#FF4655', '#ECE8E1', '#D4A72C']
+        });
+        return;
+      } catch {}
+    }
+    launchCanvasParticlesFallback(opts.durationMs || 1800);
+  }
+
+  function launchCanvasParticlesFallback(durationMs = 2400) {
     if (typeof document === 'undefined' || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
     const canvas = document.getElementById('confettiCanvas');
     if (!canvas) return;
@@ -92,8 +111,8 @@
 
     canvas.width = window.innerWidth;
     canvas.height = window.innerHeight;
-    const colors = ['#ECE8E1', '#FF4655', '#D4A72C', '#22C55E', '#71717A'];
-    const particles = Array.from({ length: 90 }, () => ({
+    const colors = ['#FF4655', '#ECE8E1', '#D4A72C'];
+    const particles = Array.from({ length: 75 }, () => ({
       x: Math.random() * canvas.width,
       y: -20 - Math.random() * 140,
       w: 7 + Math.random() * 6,
@@ -124,6 +143,20 @@
       else ctx.clearRect(0, 0, canvas.width, canvas.height);
     }
     requestAnimationFrame(frame);
+  }
+
+  function launchConfetti(durationMs = 2400) {
+    if (typeof confetti === 'function') {
+      triggerVictoryBurst({ particleCount: 65, spread: 70, origin: { y: 0.65 } });
+      if (durationMs >= 2000) {
+        setTimeout(() => {
+          triggerVictoryBurst({ particleCount: 45, spread: 55, origin: { x: 0.25, y: 0.6 } });
+          triggerVictoryBurst({ particleCount: 45, spread: 55, origin: { x: 0.75, y: 0.6 } });
+        }, 220);
+      }
+      return;
+    }
+    launchCanvasParticlesFallback(durationMs);
   }
 
   // ========================================================================
@@ -518,6 +551,7 @@
     isSoundEnabled,
     setSoundEnabled,
     gameSounds,
+    triggerVictoryBurst,
     launchConfetti,
     loadAiConfig,
     saveAiConfig,

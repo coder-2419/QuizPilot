@@ -6,11 +6,15 @@
 (function (root, factory) {
   const api = factory();
   if (typeof module === 'object' && module.exports) module.exports = api;
-  if (root) root.QuizPilotSound = api;
+  if (root) {
+    root.QuizPilotSound = api;
+    root.soundFX = api;
+  }
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
 
   const SOUND_PREF_KEY = 'quizpilot_sound_enabled';
+  const MUTED_PREF_KEY = 'qp_muted';
   let audioCtx = null;
 
   function getAudioCtx() {
@@ -23,11 +27,19 @@
   }
 
   function isSoundEnabled() {
-    try { return localStorage.getItem(SOUND_PREF_KEY) !== 'false'; } catch { return true; }
+    try {
+      if (localStorage.getItem(MUTED_PREF_KEY) === 'true') return false;
+      return localStorage.getItem(SOUND_PREF_KEY) !== 'false';
+    } catch {
+      return true;
+    }
   }
 
   function setSoundEnabled(val) {
-    try { localStorage.setItem(SOUND_PREF_KEY, val ? 'true' : 'false'); } catch {}
+    try {
+      localStorage.setItem(SOUND_PREF_KEY, val ? 'true' : 'false');
+      localStorage.setItem(MUTED_PREF_KEY, val ? 'false' : 'true');
+    } catch {}
     return isSoundEnabled();
   }
 
@@ -36,6 +48,15 @@
     setSoundEnabled(next);
     if (next) click();
     return next;
+  }
+
+  function toggleMute() {
+    const nextEnabled = toggleSound();
+    return !nextEnabled;
+  }
+
+  function isMuted() {
+    return !isSoundEnabled();
   }
 
   function tone(freq, durSec, type = 'sine', delay = 0, vol = 0.06, slideTo = null) {
@@ -59,8 +80,8 @@
     } catch {}
   }
 
-  function hover() { tone(880, 0.028, 'sine', 0, 0.018, 1020); }
-  function click() { tone(540, 0.048, 'triangle', 0, 0.045, 420); }
+  function hover() { tone(620, 0.028, 'triangle', 0, 0.022, 740); }
+  function click() { tone(180, 0.065, 'sine', 0, 0.09, 320); }
   function join() {
     tone(440, 0.09, 'triangle', 0, 0.055, 587.33);
     tone(659.25, 0.14, 'sine', 0.06, 0.065);
@@ -111,12 +132,32 @@
     tone(1046.5, 0.42, 'sine', 0.4, 0.095);
   }
 
+  // Auto-attach subtle hover & click audio to interactive game buttons/cards
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    let lastHoverTarget = null;
+    let lastHoverMs = 0;
+    document.addEventListener('mouseover', e => {
+      const target = e.target && e.target.closest ? e.target.closest('button, .hud-card, .tb-quiz-row, .arena-tile, .aaa-wardrobe-tile') : null;
+      if (!target || target === lastHoverTarget || target.disabled) return;
+      const now = Date.now();
+      if (now - lastHoverMs < 45) return;
+      lastHoverTarget = target;
+      lastHoverMs = now;
+      hover();
+    }, true);
+    document.addEventListener('mouseout', e => {
+      if (lastHoverTarget && e.target === lastHoverTarget) lastHoverTarget = null;
+    }, true);
+  }
+
   return {
     isSoundEnabled,
     isEnabled: isSoundEnabled,
+    isMuted,
     setSoundEnabled,
     setEnabled: setSoundEnabled,
     toggleSound,
+    toggleMute,
     toggle: toggleSound,
     hover,
     click,

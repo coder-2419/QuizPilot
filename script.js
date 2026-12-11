@@ -475,9 +475,9 @@
         applyAmbientAuraRgb(Av.getAuraMeta(nextCfg).rgb);
         renderLockerSection();
       },
-      onRandomize: () => {
+      onRandomize: engine => {
         if (Sfx) Sfx.click();
-        state.lockerDraft = Av.randomAvatarConfig();
+        state.lockerDraft = Av.randomAvatarConfig(engine);
         applyAmbientAuraRgb(Av.getAuraMeta(state.lockerDraft).rgb);
         renderLockerSection();
       },
@@ -515,9 +515,9 @@
           redraw();
           if (onCloseRefresh) onCloseRefresh();
         },
-        onRandomize: async () => {
+        onRandomize: async engine => {
           if (Sfx) Sfx.click();
-          state.lockerDraft = Av.randomAvatarConfig();
+          state.lockerDraft = Av.randomAvatarConfig(engine);
           await persistAvatarConfig(state.lockerDraft);
           redraw();
           if (onCloseRefresh) onCloseRefresh();
@@ -701,7 +701,7 @@
         </div>
 
         <aside class="tb-command-dock">
-          <div class="tb-frame" style="padding:18px; display:flex; flex-direction:column; gap:14px; flex:1; justify-content:space-between;">
+          <div class="tb-frame hud-panel" data-augmented-ui="tl-clip br-clip border" style="padding:18px; display:flex; flex-direction:column; gap:14px; flex:1; justify-content:space-between;">
             <div style="display:flex; flex-direction:column; gap:14px;">
               <div class="tb-dock-header">
                 <span class="aaa-kicker">COMMAND DOCK</span>
@@ -762,7 +762,7 @@
                   MANAGE QUESTION BANKS (${banks.length})
                 </button>
               `}
-              <button type="button" class="btn-tier-1" style="width:100%;" onclick="launchHubMission()">
+              <button type="button" class="btn-mission" data-augmented-ui="tl-clip br-clip exe" style="width:100%;" onclick="launchHubMission()">
                 ${hubMode === 'multiplayer' ? (selectedQuiz ? 'ENTER LOBBY' : 'BUILD & HOST') : (selectedQuiz ? 'PLAY NOW' : 'CREATE QUIZ')}
               </button>
             </div>
@@ -1349,7 +1349,7 @@
           <span class="aaa-kicker">MULTI-FILE UPLOAD</span>
           <h3 style="font-size:1.25rem; margin:2px 0;">DROP QUESTION PAPERS HERE OR BROWSE FILES</h3>
           <p style="font-size:0.84rem; color:var(--text-sub); max-width:560px;">Supports PDF (text &amp; scanned OCR), DOCX (Word OMML Math), PNG/JPEG/WEBP, TXT, CSV, JSON. (Max 50 MB each)</p>
-          <button type="button" class="btn-tier-1 btn-tier-sm" style="margin-top:6px;" onclick="event.stopPropagation(); document.getElementById('multiFileUploadInput').click();">SELECT FILES TO UPLOAD</button>
+          <button type="button" class="btn-mission" data-augmented-ui="tl-clip br-clip exe" style="margin-top:6px; min-height:38px; padding:8px 18px; font-size:0.95rem;" onclick="event.stopPropagation(); document.getElementById('multiFileUploadInput').click();">SELECT FILES TO UPLOAD</button>
         </div>
 
         <div style="display:flex; gap:12px; flex-wrap:wrap; align-items:center; margin-top:12px;">

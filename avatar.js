@@ -7,7 +7,10 @@
 (function (root, factory) {
   const api = factory();
   if (typeof module === 'object' && module.exports) module.exports = api;
-  if (root) root.QuizPilotAvatar = api;
+  if (root) {
+    root.QuizPilotAvatar = api;
+    root.getAvatarUrl = api.getAvatarUrl;
+  }
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
 
@@ -111,6 +114,65 @@
     { id: 'void_violet', name: 'Field Olive', hex: '#65785E', rgb: '101, 120, 94', rarity: 'EPIC' }
   ];
 
+  const DEFAULT_DICEBEAR = {
+    seed: 'player-1',
+    top: 'shortFlat',
+    accessories: 'prescription02',
+    clothing: 'hoodie',
+    clothesColor: '262e33',
+    skinColor: 'edb98a'
+  };
+
+  const DICEBEAR_TOPS = [
+    { id: 'shortFlat', name: 'Tactical Cut' },
+    { id: 'shortCurly', name: 'Curly Crop' },
+    { id: 'shortRound', name: 'Clean Trim' },
+    { id: 'theCaesar', name: 'Caesar' },
+    { id: 'sides', name: 'Operator Undercut' },
+    { id: 'bob', name: 'Sleek Bob' },
+    { id: 'bun', name: 'Tactical Bun' },
+    { id: 'curly', name: 'Voluminous' },
+    { id: 'straight01', name: 'Straight' },
+    { id: 'dreads01', name: 'Locs' },
+    { id: 'winterHat02', name: 'Field Beanie' },
+    { id: 'hat', name: 'Spec Cap' }
+  ];
+
+  const DICEBEAR_ACCESSORIES = [
+    { id: 'none', name: 'None' },
+    { id: 'prescription02', name: 'Tactical Frames' },
+    { id: 'sunglasses', name: 'Stealth Shades' },
+    { id: 'wayfarers', name: 'Wayfarers' },
+    { id: 'round', name: 'Round Lenses' },
+    { id: 'kurt', name: 'Visor Frames' }
+  ];
+
+  const DICEBEAR_CLOTHING = [
+    { id: 'hoodie', name: 'Field Hoodie' },
+    { id: 'blazerAndShirt', name: 'Director Blazer' },
+    { id: 'collarAndSweater', name: 'Tactical Collar' },
+    { id: 'graphicShirt', name: 'Team Jersey' },
+    { id: 'overall', name: 'Flight Rig' },
+    { id: 'shirtCrewNeck', name: 'Crew Tee' }
+  ];
+
+  const DICEBEAR_CLOTHES_COLORS = [
+    { id: '262e33', name: 'Matte Slate' },
+    { id: '1d3557', name: 'Tactical Navy' },
+    { id: '7f1d1d', name: 'Signal Crimson' },
+    { id: '3d4a3a', name: 'Field Olive' },
+    { id: 'ece8e1', name: 'Warm Bone' },
+    { id: 'b45309', name: 'Muted Brass' }
+  ];
+
+  const DICEBEAR_SKIN_COLORS = [
+    { id: 'ffdbb4', name: 'Fair' },
+    { id: 'edb98a', name: 'Sand' },
+    { id: 'd08b5b', name: 'Olive' },
+    { id: 'ae5d29', name: 'Bronze' },
+    { id: '614335', name: 'Umber' }
+  ];
+
   const DEFAULT_AVATAR_CONFIG = {
     skinTone: 'sand',
     headStyle: 'tactical_fade',
@@ -120,16 +182,28 @@
     outfitPrimary: '#18181B',
     outfitAccent: '#FF4655',
     backGear: 'none',
-    backdropAura: 'obsidian_pulse'
+    backdropAura: 'obsidian_pulse',
+    avatarEngine: 'vector',
+    seed: DEFAULT_DICEBEAR.seed,
+    top: DEFAULT_DICEBEAR.top,
+    accessories: DEFAULT_DICEBEAR.accessories,
+    clothing: DEFAULT_DICEBEAR.clothing,
+    clothesColor: DEFAULT_DICEBEAR.clothesColor,
+    skinColor: DEFAULT_DICEBEAR.skinColor
   };
 
   function safeHex(val, fallback) {
     return /^#[0-9a-fA-F]{6}$/.test(String(val || '')) ? String(val) : fallback;
   }
 
+  function safeBareHex(val, fallback) {
+    const clean = String(val || '').replace(/^#/, '').toLowerCase();
+    return /^[0-9a-f]{6}$/.test(clean) ? clean : fallback;
+  }
+
   function sanitizeAvatarConfig(raw) {
     const c = raw && typeof raw === 'object' ? raw : {};
-    return {
+    const out = {
       skinTone: SKIN_TONES.some(s => s.id === c.skinTone) ? c.skinTone : DEFAULT_AVATAR_CONFIG.skinTone,
       headStyle: HEAD_STYLES.some(h => h.id === c.headStyle) ? c.headStyle : DEFAULT_AVATAR_CONFIG.headStyle,
       hairColor: safeHex(c.hairColor, DEFAULT_AVATAR_CONFIG.hairColor),
@@ -140,6 +214,30 @@
       backGear: BACK_GEAR.some(g => g.id === c.backGear) ? c.backGear : DEFAULT_AVATAR_CONFIG.backGear,
       backdropAura: BACKDROP_AURAS.some(a => a.id === c.backdropAura) ? c.backdropAura : DEFAULT_AVATAR_CONFIG.backdropAura
     };
+    if (c.avatarEngine === 'dicebear') out.avatarEngine = 'dicebear';
+    else if (c.avatarEngine === 'vector') out.avatarEngine = 'vector';
+    if (typeof c.seed === 'string' && c.seed.trim()) out.seed = c.seed.trim().slice(0, 48);
+    if (DICEBEAR_TOPS.some(t => t.id === c.top)) out.top = c.top;
+    if (DICEBEAR_ACCESSORIES.some(a => a.id === c.accessories)) out.accessories = c.accessories;
+    if (DICEBEAR_CLOTHING.some(cl => cl.id === c.clothing)) out.clothing = c.clothing;
+    if (c.clothesColor) out.clothesColor = safeBareHex(c.clothesColor, DEFAULT_DICEBEAR.clothesColor);
+    if (c.skinColor) out.skinColor = safeBareHex(c.skinColor, DEFAULT_DICEBEAR.skinColor);
+    return out;
+  }
+
+  function getAvatarUrl(config = DEFAULT_DICEBEAR) {
+    const c = config && typeof config === 'object' ? config : DEFAULT_DICEBEAR;
+    const acc = c.accessories && DICEBEAR_ACCESSORIES.some(a => a.id === c.accessories) ? c.accessories : DEFAULT_DICEBEAR.accessories;
+    const params = new URLSearchParams({
+      seed: String(c.seed || DEFAULT_DICEBEAR.seed).slice(0, 48),
+      top: DICEBEAR_TOPS.some(t => t.id === c.top) ? c.top : DEFAULT_DICEBEAR.top,
+      accessories: acc === 'none' ? 'prescription02' : acc,
+      accessoriesProbability: acc === 'none' ? '0' : '100',
+      clothing: DICEBEAR_CLOTHING.some(cl => cl.id === c.clothing) ? c.clothing : DEFAULT_DICEBEAR.clothing,
+      clothesColor: safeBareHex(c.clothesColor || c.outfitPrimary, DEFAULT_DICEBEAR.clothesColor),
+      skinColor: safeBareHex(c.skinColor, DEFAULT_DICEBEAR.skinColor)
+    });
+    return `https://api.dicebear.com/9.x/avataaars/svg?${params.toString()}`;
   }
 
   function loadLocalAvatarConfig() {
@@ -162,9 +260,9 @@
     return BACKDROP_AURAS.find(a => a.id === clean.backdropAura) || BACKDROP_AURAS[0];
   }
 
-  function randomAvatarConfig() {
+  function randomAvatarConfig(preserveEngine) {
     const pick = arr => arr[Math.floor(Math.random() * arr.length)];
-    return {
+    const cfg = {
       skinTone: pick(SKIN_TONES).id,
       headStyle: pick(HEAD_STYLES).id,
       hairColor: pick(HAIR_COLORS).hex,
@@ -175,6 +273,16 @@
       backGear: pick(BACK_GEAR).id,
       backdropAura: pick(BACKDROP_AURAS).id
     };
+    if (preserveEngine === 'dicebear') {
+      cfg.avatarEngine = 'dicebear';
+      cfg.seed = `op-${Math.floor(1000 + Math.random() * 9000)}`;
+      cfg.top = pick(DICEBEAR_TOPS).id;
+      cfg.accessories = pick(DICEBEAR_ACCESSORIES).id;
+      cfg.clothing = pick(DICEBEAR_CLOTHING).id;
+      cfg.clothesColor = pick(DICEBEAR_CLOTHES_COLORS).id;
+      cfg.skinColor = pick(DICEBEAR_SKIN_COLORS).id;
+    }
+    return cfg;
   }
 
   function generateBotAvatarConfig(seedStr = 'bot') {
@@ -609,9 +717,14 @@
   }
 
   function renderAvatarHtml(rawConfig, opts = {}) {
+    const cfg = sanitizeAvatarConfig(rawConfig);
     const mode = opts.mode === 'portrait' ? 'portrait' : 'full';
     const cls = ['avatar-renderer', `avatar-mode-${mode}`, opts.animate !== false && mode === 'full' ? 'avatar-idle-float' : '', opts.className || ''].filter(Boolean).join(' ');
-    return `<div class="${cls}">${renderAvatarSvg(rawConfig, opts)}</div>`;
+    if (cfg.avatarEngine === 'dicebear') {
+      const url = getAvatarUrl(cfg).replace(/"/g, '&quot;');
+      return `<div class="${cls}"><img class="avatar-svg mode-${mode}" src="${url}" alt="Player Avatar" loading="lazy" style="object-fit:contain;" onerror="this.style.display='none'; if(this.nextElementSibling) this.nextElementSibling.style.display='block';"><span style="display:none; width:100%; height:100%;">${renderAvatarSvg(cfg, opts)}</span></div>`;
+    }
+    return `<div class="${cls}">${renderAvatarSvg(cfg, opts)}</div>`;
   }
 
   const RARITY_LIST = {
@@ -633,19 +746,22 @@
   function renderAvatarLockerUi(container, options = {}) {
     if (!container) return;
     const isModal = Boolean(options.isModal);
-    const activeTab = options.activeTab || 'outfit';
     const draft = sanitizeAvatarConfig(options.draftConfig || loadLocalAvatarConfig());
+    const activeEngine = draft.avatarEngine === 'dicebear' ? 'dicebear' : 'vector';
+    const activeTab = activeEngine === 'dicebear' ? 'dicebear' : (options.activeTab === 'dicebear' ? 'outfit' : (options.activeTab || 'outfit'));
     const playerName = options.playerName || 'OPERATOR';
     const level = options.level || 1;
     const aura = getAuraMeta(draft);
 
-    const tabs = [
-      { id: 'outfit', label: 'OUTFIT' },
-      { id: 'head', label: 'HEAD' },
-      { id: 'eyes', label: 'EYES' },
-      { id: 'gear', label: 'GEAR' },
-      { id: 'colors', label: 'COLORS' }
-    ];
+    const tabs = activeEngine === 'dicebear'
+      ? [{ id: 'dicebear', label: 'DICEBEAR AVATAR' }]
+      : [
+          { id: 'outfit', label: 'OUTFIT' },
+          { id: 'head', label: 'HEAD' },
+          { id: 'eyes', label: 'EYES' },
+          { id: 'gear', label: 'GEAR' },
+          { id: 'colors', label: 'COLORS' }
+        ];
 
     const listMap = {
       outfit: OUTFIT_STYLES,
@@ -666,13 +782,13 @@
 
     container.innerHTML = `
       <div class="aaa-locker-shell ${isModal ? 'is-modal-locker' : ''}">
-        <div class="aaa-locker-stage" style="--stage-aura-rgb:${aura.rgb}; --stage-aura-hex:${aura.hex};">
+        <div class="aaa-locker-stage hud-panel" data-augmented-ui="tl-clip br-clip border" style="--stage-aura-rgb:${aura.rgb}; --stage-aura-hex:${aura.hex};">
           <div class="aaa-locker-stage-head">
             <div>
               <span class="aaa-kicker">IDENTITY LOADOUT · LV.${level}</span>
               <h2 class="aaa-display-title" style="font-size:1.85rem; margin-top:2px;">${String(playerName).replace(/[<>&"]/g, '')}</h2>
             </div>
-            <span class="aaa-rarity-pill" style="border-color:${aura.hex}; color:${aura.hex};">${aura.name} Aura</span>
+            <span class="aaa-rarity-pill" style="border-color:${aura.hex}; color:${aura.hex};">${activeEngine === 'dicebear' ? 'DICEBEAR API' : `${aura.name} Aura`}</span>
           </div>
 
           <div class="aaa-hologram-showcase">
@@ -684,12 +800,18 @@
 
           <div class="aaa-locker-stage-actions">
             <button type="button" class="btn-tier-2" data-locker-action="randomize">RANDOMIZE</button>
-            <button type="button" class="btn-tier-1" data-locker-action="save">SAVE LOADOUT</button>
+            <button type="button" class="btn-mission" data-augmented-ui="tl-clip br-clip exe" data-locker-action="save">SAVE LOADOUT</button>
             ${isModal ? `<button type="button" class="btn-tier-3" data-locker-action="close">RETURN TO LOBBY</button>` : ''}
           </div>
         </div>
 
         <div class="aaa-locker-drawer">
+          <div style="padding:12px 14px; border-bottom:1px solid var(--line-subtle);">
+            <div class="tb-segmented" role="group" aria-label="Avatar Engine">
+              <button type="button" class="${activeEngine === 'vector' ? 'active' : ''}" data-locker-engine="vector">TACTICAL VECTOR</button>
+              <button type="button" class="${activeEngine === 'dicebear' ? 'active' : ''}" data-locker-engine="dicebear">DICEBEAR API</button>
+            </div>
+          </div>
           <div class="aaa-locker-tabs" role="tablist">
             ${tabs.map(t => `
               <button type="button" role="tab" aria-selected="${activeTab === t.id}" class="aaa-locker-tab ${activeTab === t.id ? 'active' : ''}" data-locker-tab="${t.id}">
@@ -698,7 +820,57 @@
           </div>
 
           <div class="aaa-locker-drawer-body">
-            ${activeTab === 'colors' ? `
+            ${activeEngine === 'dicebear' ? `
+              <div class="aaa-color-section">
+                <div class="aaa-color-group">
+                  <div class="aaa-color-label">PLAYER SEED</div>
+                  <div style="display:flex; gap:8px;">
+                    <input type="text" id="dicebearSeedInput" class="arcade-input" value="${String(draft.seed || 'player-1').replace(/"/g, '&quot;')}" placeholder="player-1">
+                    <button type="button" class="btn-tier-2 btn-tier-sm" data-locker-action="apply-seed">APPLY</button>
+                  </div>
+                </div>
+                <div class="aaa-color-group">
+                  <div class="aaa-color-label">HAIR / HEADWEAR</div>
+                  <div class="aaa-aura-grid">
+                    ${DICEBEAR_TOPS.map(t => `
+                      <button type="button" class="aaa-aura-tile ${(draft.top || DEFAULT_DICEBEAR.top) === t.id ? 'active' : ''}" data-locker-prop="top" data-locker-val="${t.id}">${t.name}</button>
+                    `).join('')}
+                  </div>
+                </div>
+                <div class="aaa-color-group">
+                  <div class="aaa-color-label">EYEWEAR / ACCESSORIES</div>
+                  <div class="aaa-aura-grid">
+                    ${DICEBEAR_ACCESSORIES.map(a => `
+                      <button type="button" class="aaa-aura-tile ${(draft.accessories || DEFAULT_DICEBEAR.accessories) === a.id ? 'active' : ''}" data-locker-prop="accessories" data-locker-val="${a.id}">${a.name}</button>
+                    `).join('')}
+                  </div>
+                </div>
+                <div class="aaa-color-group">
+                  <div class="aaa-color-label">OUTFIT</div>
+                  <div class="aaa-aura-grid">
+                    ${DICEBEAR_CLOTHING.map(cl => `
+                      <button type="button" class="aaa-aura-tile ${(draft.clothing || DEFAULT_DICEBEAR.clothing) === cl.id ? 'active' : ''}" data-locker-prop="clothing" data-locker-val="${cl.id}">${cl.name}</button>
+                    `).join('')}
+                  </div>
+                </div>
+                <div class="aaa-color-group">
+                  <div class="aaa-color-label">CLOTHES COLOR</div>
+                  <div class="aaa-swatch-grid">
+                    ${DICEBEAR_CLOTHES_COLORS.map(c => `
+                      <button type="button" class="aaa-swatch-btn ${(draft.clothesColor || DEFAULT_DICEBEAR.clothesColor) === c.id ? 'active' : ''}" title="${c.name}" style="background:#${c.id};" data-locker-prop="clothesColor" data-locker-val="${c.id}"></button>
+                    `).join('')}
+                  </div>
+                </div>
+                <div class="aaa-color-group">
+                  <div class="aaa-color-label">SKIN TONE</div>
+                  <div class="aaa-swatch-grid">
+                    ${DICEBEAR_SKIN_COLORS.map(s => `
+                      <button type="button" class="aaa-swatch-btn ${(draft.skinColor || DEFAULT_DICEBEAR.skinColor) === s.id ? 'active' : ''}" title="${s.name}" style="background:#${s.id};" data-locker-prop="skinColor" data-locker-val="${s.id}"></button>
+                    `).join('')}
+                  </div>
+                </div>
+              </div>
+            ` : activeTab === 'colors' ? `
               <div class="aaa-color-section">
                 <div class="aaa-color-group">
                   <div class="aaa-color-label">SKIN TONE (6)</div>
@@ -774,6 +946,22 @@
         </div>
       </div>`;
 
+    container.querySelectorAll('[data-locker-engine]').forEach(btn => {
+      btn.onclick = () => {
+        const next = { ...draft, avatarEngine: btn.dataset.lockerEngine };
+        if (options.onChange) options.onChange(next);
+      };
+    });
+    const seedBtn = container.querySelector('[data-locker-action="apply-seed"]');
+    const seedInp = container.querySelector('#dicebearSeedInput');
+    if (seedBtn && seedInp) {
+      const applySeed = () => {
+        const val = (seedInp.value || '').trim() || 'player-1';
+        if (options.onChange) options.onChange({ ...draft, seed: val });
+      };
+      seedBtn.onclick = applySeed;
+      seedInp.onkeydown = e => { if (e.key === 'Enter') applySeed(); };
+    }
     container.querySelectorAll('[data-locker-tab]').forEach(btn => {
       btn.onclick = () => { if (options.onTabChange) options.onTabChange(btn.dataset.lockerTab); };
     });
@@ -790,7 +978,7 @@
       };
     });
     const randBtn = container.querySelector('[data-locker-action="randomize"]');
-    if (randBtn) randBtn.onclick = () => options.onRandomize && options.onRandomize();
+    if (randBtn) randBtn.onclick = () => options.onRandomize && options.onRandomize(activeEngine);
     const saveBtn = container.querySelector('[data-locker-action="save"]');
     if (saveBtn) saveBtn.onclick = () => options.onSave && options.onSave(draft);
     const closeBtn = container.querySelector('[data-locker-action="close"]');
@@ -799,6 +987,7 @@
 
   return {
     AVATAR_LOCAL_KEY,
+    DEFAULT_DICEBEAR,
     SKIN_TONES,
     HAIR_COLORS,
     OUTFIT_PRIMARIES,
@@ -809,6 +998,7 @@
     BACK_GEAR,
     BACKDROP_AURAS,
     DEFAULT_AVATAR_CONFIG,
+    getAvatarUrl,
     sanitizeAvatarConfig,
     loadLocalAvatarConfig,
     saveLocalAvatarConfig,

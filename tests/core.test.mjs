@@ -262,7 +262,29 @@ test('Full 7-script browser boot executes cleanly and initializes app shell with
     assert.equal(typeof sandbox.bootstrapAuthAndApp, 'function');
     assert.equal(typeof sandbox.toggleLiveMultiChoice, 'function');
     assert.equal(typeof sandbox.enterTestFullscreen, 'function');
+    assert.equal(typeof sandbox.soundFX, 'object');
+    assert.equal(typeof sandbox.soundFX.hover, 'function');
+    assert.equal(typeof sandbox.getAvatarUrl, 'function');
+    assert.equal(typeof sandbox.triggerVictoryBurst, 'function');
   } finally {
     timers.forEach(id => clearTimeout(id));
   }
+});
+
+test('DiceBear getAvatarUrl builds valid SVG endpoint URLs and supports offline fallback', () => {
+  const url = Av.getAvatarUrl({
+    seed: 'ace-1',
+    top: 'shortFlat',
+    accessories: 'none',
+    clothing: 'hoodie',
+    clothesColor: '262e33',
+    skinColor: 'edb98a'
+  });
+  assert.match(url, /^https:\/\/api\.dicebear\.com\/9\.x\/avataaars\/svg\?/);
+  assert.match(url, /accessoriesProbability=0/);
+  assert.match(url, /seed=ace-1/);
+
+  const html = Av.renderAvatarHtml({ avatarEngine: 'dicebear', seed: 'ace-1' }, { mode: 'full' });
+  assert.match(html, /api\.dicebear\.com\/9\.x\/avataaars\/svg/);
+  assert.match(html, /<svg/);
 });

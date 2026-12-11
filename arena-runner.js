@@ -1443,7 +1443,8 @@
         R.myGrade.lastPointsDelta = pts;
         if (Sfx) Sfx.correct(R.myGrade.streak);
         spawnFloatingXpPopup(`+${Math.max(25, Math.round(pts / 16))} XP`);
-        if (R.myGrade.streak >= 2) AI.launchConfetti(1400);
+        if (R.myGrade.streak >= 3 && typeof AI.triggerVictoryBurst === 'function') AI.triggerVictoryBurst();
+        else if (R.myGrade.streak >= 2) AI.launchConfetti(1400);
       } else {
         R.myGrade.streak = 0;
         R.myGrade.lastQuestionCorrect = false;
@@ -1505,8 +1506,8 @@
       </div>
 
       <div class="runner-body">
-        <div class="game-card" style="text-align:center; padding:26px 20px;">
-          <span class="aaa-kicker">VICTORY PODIUM</span>
+        <div class="game-card hud-panel" data-augmented-ui="tl-clip br-clip border" style="text-align:center; padding:26px 20px;">
+          <span class="hud-tag">VICTORY PODIUM</span>
           <h1 style="font-size:2.4rem; margin-top:6px;">${E.escapeHtml(mySummary)}</h1>
 
           <div class="podium-stage">
@@ -1563,7 +1564,7 @@
             ${canPlayAgain ? `<button class="btn-tier-2" onclick="advanceSimulatedLiveDemo('lobby')">RETURN TO LOBBY</button>` : ''}
             <button class="btn-tier-2" onclick="cleanupRunner(); switchTab('locker');">CUSTOMIZE AVATAR</button>
           </div>
-          <button class="btn-tier-1" onclick="${canPlayAgain ? `advanceSimulatedLiveDemo('lobby')` : `cleanupRunner(); switchTab('studio');`}">${canPlayAgain ? 'PLAY AGAIN' : 'RETURN HOME'}</button>
+          <button class="btn-mission" data-augmented-ui="tl-clip br-clip exe" onclick="${canPlayAgain ? `advanceSimulatedLiveDemo('lobby')` : `cleanupRunner(); switchTab('studio');`}">${canPlayAgain ? 'PLAY AGAIN' : 'RETURN HOME'}</button>
         </div>
       </div>
 
@@ -1705,9 +1706,9 @@
         </div>
 
         <div class="runner-body">
-          <div class="aaa-squad-header">
+          <div class="aaa-squad-header hud-panel" data-augmented-ui="tl-clip br-clip border">
             <div>
-              <span class="aaa-kicker">PRE-MATCH LOBBY</span>
+              <span class="hud-tag">PRE-MATCH LOBBY</span>
               <h1 style="font-size:2.1rem; margin-top:4px;">${E.escapeHtml(st.title)}</h1>
               <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px;">
                 <span class="game-pill pill-exam">${st.totalQuestions} ROUNDS · ${R.isSimulated ? 'SOLO SCRIMMAGE' : 'RANKED LIVE'}</span>
@@ -1728,7 +1729,7 @@
               </button>
             </div>
             ${R.isSimulated
-              ? `<button type="button" class="btn-tier-1" onclick="launchSimulatedSquadCountdown()">START MATCH</button>`
+              ? `<button type="button" class="btn-mission" data-augmented-ui="tl-clip br-clip exe" onclick="launchSimulatedSquadCountdown()">START MATCH</button>`
               : `<div class="game-pill pill-exam">WAITING FOR HOST START</div>`}
           </div>
         </div>`;
@@ -1800,8 +1801,8 @@
               ${R.isSimulated ? `<button class="btn-tier-1 btn-tier-sm" onclick="advanceSimulatedLiveDemo('next')">${st.currentQuestionIndex+1>=st.totalQuestions?'VIEW PODIUM':'NEXT ROUND'}</button>` : ''}
             </div>` : ''}
 
-          <div class="game-card" style="padding:32px;">
-            <div class="field-label" style="margin-bottom:10px; font-family:var(--font-mono);">QUESTION ${qNumPad} // ${qTotPad}</div>
+          <div class="game-card hud-panel" data-augmented-ui="tl-clip br-clip border" style="padding:32px;">
+            <div class="hud-tag" style="margin-bottom:10px;">QUESTION ${qNumPad} // ${qTotPad}</div>
             <div style="font-size:1.25rem; font-weight:600; line-height:1.55;">${E.renderMathHtml(q?.stemMd || 'Waiting for next round...')}</div>
             ${E.sanitizeImageDataUrl(q?.cropDataUrl) ? `<img src="${E.sanitizeImageDataUrl(q.cropDataUrl)}" class="crop-thumb" style="margin-top:14px;" alt="Question visual">` : ''}
           </div>
