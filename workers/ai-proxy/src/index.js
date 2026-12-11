@@ -110,9 +110,11 @@ async function callUpstreamFreeLlm(systemPrompt, userPrompt, env) {
     });
     if (res.ok) {
       const data = await res.json();
-      return parseJsonFromModel(data?.candidates?.[0]?.content?.parts?.[0]?.text || '{}');
+      const parsed = parseJsonFromModel(data?.candidates?.[0]?.content?.parts?.[0]?.text || '{}');
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) parsed._provider = 'gemini';
+      return parsed;
     }
-    if (res.status !== 429 && !env.GROQ_API_KEY) {
+    if (!env.GROQ_API_KEY && !env.AI) {
       throw new Error(`Upstream AI unavailable (${res.status})`);
     }
   }

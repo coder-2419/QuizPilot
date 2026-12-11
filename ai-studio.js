@@ -976,7 +976,7 @@
             d.answerKey = { type: 'single_mcq', correctOptionId: cid };
             d.autoAnswered = true;
             d.autoAnswerConfidence = 'high';
-            d.autoAnswerSource = cfg.provider === 'platform' ? 'ai-70b' : cfg.provider;
+            d.autoAnswerSource = res?._provider || (cfg.provider === 'platform' ? 'ai-70b' : cfg.provider);
             d.warnings = (Array.isArray(d.warnings) ? d.warnings : []).filter(w => w !== 'missing_answer_key');
             solved++;
           }
