@@ -568,8 +568,9 @@
       showToast(`Welcome to QuizPilot, ${user.displayName || user.email}!`);
     } catch (err) {
       const code = err?.code || '';
+      const host = window.location?.hostname || 'this domain';
       const msg = code === 'auth/unauthorized-domain'
-        ? 'Google OAuth is blocked on this local address (e.g. 127.0.0.1 or file://). Open via http://localhost:<port>, add this domain in Firebase Console -> Authentication -> Authorized domains, or sign in with Email & Password below.'
+        ? `Google OAuth is not authorized for "${host}" yet. Add "${host}" in Firebase Console -> Authentication -> Settings -> Authorized domains, open https://quizpilot-2419.web.app, or sign in with Email & Password below.`
         : (err?.message || 'Could not complete Google Sign-In.');
       showAppPrompt({ title: 'Google Sign-In Issue', message: msg });
     }
