@@ -1,4 +1,4 @@
-const CACHE_NAME = 'quizpilot-v5';
+const CACHE_NAME = 'quizpilot-v6';
 const APP_SHELL = [
   './',
   './index.html',
@@ -21,10 +21,7 @@ self.addEventListener('install', event => {
   event.waitUntil(
     caches.open(CACHE_NAME)
       .then(cache => Promise.allSettled(APP_SHELL.map(url => cache.add(url))))
-      .then(() => {
-        if (!self.registration.active) return self.skipWaiting();
-        return undefined;
-      })
+      .then(() => self.skipWaiting())
   );
 });
 
@@ -60,7 +57,7 @@ self.addEventListener('fetch', event => {
   const cleanUrl = `${url.origin}${url.pathname}`;
 
   event.respondWith(
-    fetch(request)
+    fetch(request, { cache: 'no-cache' })
       .then(response => {
         if (response && response.ok && response.type === 'basic') {
           const copy = response.clone();

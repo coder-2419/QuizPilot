@@ -1356,8 +1356,8 @@
           <label style="display:inline-flex; align-items:center; gap:6px; font-size:0.86rem; font-weight:700;">
             <input type="checkbox" id="impOcrToggle" checked> Enable Tesseract OCR for Scanned Papers/Images
           </label>
-          <input id="impDefSubj" class="arcade-input" style="width:180px; padding:7px 10px;" placeholder="Default Subject (optional)">
-          <input id="impDefTopic" class="arcade-input" style="width:180px; padding:7px 10px;" placeholder="Default Topic (optional)">
+          <input id="impDefSubj" class="arcade-input" style="width:225px; padding:7px 10px;" placeholder="Default Subject (optional)">
+          <input id="impDefTopic" class="arcade-input" style="width:225px; padding:7px 10px;" placeholder="Default Topic (optional)">
         </div>
 
         ${state.importFiles.length ? `

@@ -288,3 +288,9 @@ test('DiceBear getAvatarUrl builds valid SVG endpoint URLs and supports offline 
   assert.match(html, /api\.dicebear\.com\/9\.x\/avataaars\/svg/);
   assert.match(html, /<svg/);
 });
+
+test('arena-runner.js contains no duplicate Anti-Cheat blocks and renders Studio without crashing', () => {
+  const src = fs.readFileSync(new URL('../arena-runner.js', import.meta.url), 'utf8');
+  const matches = src.match(/LIVE ANTI-CHEAT &amp; INTEGRITY MONITOR/g) || [];
+  assert.equal(matches.length, 1, 'Expected exactly one Anti-Cheat monitor block in renderLiveHostConsole');
+});

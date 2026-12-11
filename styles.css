@@ -268,7 +268,8 @@
   padding: 3px;
   gap: 4px;
 }
-.tb-seg-btn {
+.tb-seg-btn,
+.tb-segmented button {
   border: none;
   background: transparent;
   color: var(--text-sub);
@@ -280,8 +281,14 @@
   padding: 8px 10px;
   border-radius: var(--radius-xs);
   cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
 }
-.tb-seg-btn.active {
+.tb-seg-btn:hover,
+.tb-segmented button:hover {
+  color: var(--bone);
+}
+.tb-seg-btn.active,
+.tb-segmented button.active {
   background: var(--bone);
   color: var(--bone-ink);
 }
