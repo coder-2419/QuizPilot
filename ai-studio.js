@@ -750,6 +750,179 @@
     return { selected: [], selectedIds: [], matchReasons: {}, gapReport: 'Matcher unavailable.', source: 'none' };
   }
 
+  const STOP_WORDS = new Set([
+    'the', 'and', 'for', 'are', 'with', 'that', 'this', 'from', 'have', 'has', 'was', 'were',
+    'been', 'they', 'their', 'your', 'about', 'which', 'what', 'when', 'where', 'who', 'whom',
+    'into', 'onto', 'upon', 'than', 'then', 'only', 'some', 'most', 'each', 'such', 'more',
+    'following', 'choose', 'select', 'correct', 'option', 'answer', 'true', 'false', 'none'
+  ]);
+
+  function tokenizeMeaningful(text) {
+    return String(text || '')
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]/g, ' ')
+      .split(/\s+/)
+      .filter(w => w.length >= 3 && !STOP_WORDS.has(w));
+  }
+
+  function autoAnswerMissingMcqKeysLocal(drafts = [], rawText = '') {
+    if (!Array.isArray(drafts) || !drafts.length) return { answeredCount: 0 };
+    const chunks = String(rawText || '')
+      .split(/(?<=[.!?])\s+|\n+/)
+      .map(s => s.trim())
+      .filter(s => s.length >= 15);
+
+    // Compute simple document frequency across chunks for rarity weighting
+    const chunkTokensList = chunks.map(ch => new Set(tokenizeMeaningful(ch)));
+    const docFreq = new Map();
+    chunkTokensList.forEach(set => {
+      set.forEach(t => docFreq.set(t, (docFreq.get(t) || 0) + 1));
+    });
+    const tokenWeight = t => {
+      const df = docFreq.get(t) || 1;
+      return Math.max(1, 3.2 - Math.log2(df));
+    };
+
+    const stemsMatch = (a, b) => a === b || (a.length >= 5 && b.length >= 5 && (a.startsWith(b.slice(0, 5)) || b.startsWith(a.slice(0, 5))));
+
+    let answeredCount = 0;
+    drafts.forEach(d => {
+      if (!d || d.answerKey || !Array.isArray(d.options) || d.options.length < 2) return;
+      if (d.type !== 'single_mcq' && d.type !== 'multi_mcq') return;
+
+      const isNegativeStem = /\b(not|except|incorrect|false|least|unlike|never)\b/i.test(d.stemMd || '');
+      const stemTokens = tokenizeMeaningful(d.stemMd);
+
+      const scoredChunks = chunks.map((ch, idx) => {
+        const lower = ch.toLowerCase();
+        const chSet = chunkTokensList[idx];
+        let hits = 0;
+        stemTokens.forEach(t => {
+          if (lower.includes(t) || Array.from(chSet).some(ct => stemsMatch(ct, t))) {
+            hits += tokenWeight(t);
+          }
+        });
+        return { text: ch, lower, tokens: Array.from(chSet), hits };
+      }).filter(c => c.hits > 0).sort((a, b) => b.hits - a.hits).slice(0, 6);
+
+      const contextText = scoredChunks.map(c => c.lower).join(' ');
+      const contextTokens = scoredChunks.flatMap(c => c.tokens);
+      // Extract numbers/percentages/key terms from stem for local proximity matching
+      const stemAnchors = [
+        ...(String(d.stemMd || '').toLowerCase().match(/\b\d+(?:\.\d+)?%?\b/g) || []),
+        ...stemTokens.filter(t => t.length >= 5)
+      ];
+
+      const optionScores = d.options.map(opt => {
+        const optRaw = String(opt.textMd || '').trim();
+        const optLower = optRaw.toLowerCase();
+        let score = 0;
+
+        if (/\ball of the above\b|\ball of these\b/i.test(optLower)) {
+          const othersMatched = d.options.filter(o => o.id !== opt.id && tokenizeMeaningful(o.textMd).some(t => contextText.includes(t))).length;
+          return { opt, score: isNegativeStem ? -1 : (othersMatched >= 2 ? 12 : 2), isMeta: true };
+        }
+        if (/\bnone of the above\b|\bnone of these\b/i.test(optLower)) {
+          return { opt, score: 0.5, isMeta: true };
+        }
+        if (/\bboth\s+[a-d]\s+and\s+[a-d]\b/i.test(optLower)) {
+          return { opt, score: isNegativeStem ? 0 : 4, isMeta: true };
+        }
+
+        if (contextText && optLower.length >= 3 && contextText.includes(optLower)) {
+          score += 10;
+          const optIdx = contextText.indexOf(optLower);
+          stemAnchors.forEach(anc => {
+            const ancIdx = contextText.indexOf(anc);
+            if (ancIdx >= 0 && Math.abs(ancIdx - optIdx) <= 45) {
+              score += 5;
+            }
+          });
+        }
+        const optTokens = tokenizeMeaningful(optRaw);
+        optTokens.forEach(t => {
+          if (contextText.includes(t) || contextTokens.some(ct => stemsMatch(ct, t))) {
+            score += 2.4 * tokenWeight(t);
+          }
+          if (stemTokens.some(st => stemsMatch(st, t))) {
+            score += 0.9;
+          }
+        });
+        return { opt, score, isMeta: false };
+      });
+
+      let chosen;
+      let confidence = 'high';
+      if (isNegativeStem) {
+        const nonMeta = optionScores.filter(x => !x.isMeta);
+        const pool = nonMeta.length ? nonMeta : optionScores;
+        pool.sort((a, b) => a.score - b.score);
+        chosen = pool[0];
+        if (pool.length > 1 && pool[0].score === pool[1].score) confidence = 'low';
+      } else {
+        optionScores.sort((a, b) => b.score - a.score);
+        chosen = optionScores[0];
+        if (!chosen || chosen.score <= 0 || (optionScores[1] && chosen.score - optionScores[1].score < 0.6)) {
+          confidence = 'low';
+        }
+      }
+
+      if (chosen?.opt) {
+        d.type = 'single_mcq';
+        d.answerKey = { type: 'single_mcq', correctOptionId: chosen.opt.id };
+        d.autoAnswered = true;
+        d.autoAnswerConfidence = confidence;
+        d.warnings = (Array.isArray(d.warnings) ? d.warnings : []).filter(w => w !== 'missing_answer_key');
+        answeredCount++;
+      }
+    });
+
+    return { answeredCount };
+  }
+
+  async function autoAnswerMissingMcqKeysWithAI(drafts = [], rawText = '') {
+    const cfg = loadAiConfig();
+    if (!cfg || cfg.provider === 'none' || !Array.isArray(drafts) || !drafts.length) {
+      return { answeredCount: 0, source: 'local' };
+    }
+    const targets = drafts.filter(d => d && Array.isArray(d.options) && d.options.length >= 2 && (!d.answerKey || d.autoAnswered));
+    if (!targets.length) return { answeredCount: 0, source: cfg.provider };
+
+    let solved = 0;
+    const notesExcerpt = String(rawText || '').slice(0, 4500);
+    for (let i = 0; i < targets.length; i += 10) {
+      const slice = targets.slice(i, i + 10);
+      const payload = slice.map((d, idx) => ({
+        idx,
+        question: d.stemMd,
+        options: d.options.map(o => ({ id: o.id, text: o.textMd }))
+      }));
+      try {
+        const res = await callChatCompletion(
+          'You are an accurate academic exam solver. Return strict JSON: {"answers":[{"idx":0,"correctOptionId":"a"}]}. Always pick the single best option id from the provided options.',
+          `Reference notes (if helpful):\n${notesExcerpt}\n\nSolve these MCQs:\n${JSON.stringify(payload)}`,
+          cfg
+        );
+        const list = Array.isArray(res?.answers) ? res.answers : [];
+        list.forEach(item => {
+          const d = slice[item.idx];
+          const cid = String(item.correctOptionId || '').toLowerCase();
+          if (d && d.options.some(o => o.id === cid)) {
+            d.type = 'single_mcq';
+            d.answerKey = { type: 'single_mcq', correctOptionId: cid };
+            d.autoAnswered = true;
+            d.autoAnswerConfidence = 'high';
+            d.warnings = (Array.isArray(d.warnings) ? d.warnings : []).filter(w => w !== 'missing_answer_key');
+            solved++;
+          }
+        });
+      } catch (_err) {
+        // Keep local prediction if AI call fails or rate-limits
+      }
+    }
+    return { answeredCount: solved, source: cfg.provider };
+  }
+
   return {
     isSoundEnabled,
     setSoundEnabled,
@@ -767,6 +940,8 @@
     testGeminiConnection,
     extractQuestionsWithGemini,
     generateQuestionsLocal,
+    autoAnswerMissingMcqKeysLocal,
+    autoAnswerMissingMcqKeysWithAI,
     classifyQuestionsBatch,
     fetchQuestionsByRequirements,
     generateQuestionsWithAI,

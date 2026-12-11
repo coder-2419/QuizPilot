@@ -4,7 +4,11 @@ compatibility_date = "2025-01-01"
 
 [vars]
 FIREBASE_PROJECT_ID = "quizpilot-2419"
-ALLOWED_ORIGINS = "https://quizpilot-2419.web.app,https://coder-2419.github.io,http://localhost:5000,http://127.0.0.1:5000,http://localhost:3000,http://127.0.0.1:3000"
-# Set secrets via:
+ALLOWED_ORIGINS = "https://quizpilot-2419.web.app,https://coder-2419.github.io,http://localhost:5000,http://127.0.0.1:5000,http://localhost:3000,http://127.0.0.1:3000,http://localhost:5500,http://127.0.0.1:5500,http://localhost:8080,http://127.0.0.1:8080"
+
+# Built-in Cloudflare Workers AI binding (free tier, 0 MB client download, no external key needed)
+[ai]
+binding = "AI"
+# Optional secret keys:
 #   npx wrangler secret put GEMINI_API_KEY
 #   npx wrangler secret put GROQ_API_KEY

@@ -21,6 +21,9 @@
   const state = {
     user: null,
     profile: { uid: 'guest', displayName: 'Player', role: 'participant', xp: 0, streak: 0, badges: [], avatarConfig: initialAvatar },
+    appRoleMode: 'player', // 'player' | 'creator'
+    entryGateStep: 'choose', // 'choose' | 'enter_choice' | 'done'
+    pendingEntryIntent: null, // 'create' | 'enter' | null
     authMode: 'signin', // 'signin' | 'register'
     activeTab: 'studio', // 'studio' | 'locker' | 'leaderboard' | 'banks' | 'quizzes' | 'settings'
     lockerTab: 'outfit',
@@ -241,7 +244,152 @@
   const TAB_ORDER = { studio: 0, locker: 1, leaderboard: 2, banks: 3, quizzes: 3, settings: 3 };
   let currentTabIndex = 0;
 
+  function isCreatorMode() {
+    return state.appRoleMode === 'creator' && Boolean(state.user && !state.user.isAnonymous);
+  }
+
+  function syncRoleUiVisibility() {
+    const creator = isCreatorMode();
+    if (document.body?.classList) {
+      document.body.classList.toggle('role-player-only', !creator);
+    }
+    if (!creator && (state.activeTab === 'banks' || state.activeTab === 'quizzes')) {
+      state.activeTab = 'studio';
+    }
+    updateTopNavHighlight();
+  }
+
+  function renderEntryGate() {
+    const ov = document.getElementById('entryGateOverlay');
+    const card = document.getElementById('entryGateCard');
+    if (!ov || !card) return;
+    if (state.entryGateStep === 'enter_choice') {
+      card.innerHTML = `
+        <span class="aaa-kicker">JOIN A QUIZ</span>
+        <h1 id="entryGateTitle" style="font-size:2rem; margin:8px 0 6px;">How would you like to enter?</h1>
+        <p style="font-size:0.92rem; color:var(--text-secondary);">Sign in to save your XP, streaks &amp; stats, or jump straight in as a Guest.</p>
+        <div class="entry-choice-grid">
+          <button type="button" class="entry-choice-card" onclick="enterPlayWithSignIn()">
+            <span class="entry-choice-emoji">🔐</span>
+            <span class="entry-choice-title">Sign In &amp; Enter</span>
+            <span class="entry-choice-desc">Save your quiz scores, custom avatar &amp; XP across devices.</span>
+          </button>
+          <button type="button" class="entry-choice-card" onclick="enterAsGuest()">
+            <span class="entry-choice-emoji">⚡</span>
+            <span class="entry-choice-title">Continue as Guest</span>
+            <span class="entry-choice-desc">Enter immediately with a Room PIN — no account needed.</span>
+          </button>
+        </div>
+        <div style="margin-top:16px;">
+          <button type="button" class="btn-tier-3" onclick="state.entryGateStep='choose'; renderEntryGate();">← Back to Choice</button>
+        </div>
+      `;
+    } else {
+      card.innerHTML = `
+        <span class="aaa-kicker">WELCOME TO QUIZPILOT</span>
+        <h1 id="entryGateTitle" style="font-size:2.1rem; margin:8px 0 6px;">What would you like to do today?</h1>
+        <p style="font-size:0.92rem; color:var(--text-secondary);">Choose whether you want to join a live quiz or create &amp; host your own.</p>
+        <div class="entry-choice-grid">
+          <button type="button" class="entry-choice-card" onclick="chooseEntryIntent('enter')">
+            <span class="entry-choice-emoji">🎯</span>
+            <span class="entry-choice-title">Enter a Quiz</span>
+            <span class="entry-choice-desc">Join a quiz or exam with a Room PIN — sign in or enter as guest.</span>
+          </button>
+          <button type="button" class="entry-choice-card is-create" onclick="chooseEntryIntent('create')">
+            <span class="entry-choice-emoji">🎨</span>
+            <span class="entry-choice-title">Create a Quiz</span>
+            <span class="entry-choice-desc">Build MCQs, auto-pick by difficulty, import PDFs &amp; host live rooms (login required).</span>
+          </button>
+        </div>
+      `;
+    }
+  }
+
+  function openEntryGate(step = 'choose') {
+    state.entryGateStep = step;
+    renderEntryGate();
+    const ov = document.getElementById('entryGateOverlay');
+    if (ov) {
+      ov.classList.add('active');
+      ov.setAttribute('aria-hidden', 'false');
+    }
+  }
+
+  function closeEntryGate() {
+    const ov = document.getElementById('entryGateOverlay');
+    if (ov) {
+      ov.classList.remove('active');
+      ov.setAttribute('aria-hidden', 'true');
+    }
+  }
+
+  function chooseEntryIntent(intent) {
+    if (Sfx) Sfx.click();
+    state.pendingEntryIntent = intent;
+    const isSignedIn = Boolean(state.user && !state.user.isAnonymous);
+    if (intent === 'create') {
+      if (isSignedIn) {
+        state.appRoleMode = 'creator';
+        state.entryGateStep = 'done';
+        state.pendingEntryIntent = null;
+        closeEntryGate();
+        syncRoleUiVisibility();
+        navigateTo('quizzes', 'manual');
+        return;
+      }
+      closeEntryGate();
+      openModal('authModal', { requireCreatorLogin: true });
+      return;
+    }
+    if (isSignedIn) {
+      state.appRoleMode = 'player';
+      state.entryGateStep = 'done';
+      state.pendingEntryIntent = null;
+      closeEntryGate();
+      syncRoleUiVisibility();
+      switchTab('studio');
+      return;
+    }
+    openEntryGate('enter_choice');
+  }
+
+  function enterPlayWithSignIn() {
+    if (Sfx) Sfx.click();
+    state.pendingEntryIntent = 'enter';
+    closeEntryGate();
+    openModal('authModal', { requireCreatorLogin: false });
+  }
+
+  function enterAsGuest() {
+    if (Sfx) Sfx.click();
+    state.appRoleMode = 'player';
+    state.pendingEntryIntent = null;
+    state.entryGateStep = 'done';
+    closeEntryGate();
+    syncRoleUiVisibility();
+    switchTab('studio');
+    showToast('Entered as Guest! Type a Room PIN to join.');
+  }
+
+  function switchToCreatorMode() {
+    if (Sfx) Sfx.click();
+    if (state.user && !state.user.isAnonymous) {
+      state.appRoleMode = 'creator';
+      state.entryGateStep = 'done';
+      syncRoleUiVisibility();
+      renderCurrentView();
+      showToast('Creator Studio unlocked!');
+    } else {
+      chooseEntryIntent('create');
+    }
+  }
+
   function switchTab(tab) {
+    if ((tab === 'banks' || tab === 'quizzes') && !isCreatorMode()) {
+      chooseEntryIntent('create');
+      showToast('Please sign in to create or manage quizzes.');
+      return;
+    }
     const nextIdx = TAB_ORDER[tab] ?? 0;
     const dirClass = nextIdx >= currentTabIndex ? 'anim-slide-right' : 'anim-slide-left';
     currentTabIndex = nextIdx;
@@ -313,6 +461,9 @@
     if (ov) ov.classList.remove('active');
     if (mc) { mc.className = 'modal-content'; mc.innerHTML = ''; }
     document.body.classList.remove('scroll-locked');
+    if (state.entryGateStep !== 'done' && !isCreatorMode() && ov) {
+      openEntryGate('choose');
+    }
   }
 
   function openCustomModal(html, extraClass = '') {
@@ -327,9 +478,10 @@
   // ========================================================================
   // 3. Modals: Auth (Google + Email + Anonymous Info), Quick Join, Help, Report
   // ========================================================================
-  function openModal(type) {
+  function openModal(type, opts = {}) {
     toggleMenu(false);
     if (type === 'authModal') {
+      const requireCreator = Boolean(opts?.requireCreatorLogin || state.pendingEntryIntent === 'create');
       if (state.user && !state.user.isAnonymous) {
         openCustomModal(`
           <div style="text-align:center;">
@@ -337,20 +489,23 @@
             <h2 style="font-size:1.5rem; margin-bottom:4px;">${E.escapeHtml(state.profile.nickname || state.user.displayName || 'Creator')}</h2>
             <p style="color:var(--text-sub); font-size:0.9rem; margin-bottom:14px;">${E.escapeHtml(state.user.email || '')}</p>
             <span class="game-pill ${state.profile.role === 'admin' ? 'pill-live' : 'pill-exam'}" style="margin-bottom:16px;">
-              ${state.profile.role === 'admin' ? 'PLATFORM ADMIN' : 'CREATOR STUDIO'}
+              ${state.profile.role === 'admin' ? 'PLATFORM ADMIN' : 'SIGNED-IN ACCOUNT'}
             </span>
-            <p style="font-size:0.86rem; color:var(--text-sub); margin-bottom:20px;">Banks, Quizzes, Live Sessions &amp; Attempts sync in real-time via Cloud Firestore.</p>
-            <button class="btn-tier-1" style="width:100%;" onclick="logoutUser()">SIGN OUT</button>
+            <p style="font-size:0.86rem; color:var(--text-sub); margin-bottom:16px;">Banks, Quizzes, Live Sessions &amp; Attempts sync in real-time via Cloud Firestore.</p>
+            <div style="display:flex; flex-direction:column; gap:8px;">
+              ${!isCreatorMode() ? `<button class="btn-party btn-party-coral" style="width:100%;" onclick="forceCloseModal(); switchToCreatorMode();">🎨 SWITCH TO CREATOR STUDIO</button>` : ''}
+              <button class="btn-tier-1" style="width:100%;" onclick="logoutUser()">SIGN OUT</button>
+            </div>
           </div>
         `, 'auth-modal-card');
         return;
       }
       const isReg = state.authMode === 'register';
       openCustomModal(`
-        <span class="aaa-kicker">QUIZPILOT // AUTHENTICATION</span>
-        <h2 style="font-size:1.75rem; margin:6px 0 4px;">${isReg ? 'CREATE STUDIO ACCOUNT' : 'OPERATOR SIGN IN'}</h2>
+        <span class="aaa-kicker">${requireCreator ? 'CREATOR ACCOUNT REQUIRED' : 'QUIZPILOT // SIGN IN'}</span>
+        <h2 style="font-size:1.75rem; margin:6px 0 4px;">${isReg ? 'CREATE CREATOR ACCOUNT' : requireCreator ? 'SIGN IN TO CREATE QUIZZES' : 'PLAYER SIGN IN'}</h2>
         <p style="color:var(--text-sub); font-size:0.86rem; margin-bottom:20px;">
-          ${isReg ? 'Build question banks, host live matches &amp; track scores' : 'Sign in to access your banks, live games &amp; cloud analytics'}
+          ${requireCreator ? 'Sign in with Google or Email to build questions, auto-pick by difficulty &amp; host live quizzes.' : isReg ? 'Create a free account to save XP and host quizzes' : 'Sign in to save your XP, streaks &amp; stats'}
         </p>
         <button class="btn-google-oauth" onclick="loginWithGoogle()">
           <svg width="18" height="18" viewBox="0 0 18 18"><path fill="#4285F4" d="M17.64 9.2c0-.63-.06-1.25-.16-1.84H9v3.48h4.84a4.14 4.14 0 0 1-1.8 2.71v2.26h2.92a8.78 8.78 0 0 0 2.68-6.61z"/><path fill="#34A853" d="M9 18c2.43 0 4.47-.8 5.96-2.18l-2.92-2.27c-.8.54-1.83.87-3.04.87-2.34 0-4.32-1.58-5.03-3.71H.96v2.33A8.99 8.99 0 0 0 9 18z"/><path fill="#FBBC05" d="M3.97 10.71A5.41 5.41 0 0 1 3.69 9c0-.6.1-1.18.28-1.71V4.96H.96A8.99 8.99 0 0 0 0 9c0 1.45.35 2.82.96 4.04l3.01-2.33z"/><path fill="#EA4335" d="M9 3.58c1.32 0 2.51.45 3.44 1.35l2.58-2.59C13.46.89 11.43 0 9 0A8.99 8.99 0 0 0 .96 4.96l3.01 2.33c.71-2.13 2.69-3.71 5.03-3.71z"/></svg>
@@ -365,7 +520,9 @@
           ${isReg ? `Already have an account? <a style="color:var(--text-main); font-weight:700; cursor:pointer; text-decoration:underline;" onclick="switchAuthMode('signin')">Sign In</a>` : `New to QuizPilot? <a style="color:var(--text-main); font-weight:700; cursor:pointer; text-decoration:underline;" onclick="switchAuthMode('register')">Sign Up Free</a>`}
         </div>
         <div style="margin-top:14px; padding-top:14px; border-top:1px solid var(--border-color); text-align:center;">
-          <button type="button" class="btn-tier-2 btn-tier-sm" style="width:100%;" onclick="forceCloseModal(); openQuickJoinModal();">JOIN AS GUEST WITH CODE</button>
+          ${requireCreator
+            ? `<button type="button" class="btn-tier-2 btn-tier-sm" style="width:100%;" onclick="state.pendingEntryIntent=null; state.entryGateStep='choose'; forceCloseModal(); openEntryGate('choose');">← BACK TO ENTER / CREATE CHOICE</button>`
+            : `<button type="button" class="btn-tier-2 btn-tier-sm" style="width:100%;" onclick="state.entryGateStep='done'; forceCloseModal(); enterAsGuest();">CONTINUE AS GUEST INSTEAD</button>`}
         </div>
       `, 'auth-modal-card');
       return;
@@ -402,11 +559,19 @@
 
   async function loginWithGoogle() {
     try {
+      state.entryGateStep = 'done';
+      state.appRoleMode = state.pendingEntryIntent === 'enter' ? 'player' : 'creator';
       const user = await FB.signInWithGoogle();
+      closeEntryGate();
       forceCloseModal();
+      syncRoleUiVisibility();
       showToast(`Welcome to QuizPilot, ${user.displayName || user.email}!`);
     } catch (err) {
-      showAppPrompt({ title: 'Google Sign-In Issue', message: err?.message || 'Could not complete Google Sign-In.' });
+      const code = err?.code || '';
+      const msg = code === 'auth/unauthorized-domain'
+        ? 'Google OAuth is blocked on this local address (e.g. 127.0.0.1 or file://). Open via http://localhost:<port>, add this domain in Firebase Console -> Authentication -> Authorized domains, or sign in with Email & Password below.'
+        : (err?.message || 'Could not complete Google Sign-In.');
+      showAppPrompt({ title: 'Google Sign-In Issue', message: msg });
     }
   }
 
@@ -415,8 +580,12 @@
     const pass = document.getElementById('authPassword')?.value || '';
     if (!email || !pass) return showAppPrompt({ title: 'Missing Fields', message: 'Enter both email and password.' });
     try {
+      state.entryGateStep = 'done';
+      state.appRoleMode = state.pendingEntryIntent === 'enter' ? 'player' : 'creator';
       await FB.signInWithEmail(email, pass);
+      closeEntryGate();
       forceCloseModal();
+      syncRoleUiVisibility();
       showToast('Signed in successfully!');
     } catch (err) {
       showAppPrompt({ title: 'Sign-In Error', message: err?.message || 'Invalid credentials.' });
@@ -429,8 +598,12 @@
     const pass = document.getElementById('authPassword')?.value || '';
     if (!email || !pass) return showAppPrompt({ title: 'Missing Fields', message: 'Enter email and password (min 6 characters).' });
     try {
+      state.entryGateStep = 'done';
+      state.appRoleMode = state.pendingEntryIntent === 'enter' ? 'player' : 'creator';
       await FB.registerWithEmail(email, pass, name || email.split('@')[0]);
+      closeEntryGate();
       forceCloseModal();
+      syncRoleUiVisibility();
       showToast('Creator account ready!');
     } catch (err) {
       showAppPrompt({ title: 'Registration Error', message: err?.message || 'Could not register account.' });
@@ -439,7 +612,13 @@
 
   async function logoutUser() {
     await FB.signOut();
+    state.appRoleMode = 'player';
+    state.pendingEntryIntent = null;
+    state.entryGateStep = 'choose';
     forceCloseModal();
+    syncRoleUiVisibility();
+    switchTab('studio');
+    openEntryGate('choose');
     showToast('Signed out.');
   }
 
@@ -692,9 +871,13 @@
   }
 
   function launchHubMission() {
-    const mode = state.hubPlayMode || 'multiplayer';
     const pinVal = document.getElementById('heroPinInput')?.value?.trim();
     const nameVal = document.getElementById('heroNameInput')?.value?.trim();
+    if (!isCreatorMode()) {
+      if (!pinVal) return showToast('Enter a Room PIN shared by your host.');
+      return joinQuizByPin(pinVal, nameVal);
+    }
+    const mode = state.hubPlayMode || 'multiplayer';
     if (mode === 'multiplayer' && pinVal) {
       return joinQuizByPin(pinVal, nameVal);
     }
@@ -712,6 +895,7 @@
   function renderStudioSection() {
     const sec = document.getElementById('studioSection');
     if (!sec) return;
+    const creator = isCreatorMode();
     const banks = state.workspace.banks || [];
     const quizzes = state.workspace.quizzes || [];
     const totalQuestions = banks.reduce((sum, b) => sum + (b.questionCount || 0), 0);
@@ -723,6 +907,81 @@
     const hubMode = state.hubPlayMode || 'multiplayer';
     if (!state.selectedHubQuizId && quizzes.length) state.selectedHubQuizId = quizzes[0].id;
     const selectedQuiz = quizzes.find(q => q.id === state.selectedHubQuizId) || quizzes[0] || null;
+
+    if (!creator) {
+      let recovery = null;
+      try { recovery = JSON.parse(localStorage.getItem(CRASH_RECOVERY_KEY) || 'null'); } catch {}
+      sec.innerHTML = `
+        <div class="tb-hub-layout">
+          <div class="tb-stage-center">
+            <div class="tb-stage-header-meta">
+              <div>
+                <span class="aaa-kicker">PLAYER LOBBY</span>
+                <div style="font-family:var(--font-mono); font-size:0.76rem; color:var(--text-secondary); margin-top:6px;">
+                  ${isGuest ? 'Guest Player' : 'Signed-In Player'} · Enter a Room PIN to join
+                </div>
+              </div>
+              <span class="game-pill pill-warn">🔥 STREAK ${state.profile?.streak || 0}</span>
+            </div>
+
+            <div class="tb-avatar-hero-wrap">
+              <div class="avatar-bubble-anchor" data-avatar-bubble-anchor></div>
+              ${Av ? Av.renderAvatarHtml(avCfg, { mode: 'full', animate: true, interactive: true }) : ''}
+              <div class="tb-studio-disc" aria-hidden="true"></div>
+              <div class="tb-nameplate">
+                <div>
+                  <div class="tb-nameplate-title">${E.escapeHtml(callsign)}</div>
+                  <div class="tb-nameplate-meta">LV.${level} · ${xp} XP · Tap character to say hi!</div>
+                </div>
+                <button type="button" class="btn-tier-3" onclick="switchTab('locker')">Customize</button>
+              </div>
+            </div>
+
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; width:100%; border-top:2px solid var(--border-soft); padding-top:12px; font-size:0.78rem; font-family:var(--font-mono); color:var(--text-secondary);">
+              <span>PREVIEW: JOIN A QUIZ</span>
+              <span>TYPE ROOM PIN &amp; JUMP IN</span>
+            </div>
+          </div>
+
+          <aside class="tb-command-dock">
+            <div class="tb-frame" style="padding:20px; display:flex; flex-direction:column; gap:14px; flex:1; justify-content:space-between;">
+              <div style="display:flex; flex-direction:column; gap:14px;">
+                <div class="tb-dock-header">
+                  <span class="aaa-kicker">JOIN A QUIZ</span>
+                  <span class="game-pill pill-neutral">${isGuest ? 'GUEST' : 'SIGNED IN'}</span>
+                </div>
+                <p style="font-size:0.86rem; color:var(--text-secondary); line-height:1.5;">
+                  Enter the Room PIN shared by your quiz host to join the squad lobby or timed exam immediately.
+                </p>
+                <div>
+                  <label class="field-label" for="heroPinInput">ROOM PIN</label>
+                  <input id="heroPinInput" class="pin-input-arcade" style="width:100%; font-size:1.25rem; padding:12px;" placeholder="QP-XXXX" onkeydown="if(event.key==='Enter') joinQuizByPin(this.value, document.getElementById('heroNameInput').value)">
+                </div>
+                <div>
+                  <label class="field-label" for="heroNameInput">YOUR NICKNAME</label>
+                  <input id="heroNameInput" class="arcade-input" value="${E.escapeAttr(state.profile.nickname || (isGuest ? '' : state.profile.displayName))}" placeholder="Your Nickname">
+                </div>
+                ${recovery ? `
+                  <div style="padding:12px; border-radius:var(--radius-input); background:var(--marigold-soft); border:2px solid var(--marigold);">
+                    <div style="font-size:0.82rem; font-weight:700; margin-bottom:6px;">⏱ Resume: ${E.escapeHtml(recovery.quizTitle)}</div>
+                    <button type="button" class="btn-party btn-party-mint btn-tier-sm" onclick="resumeSavedExam()">Resume Saved Attempt</button>
+                  </div>` : ''}
+              </div>
+
+              <div style="display:flex; flex-direction:column; gap:10px; border-top:2px solid var(--border-soft); padding-top:14px;">
+                <button type="button" class="btn-party btn-party-coral" style="width:100%;" onclick="launchHubMission()">
+                  🚀 JOIN QUIZ
+                </button>
+                <button type="button" class="btn-party btn-party-subtle btn-tier-sm" style="width:100%;" onclick="switchToCreatorMode()">
+                  ${isGuest ? '🎨 Want to create a quiz? Sign In' : '🎨 Switch to Creator Studio'}
+                </button>
+              </div>
+            </div>
+          </aside>
+        </div>
+      `;
+      return;
+    }
 
     sec.innerHTML = `
       <div class="tb-hub-layout">
@@ -1463,10 +1722,28 @@
               <p style="font-size:0.84rem; color:var(--text-sub);">Extracted questions never enter your bank unreviewed. Missing answers are flagged—never fabricated.</p>
             </div>
             <div style="display:flex; gap:6px; flex-wrap:wrap;">
+              <button class="btn-party btn-party-sky btn-tier-sm" onclick="openAddImportedDraftModal()">+ Add Question</button>
               <button class="btn-arcade btn-arcade-gold btn-sm-arcade" onclick="autoSortDraftsDifficulty()">✨ AI Sort Easy/Med/Hard</button>
               <button class="btn-arcade btn-arcade-emerald btn-sm-arcade" onclick="approveAllCleanDrafts()">✓ Approve All With Keys</button>
               <button class="btn-arcade btn-arcade-surface btn-sm-arcade" onclick="state.reviewDrafts=[]; state.importFiles=[]; renderImporterView();">Clear Queue</button>
             </div>
+          </div>
+
+          <div class="game-card" style="margin-bottom:14px; background:var(--bg-elevated);">
+            <h3 style="font-size:1.15rem; margin-bottom:10px;">💾 Organize &amp; Save Approved Questions (${approvedCount})</h3>
+            <div style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:12px;">
+              <label style="font-weight:700; display:flex; align-items:center; gap:6px;"><input type="radio" name="orgMode" value="combined" ${state.orgMode==='combined'?'checked':''} onchange="state.orgMode='combined'; renderImporterView();"> Option 1: Combined into One Bank</label>
+              <label style="font-weight:700; display:flex; align-items:center; gap:6px;"><input type="radio" name="orgMode" value="separate" ${state.orgMode==='separate'?'checked':''} onchange="state.orgMode='separate'; renderImporterView();"> Option 2: Separate Bank per File</label>
+            </div>
+            ${state.orgMode === 'combined' ? `
+              <div style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:12px;">
+                <select id="impTargetBank" class="arcade-select" style="flex:1 1 220px;">
+                  <option value="__new__">+ Create New Combined Bank</option>
+                  ${banks.map(b => `<option value="${E.escapeAttr(b.id)}">${E.escapeHtml(b.title)}</option>`).join('')}
+                </select>
+                <input id="impNewBankTitle" class="arcade-input" style="flex:1 1 220px;" placeholder="New Bank Title (if creating new)">
+              </div>` : ''}
+            <button class="btn-arcade btn-arcade-indigo" ${approvedCount===0?'disabled':''} onclick="commitApprovedDraftsToBanks()">💾 Save ${approvedCount} Approved Questions to Cloud</button>
           </div>
 
           <div class="arena-subtabs" style="margin-bottom:14px;">
@@ -1491,6 +1768,7 @@
                       <span class="game-pill pill-neutral">${E.escapeHtml(d.sourceFilename)} · p.${d.sourcePage || 1}</span>
                       <span class="game-pill ${d.difficulty==='hard'?'pill-live':d.difficulty==='easy'?'pill-practice':'pill-warn'}">${E.escapeHtml((d.difficulty || 'medium').toUpperCase())}</span>
                       <span class="game-pill pill-exam">Conf: ${Math.round((d.confidence || 0.8) * 100)}%</span>
+                      ${d.autoAnswered ? `<span class="game-pill ${d.autoAnswerConfidence === 'low' ? 'pill-live' : 'pill-warn'}">${d.autoAnswerConfidence === 'low' ? '⚠ Low-Conf Guess (Check)' : '🤖 Auto-Answered (Verify)'}</span>` : ''}
                       ${(d.warnings || []).map(w => `<span class="game-pill pill-warn">⚠ ${E.escapeHtml(w)}</span>`).join('')}
                     </div>
                     <div style="display:flex; gap:6px; flex-wrap:wrap;">
@@ -1509,23 +1787,6 @@
                 </div>`;
             }).join('')}
           </div>
-
-          <div class="game-card" style="margin-top:16px; background:var(--bg-elevated);">
-            <h3 style="font-size:1.15rem; margin-bottom:10px;">💾 Organize &amp; Save Approved Questions (${approvedCount})</h3>
-            <div style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:12px;">
-              <label style="font-weight:700; display:flex; align-items:center; gap:6px;"><input type="radio" name="orgMode" value="combined" ${state.orgMode==='combined'?'checked':''} onchange="state.orgMode='combined'; renderImporterView();"> Option 1: Combined into One Bank</label>
-              <label style="font-weight:700; display:flex; align-items:center; gap:6px;"><input type="radio" name="orgMode" value="separate" ${state.orgMode==='separate'?'checked':''} onchange="state.orgMode='separate'; renderImporterView();"> Option 2: Separate Bank per File</label>
-            </div>
-            ${state.orgMode === 'combined' ? `
-              <div style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:12px;">
-                <select id="impTargetBank" class="arcade-select" style="flex:1 1 220px;">
-                  <option value="__new__">+ Create New Combined Bank</option>
-                  ${banks.map(b => `<option value="${E.escapeAttr(b.id)}">${E.escapeHtml(b.title)}</option>`).join('')}
-                </select>
-                <input id="impNewBankTitle" class="arcade-input" style="flex:1 1 220px;" placeholder="New Bank Title (if creating new)">
-              </div>` : ''}
-            <button class="btn-arcade btn-arcade-indigo" ${approvedCount===0?'disabled':''} onclick="commitApprovedDraftsToBanks()">💾 Save ${approvedCount} Approved Questions to Cloud</button>
-          </div>
         </div>` : ''}
     `;
   }
@@ -1537,6 +1798,7 @@
     const defaultSubject = document.getElementById('impDefSubj')?.value.trim() || null;
     const defaultTopic = document.getElementById('impDefTopic')?.value.trim() || null;
 
+    let totalAutoAnswered = 0;
     for (const file of files) {
       const fileId = FB.genId('file');
       const rec = { fileId, name: file.name, status: 'processing', progress: 10, stage: 'Reading bytes...', extractedCount: 0, error: null, pagePreviews: [] };
@@ -1549,6 +1811,13 @@
           rec.stage = p.stage;
           renderImporterView();
         });
+        const autoRes = typeof AI.autoAnswerMissingMcqKeysLocal === 'function'
+          ? AI.autoAnswerMissingMcqKeysLocal(res.drafts, res.rawText || '')
+          : { answeredCount: 0 };
+        totalAutoAnswered += autoRes.answeredCount || 0;
+        if (typeof AI.autoAnswerMissingMcqKeysWithAI === 'function') {
+          await AI.autoAnswerMissingMcqKeysWithAI(res.drafts, res.rawText || '');
+        }
         rec.status = 'done';
         rec.progress = 100;
         rec.stage = `${res.pageCount} page(s) parsed`;
@@ -1566,7 +1835,92 @@
     }
     if (state.reviewDrafts.length) {
       await autoSortDraftsDifficulty(true);
+      if (totalAutoAnswered > 0) {
+        showToast(`Auto-answered ${totalAutoAnswered} MCQ(s) missing answer keys — verify & approve!`);
+      }
     }
+  }
+
+  function openAddImportedDraftModal() {
+    openCustomModal(`
+      <h2 style="font-size:1.3rem; margin-bottom:12px;">➕ Add Question to Import Queue</h2>
+      <label class="field-label">Question Prompt</label>
+      <textarea id="addImpStem" class="arcade-textarea" rows="3" style="margin-bottom:10px;" placeholder="Type your MCQ question..."></textarea>
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:10px;">
+        <div>
+          <label class="field-label">Difficulty</label>
+          <select id="addImpDiff" class="arcade-select">
+            <option value="easy">Easy</option>
+            <option value="medium" selected>Medium</option>
+            <option value="hard">Hard</option>
+          </select>
+        </div>
+        <div>
+          <label class="field-label">Topic</label>
+          <input id="addImpTopic" class="arcade-input" value="General" placeholder="Topic">
+        </div>
+      </div>
+      <label class="field-label">Options (A–D)</label>
+      <input id="addImpOptA" class="arcade-input" style="margin-bottom:6px;" placeholder="Option A (required)">
+      <input id="addImpOptB" class="arcade-input" style="margin-bottom:6px;" placeholder="Option B (required)">
+      <input id="addImpOptC" class="arcade-input" style="margin-bottom:6px;" placeholder="Option C (optional)">
+      <input id="addImpOptD" class="arcade-input" style="margin-bottom:10px;" placeholder="Option D (optional)">
+      <label class="field-label">Correct Answer Letter</label>
+      <select id="addImpCorrect" class="arcade-select" style="margin-bottom:10px;">
+        <option value="a">A</option>
+        <option value="b">B</option>
+        <option value="c">C</option>
+        <option value="d">D</option>
+      </select>
+      <label class="field-label">Explanation (Optional)</label>
+      <input id="addImpExp" class="arcade-input" style="margin-bottom:14px;" placeholder="Brief explanation...">
+      <button class="btn-party btn-party-mint" style="width:100%;" onclick="saveNewImportedDraft()">✓ Add &amp; Approve Question</button>
+    `);
+  }
+
+  function saveNewImportedDraft() {
+    const stem = document.getElementById('addImpStem')?.value.trim() || '';
+    if (!stem) return showToast('Enter a question prompt.');
+    const optTexts = [
+      document.getElementById('addImpOptA')?.value.trim() || '',
+      document.getElementById('addImpOptB')?.value.trim() || '',
+      document.getElementById('addImpOptC')?.value.trim() || '',
+      document.getElementById('addImpOptD')?.value.trim() || ''
+    ];
+    const letters = ['a', 'b', 'c', 'd'];
+    const options = optTexts
+      .map((t, i) => (t ? { id: letters[i], textMd: t } : null))
+      .filter(Boolean);
+    if (options.length < 2) return showToast('Fill at least 2 answer options.');
+    const corr = document.getElementById('addImpCorrect')?.value || 'a';
+    const validCorr = options.some(o => o.id === corr) ? corr : options[0].id;
+    const draft = {
+      tempId: `manual_imp_${Date.now()}`,
+      sourceFileId: state.importFiles[0]?.fileId || 'manual_add',
+      sourceFilename: state.importFiles[0]?.name || 'Manual Addition',
+      sourcePage: 1,
+      stimulusMd: null,
+      cropDataUrl: null,
+      type: 'single_mcq',
+      stemMd: stem,
+      options,
+      answerKey: { type: 'single_mcq', correctOptionId: validCorr },
+      shortAnswerRules: null,
+      explanationMd: document.getElementById('addImpExp')?.value.trim() || null,
+      difficulty: document.getElementById('addImpDiff')?.value || 'medium',
+      subject: document.getElementById('impDefSubj')?.value.trim() || 'General',
+      topic: document.getElementById('addImpTopic')?.value.trim() || 'General',
+      marks: 1,
+      negativeMarks: 0,
+      extractionMode: 'manual',
+      confidence: 1,
+      warnings: [],
+      status: 'approved'
+    };
+    state.reviewDrafts.unshift(draft);
+    forceCloseModal();
+    renderImporterView();
+    showToast('Question added & approved in your import queue!');
   }
 
   function connectGeminiQuick(inputId) {
@@ -2539,7 +2893,21 @@
     };
 
     applyStoredPreferences();
+    syncRoleUiVisibility();
     window.addEventListener('resize', updateTopNavHighlight);
+
+    const urlParams = new URLSearchParams(window.location.search);
+    const initialJoinParam = urlParams.get('join');
+    if (initialJoinParam) {
+      state.entryGateStep = 'done';
+      state.appRoleMode = 'player';
+    }
+
+    const maybeOpenGate = () => {
+      if (state.entryGateStep !== 'done' && !isCreatorMode()) {
+        setTimeout(() => openEntryGate('choose'), 320);
+      }
+    };
 
     if (FB.auth) {
       let firstAuthResolved = false;
@@ -2549,6 +2917,14 @@
           state.profile = await FB.loadOrCreateUserProfile(user);
           state.lockerDraft = state.profile.avatarConfig ? { ...state.profile.avatarConfig } : null;
           if (!user.isAnonymous) {
+            if (state.pendingEntryIntent === 'enter') {
+              state.appRoleMode = 'player';
+            } else {
+              state.appRoleMode = 'creator';
+            }
+            state.pendingEntryIntent = null;
+            state.entryGateStep = 'done';
+            closeEntryGate();
             try {
               const cloud = await FB.loadCreatorWorkspace(user.uid);
               state.workspace = {
@@ -2563,9 +2939,11 @@
               state.workspace = FB.readLocalCache();
             }
           } else {
+            state.appRoleMode = 'player';
             state.workspace = FB.readLocalCache();
           }
         } else {
+          state.appRoleMode = 'player';
           state.profile = {
             uid: 'guest',
             displayName: 'Player',
@@ -2578,26 +2956,28 @@
           state.lockerDraft = state.profile.avatarConfig ? { ...state.profile.avatarConfig } : null;
           state.workspace = FB.readLocalCache();
         }
+        syncRoleUiVisibility();
         updateHud();
         updateTopNavHighlight();
         renderCurrentView();
         if (!firstAuthResolved) {
           firstAuthResolved = true;
           dismissWithMinBeat();
+          maybeOpenGate();
         }
       });
     } else {
+      syncRoleUiVisibility();
       updateHud();
       updateTopNavHighlight();
       renderCurrentView();
       dismissWithMinBeat();
+      maybeOpenGate();
     }
 
     // Support direct ?join=QP-4821 invite URLs
-    const params = new URLSearchParams(window.location.search);
-    const joinParam = params.get('join');
-    if (joinParam) {
-      setTimeout(() => openQuickJoinModal(joinParam.toUpperCase()), 250);
+    if (initialJoinParam) {
+      setTimeout(() => openQuickJoinModal(initialJoinParam.toUpperCase()), 250);
     }
 
     // Register Service Worker for offline PWA shell
@@ -2615,6 +2995,15 @@
     Av,
     showToast,
     showAppPrompt,
+    isCreatorMode,
+    syncRoleUiVisibility,
+    openEntryGate,
+    closeEntryGate,
+    renderEntryGate,
+    chooseEntryIntent,
+    enterPlayWithSignIn,
+    enterAsGuest,
+    switchToCreatorMode,
     toggleMenu,
     switchTab,
     navigateTo,
@@ -2671,6 +3060,8 @@
     approveAllCleanDrafts,
     editDraftModal,
     saveDraftEdit,
+    openAddImportedDraftModal,
+    saveNewImportedDraft,
     openDiagramCropper,
     closeSplitCropper,
     stepCropperPage,

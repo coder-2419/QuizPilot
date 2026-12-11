@@ -128,10 +128,25 @@ async function callUpstreamFreeLlm(systemPrompt, userPrompt, env) {
       const data = await res.json();
       return parseJsonFromModel(data?.choices?.[0]?.message?.content || '{}');
     }
-    throw new Error(`Groq fallback error (${res.status})`);
+    if (!env.AI) throw new Error(`Groq fallback error (${res.status})`);
   }
 
-  throw new Error('No owner AI keys configured on proxy.');
+  // 3. Built-In Cloudflare Workers AI (open-weights Llama 3.1 8B, zero external API key needed)
+  if (env.AI && typeof env.AI.run === 'function') {
+    const modelId = env.WORKERS_AI_MODEL || '@cf/meta/llama-3.1-8b-instruct';
+    const aiOut = await env.AI.run(modelId, {
+      messages: [
+        { role: 'system', content: `${systemPrompt} Always return strict valid JSON only.` },
+        { role: 'user', content: userPrompt }
+      ],
+      temperature: 0.25,
+      max_tokens: 1400
+    });
+    const text = aiOut?.response || aiOut?.result?.response || '';
+    if (text) return parseJsonFromModel(text);
+  }
+
+  throw new Error('No AI provider or Workers AI binding configured on proxy.');
 }
 
 async function handleClassify(body, env) {

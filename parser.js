@@ -1220,8 +1220,32 @@
       if (confidence < 0.7) warnings.add('low_confidence');
 
       const finalOpts = type === 'true_false' ? [] : options;
-      if (input.mcqOnly && !((type === 'single_mcq' || type === 'multi_mcq') && finalOpts.length >= 2)) {
-        return;
+      let cleanStem = rawStem;
+      if (input.mcqOnly) {
+        if (!((type === 'single_mcq' || type === 'multi_mcq') && finalOpts.length >= 2)) {
+          return;
+        }
+        // Trim leading lecture-note prose/bullets when a genuine question line precedes options
+        const stemLines = cleanStem.split('\n').map(s => s.trim()).filter(Boolean);
+        if (stemLines.length > 4) {
+          const qCueIdx = stemLines.findLastIndex(l =>
+            /\?\s*$|____+|\b(?:which of the following|choose the|select the|identify the|among the following|is defined as|stands for|refers to)\b/i.test(l)
+          );
+          if (qCueIdx >= 0 && qCueIdx < stemLines.length) {
+            const startIdx = Math.max(0, qCueIdx - 1);
+            const trimmedCandidate = stemLines.slice(startIdx).join('\n').trim();
+            if (trimmedCandidate.length >= 10) cleanStem = trimmedCandidate;
+          }
+        }
+        const hasQuestionCue = /\?|____|\b(?:which|what|who|when|where|why|how|choose|select|identify|correct|following|called|known as|example of)\b/i.test(cleanStem);
+        const bulletLinesCount = cleanStem.split('\n').filter(l => /^\s*[•▪●\-*]/.test(l)).length;
+        const avgOptLen = finalOpts.reduce((acc, o) => acc + (o.textMd || '').length, 0) / finalOpts.length;
+        const looksLikeNoteHeadings = finalOpts.length === 2 && (
+          finalOpts.some(o => /^[A-Z][^:]{2,45}:/.test((o.textMd || '').trim())) || avgOptLen > 75
+        );
+        if ((looksLikeNoteHeadings && !hasQuestionCue) || bulletLinesCount >= 3 || (!hasQuestionCue && cleanStem.length > 520)) {
+          return;
+        }
       }
       const draft = {
         tempId: `${input.sourceFileId || 'doc'}_q${b.questionNumber}_${idx + 1}`,
@@ -1231,7 +1255,7 @@
         stimulusMd: b.stimulusMd,
         cropDataUrl: null,
         type,
-        stemMd: rawStem,
+        stemMd: cleanStem,
         options: finalOpts,
         answerKey: parsed.answerKey,
         shortAnswerRules: parsed.shortAnswerRules,

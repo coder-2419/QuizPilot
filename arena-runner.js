@@ -66,6 +66,7 @@
     return {
       localId: `mq_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       type: 'single_mcq',
+      difficulty: 'medium',
       stemMd: '',
       options: ['', '', '', ''],
       correctIndices: [0],
@@ -102,8 +103,6 @@
     if (modeEl) D.mode = modeEl.value;
     const durEl = document.getElementById('mqQuizDur');
     if (durEl) D.durationMinutes = Math.max(1, Number(durEl.value) || 15);
-    const liveSecEl = document.getElementById('mqQuizLiveSec');
-    if (liveSecEl) D.questionDurationSec = Math.max(5, Number(liveSecEl.value) || 25);
     const passEl = document.getElementById('mqQuizPass');
     if (passEl) D.passingPercent = Math.min(100, Math.max(0, Number(passEl.value) || 50));
     const negEl = document.getElementById('mqQuizNeg');
@@ -116,6 +115,8 @@
     D.questions.forEach((q, qi) => {
       const stemEl = document.getElementById(`mqStem_${qi}`);
       if (stemEl) q.stemMd = stemEl.value;
+      const diffEl = document.getElementById(`mqDiff_${qi}`);
+      if (diffEl) q.difficulty = diffEl.value || 'medium';
       const expEl = document.getElementById(`mqExp_${qi}`);
       if (expEl) q.explanationMd = expEl.value;
       const marksEl = document.getElementById(`mqMarks_${qi}`);
@@ -186,18 +187,92 @@
     renderManualQuizCreatorView();
   }
 
+  async function autoFillManualFromBanks() {
+    const banks = S.workspace.banks || [];
+    if (!banks.length) return root.showToast('Import or create a Question Bank first to auto-fill.');
+    const easyCount = Math.max(0, parseInt(document.getElementById('mqAutoEasy')?.value, 10) || 0);
+    const mediumCount = Math.max(0, parseInt(document.getElementById('mqAutoMed')?.value, 10) || 0);
+    const hardCount = Math.max(0, parseInt(document.getElementById('mqAutoHard')?.value, 10) || 0);
+    if (easyCount + mediumCount + hardCount <= 0) {
+      return root.showToast('Set at least 1 Easy, Medium, or Hard question count.');
+    }
+
+    for (const b of banks) {
+      if (!S.workspace.questionsByBank[b.id]) {
+        S.workspace.questionsByBank[b.id] = await FB.loadBankQuestions(b.id, S.user?.uid);
+      }
+    }
+    const candidates = [];
+    banks.forEach(b => {
+      (S.workspace.questionsByBank[b.id] || []).forEach(q => {
+        if (q.type === 'single_mcq' || q.type === 'multi_mcq' || q.type === 'true_false') {
+          const normDiff = ['easy', 'medium', 'hard'].includes(q.difficulty)
+            ? q.difficulty
+            : (E.classifyQuestionDifficulty ? E.classifyQuestionDifficulty(q).difficulty : 'medium');
+          candidates.push({ ...q, difficulty: normDiff });
+        }
+      });
+    });
+    if (!candidates.length) return root.showToast('No MCQ / True-False questions found in your banks.');
+
+    const res = E.fetchQuestionsByRequirementsLocal({ candidates, easyCount, mediumCount, hardCount });
+    if (!res.selected.length) return root.showToast('No matching questions found for those difficulty counts.');
+
+    const D = syncManualDraftFromDom();
+    const mapped = res.selected.map(q => {
+      if (q.type === 'true_false') {
+        const isTrue = q.answerKey?.correctBoolean !== false;
+        return {
+          localId: `mq_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          type: 'true_false',
+          difficulty: q.difficulty || 'medium',
+          stemMd: q.stemMd || '',
+          options: ['', '', '', ''],
+          correctIndices: [isTrue ? 0 : 1],
+          explanationMd: q.explanationMd || '',
+          marks: Number(q.marks) || 1
+        };
+      }
+      const opts = (q.options || []).slice(0, 4);
+      const padded = [0, 1, 2, 3].map(i => opts[i]?.textMd || '');
+      const corrSet = q.type === 'multi_mcq'
+        ? new Set(q.answerKey?.correctOptionIds || [])
+        : new Set([q.answerKey?.correctOptionId]);
+      const correctIndices = opts
+        .map((o, idx) => (corrSet.has(o.id) ? idx : -1))
+        .filter(idx => idx >= 0);
+      return {
+        localId: `mq_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        type: q.type === 'multi_mcq' ? 'multi_mcq' : 'single_mcq',
+        difficulty: q.difficulty || 'medium',
+        stemMd: q.stemMd || '',
+        options: padded,
+        correctIndices: correctIndices.length ? correctIndices : [0],
+        explanationMd: q.explanationMd || '',
+        marks: Number(q.marks) || 1
+      };
+    });
+
+    const hasTyped = D.questions.some(q => (q.stemMd || '').trim().length > 0);
+    D.questions = hasTyped ? [...D.questions, ...mapped] : mapped;
+    if (Sfx) Sfx.click();
+    renderManualQuizCreatorView();
+    root.showToast(`Auto-selected ${mapped.length} questions!${res.gapReport ? ` (${res.gapReport})` : ''}`);
+  }
+
   function renderManualQuizCreatorView() {
     const wrap = document.getElementById('quizzesSubContainer');
     if (!wrap) return;
     const D = ensureManualQuizDraft();
     const optLetters = ['A', 'B', 'C', 'D'];
+    const hasBanks = (S.workspace.banks || []).length > 0;
 
     wrap.innerHTML = `
       <div class="game-card" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
         <div>
           <span class="aaa-kicker">HAND-CRAFTED QUIZ BUILDER</span>
           <h2 style="font-size:1.55rem; margin-top:2px;">✍️ Create a Quiz Manually</h2>
-          <p style="font-size:0.88rem; color:var(--text-secondary);">Type your own questions, choices A–D, and mark the right answers — zero API keys needed.</p>
+          <p style="font-size:0.88rem; color:var(--text-secondary);">Type your own questions, choices A–D, and mark the right answers — or auto-fill by difficulty from your banks.</p>
         </div>
         <div style="display:flex; gap:8px; flex-wrap:wrap;">
           <button type="button" class="btn-party btn-party-subtle btn-tier-sm" onclick="resetManualQuizDraft()">🧹 Clear Draft</button>
@@ -226,11 +301,7 @@
             </select>
           </div>
         </div>
-        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:12px; margin-bottom:12px;">
-          <div>
-            <label class="field-label" for="mqQuizLiveSec">Seconds / Question</label>
-            <input id="mqQuizLiveSec" type="number" min="5" class="arcade-input" value="${D.questionDurationSec}">
-          </div>
+        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:12px; margin-bottom:12px;">
           <div>
             <label class="field-label" for="mqQuizDur">Exam Minutes</label>
             <input id="mqQuizDur" type="number" min="1" class="arcade-input" value="${D.durationMinutes}">
@@ -245,6 +316,25 @@
           <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer;"><input type="checkbox" id="mqQuizRev" ${D.allowReview ? 'checked' : ''}> Show Answer Explanations</label>
           <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer;"><input type="checkbox" id="mqQuizLb" ${D.showLeaderboard ? 'checked' : ''}> Show Victory Leaderboard</label>
         </div>
+        ${hasBanks ? `
+          <div style="margin-top:14px; padding-top:14px; border-top:2px solid var(--border-soft); display:flex; align-items:flex-end; justify-content:space-between; flex-wrap:wrap; gap:10px;">
+            <div style="display:flex; align-items:flex-end; gap:10px; flex-wrap:wrap;">
+              <div>
+                <label class="field-label" for="mqAutoEasy">Easy Qs</label>
+                <input id="mqAutoEasy" type="number" min="0" class="arcade-input" style="width:84px; padding:7px 10px;" value="2">
+              </div>
+              <div>
+                <label class="field-label" for="mqAutoMed">Medium Qs</label>
+                <input id="mqAutoMed" type="number" min="0" class="arcade-input" style="width:84px; padding:7px 10px;" value="3">
+              </div>
+              <div>
+                <label class="field-label" for="mqAutoHard">Hard Qs</label>
+                <input id="mqAutoHard" type="number" min="0" class="arcade-input" style="width:84px; padding:7px 10px;" value="2">
+              </div>
+              <button type="button" class="btn-party btn-party-gold btn-tier-sm" onclick="autoFillManualFromBanks()">⚡ Auto-Select From Banks</button>
+            </div>
+            <span style="font-size:0.78rem; color:var(--text-secondary);">Automatically picks questions matching your Easy / Medium / Hard mix.</span>
+          </div>` : ''}
       </div>
 
       <div style="display:flex; flex-direction:column; gap:14px;">
@@ -257,6 +347,11 @@
                   <option value="single_mcq" ${q.type === 'single_mcq' ? 'selected' : ''}>Single Choice MCQ</option>
                   <option value="multi_mcq" ${q.type === 'multi_mcq' ? 'selected' : ''}>Multi-Select MCQ</option>
                   <option value="true_false" ${q.type === 'true_false' ? 'selected' : ''}>True / False</option>
+                </select>
+                <select id="mqDiff_${qi}" class="arcade-select" style="width:auto; padding:6px 12px; font-size:0.82rem;">
+                  <option value="easy" ${q.difficulty === 'easy' ? 'selected' : ''}>Easy</option>
+                  <option value="medium" ${(q.difficulty || 'medium') === 'medium' ? 'selected' : ''}>Medium</option>
+                  <option value="hard" ${q.difficulty === 'hard' ? 'selected' : ''}>Hard</option>
                 </select>
                 <label style="font-size:0.8rem; color:var(--text-secondary); display:inline-flex; align-items:center; gap:6px;">
                   Marks: <input id="mqMarks_${qi}" type="number" min="1" class="arcade-input" style="width:68px; padding:6px 10px;" value="${q.marks || 1}">
@@ -331,7 +426,7 @@
           explanationMd: (raw.explanationMd || '').trim(),
           subject: D.subject || 'General',
           topic: 'Manual',
-          difficulty: 'medium',
+          difficulty: ['easy', 'medium', 'hard'].includes(raw.difficulty) ? raw.difficulty : 'medium',
           marks: Math.max(1, Number(raw.marks) || 1),
           negativeMarks: D.negativeMarking ? 0.25 : 0
         });
@@ -367,7 +462,7 @@
           explanationMd: (raw.explanationMd || '').trim(),
           subject: D.subject || 'General',
           topic: 'Manual',
-          difficulty: 'medium',
+          difficulty: ['easy', 'medium', 'hard'].includes(raw.difficulty) ? raw.difficulty : 'medium',
           marks: Math.max(1, Number(raw.marks) || 1),
           negativeMarks: D.negativeMarking ? 0.25 : 0
         });
@@ -376,18 +471,20 @@
 
     const uid = S.user && !S.user.isAnonymous ? S.user.uid : 'local_creator';
     const ownerName = S.profile.nickname || S.profile.displayName || 'Creator';
-    const bankSave = await FB.saveBankAndQuestions({
+    const savedBank = await FB.saveBankAndQuestions({
       bank: { title: `${title} Bank`, subject: D.subject || 'General', description: 'Created manually in Quiz Studio', questionCount: builtQuestions.length },
       questions: builtQuestions,
       uid,
       ownerName
     });
 
-    const savedQuestions = bankSave.questions || builtQuestions.map(q => ({ ...q, bankId: bankSave.bank.id }));
-    const existingIdx = (S.workspace.banks || []).findIndex(b => b.id === bankSave.bank.id);
-    if (existingIdx >= 0) S.workspace.banks[existingIdx] = bankSave.bank;
-    else S.workspace.banks.unshift(bankSave.bank);
-    S.workspace.questionsByBank[bankSave.bank.id] = savedQuestions;
+    const bankId = (savedBank && savedBank.id) || FB.genId('bank');
+    const normalizedBank = savedBank || { id: bankId, title: `${title} Bank`, subject: D.subject || 'General', questionCount: builtQuestions.length };
+    const savedQuestions = builtQuestions.map(q => ({ ...q, bankId, ownerUid: uid }));
+    const existingIdx = (S.workspace.banks || []).findIndex(b => b.id === bankId);
+    if (existingIdx >= 0) S.workspace.banks[existingIdx] = normalizedBank;
+    else S.workspace.banks.unshift(normalizedBank);
+    S.workspace.questionsByBank[bankId] = savedQuestions;
 
     const savedQuiz = await FB.saveQuiz({
       title,
@@ -476,9 +573,19 @@
     }
 
     const allQuestions = [];
+    const diffCounts = { easy: 0, medium: 0, hard: 0 };
     banks.forEach(b => {
-      (S.workspace.questionsByBank[b.id] || []).forEach(q => allQuestions.push({ ...q, _bankTitle: b.title }));
+      (S.workspace.questionsByBank[b.id] || []).forEach(q => {
+        const d = ['easy', 'medium', 'hard'].includes(q.difficulty)
+          ? q.difficulty
+          : (E.classifyQuestionDifficulty ? E.classifyQuestionDifficulty(q).difficulty : 'medium');
+        diffCounts[d] = (diffCounts[d] || 0) + 1;
+        allQuestions.push({ ...q, _normDiff: d, _bankTitle: b.title });
+      });
     });
+    const initEasy = Math.min(3, diffCounts.easy);
+    const initMed = Math.min(3, diffCounts.medium);
+    const initHard = Math.min(2, diffCounts.hard);
 
     root.openCustomModal(`
       <h2 style="font-size:1.35rem; margin-bottom:10px;">⚡ Quiz &amp; Exam Builder</h2>
@@ -499,9 +606,8 @@
             <input id="qbSubject" class="arcade-input" value="${E.escapeAttr(banks[0]?.subject || 'General')}">
           </div>
         </div>
-        <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:8px; margin-bottom:10px;">
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:10px;">
           <div><label class="field-label">Exam Mins</label><input id="qbDur" type="number" class="arcade-input" value="15" min="1"></div>
-          <div><label class="field-label">Live Sec/Q</label><input id="qbLiveSec" type="number" class="arcade-input" value="25" min="5"></div>
           <div><label class="field-label">Pass %</label><input id="qbPass" type="number" class="arcade-input" value="50" min="0" max="100"></div>
         </div>
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:10px;">
@@ -532,18 +638,91 @@
           </div>
         </div>
 
-        <label class="field-label">Select Questions (${allQuestions.length} available)</label>
+        <div style="padding:12px; border-radius:var(--radius-input); background:var(--surface-subtle); border:2px solid var(--border-soft); margin-bottom:12px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:8px;">
+            <strong style="font-size:0.88rem;">⚡ Auto-Select by Difficulty</strong>
+            <span style="font-size:0.76rem; color:var(--text-secondary);">Available: ${diffCounts.easy} Easy · ${diffCounts.medium} Med · ${diffCounts.hard} Hard</span>
+          </div>
+          <div style="display:grid; grid-template-columns:repeat(3, 1fr) auto; gap:8px; align-items:end;">
+            <div>
+              <label class="field-label" for="qbAutoEasy">Easy</label>
+              <input id="qbAutoEasy" type="number" min="0" max="${diffCounts.easy}" class="arcade-input" value="${initEasy}">
+            </div>
+            <div>
+              <label class="field-label" for="qbAutoMed">Medium</label>
+              <input id="qbAutoMed" type="number" min="0" max="${diffCounts.medium}" class="arcade-input" value="${initMed}">
+            </div>
+            <div>
+              <label class="field-label" for="qbAutoHard">Hard</label>
+              <input id="qbAutoHard" type="number" min="0" max="${diffCounts.hard}" class="arcade-input" value="${initHard}">
+            </div>
+            <button type="button" class="btn-party btn-party-gold btn-tier-sm" onclick="autoSelectQuestionsByDifficulty()">⚡ Auto-Select</button>
+          </div>
+          <div id="qbAutoStatus" style="font-size:0.78rem; color:var(--text-secondary); margin-top:6px;">Set Easy / Medium / Hard counts and click Auto-Select, or tick questions manually below.</div>
+        </div>
+
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+          <label class="field-label" style="margin:0;">Select Questions (${allQuestions.length} available)</label>
+          <span id="qbSelectedCount" class="game-pill pill-exam">${Math.min(8, allQuestions.length)} selected</span>
+        </div>
         <div style="display:flex; flex-direction:column; gap:6px; max-height:200px; overflow-y:auto; padding:8px; border-radius:12px; background:var(--bg-inset); border:1px solid var(--border-color); margin-bottom:14px;">
           ${allQuestions.map((q, idx) => `
             <label style="display:flex; gap:8px; align-items:flex-start; font-size:0.84rem; cursor:pointer;">
-              <input type="checkbox" class="qb-q-chk" value="${E.escapeAttr(q.id)}" data-bank="${E.escapeAttr(q.bankId)}" ${idx < 8 ? 'checked' : ''}>
-              <span><strong>[${E.escapeHtml(q._bankTitle)}]</strong> ${E.escapeHtml(q.stemMd.slice(0, 90))}</span>
+              <input type="checkbox" class="qb-q-chk" value="${E.escapeAttr(q.id)}" data-bank="${E.escapeAttr(q.bankId)}" data-diff="${E.escapeAttr(q._normDiff)}" ${idx < 8 ? 'checked' : ''} onchange="updateQbSelectedCount()">
+              <span>
+                <span class="game-pill ${q._normDiff === 'easy' ? 'pill-practice' : q._normDiff === 'hard' ? 'pill-live' : 'pill-warn'}" style="font-size:0.65rem; padding:2px 6px; margin-right:4px;">${q._normDiff.toUpperCase()}</span>
+                <strong>[${E.escapeHtml(q._bankTitle)}]</strong> ${E.escapeHtml(q.stemMd.slice(0, 90))}
+              </span>
             </label>`).join('')}
         </div>
 
-        <button class="btn-arcade btn-arcade-indigo" style="width:100%;" onclick="commitSaveQuizFromModal()">🚀 Publish Quiz &amp; Generate PIN</button>
+        <button class="btn-party btn-party-coral" style="width:100%;" onclick="commitSaveQuizFromModal()">🚀 Publish Quiz &amp; Generate PIN</button>
       </div>
     `);
+  }
+
+  function updateQbSelectedCount() {
+    const count = document.querySelectorAll('.qb-q-chk:checked').length;
+    const badge = document.getElementById('qbSelectedCount');
+    if (badge) badge.textContent = `${count} selected`;
+  }
+
+  function autoSelectQuestionsByDifficulty() {
+    const easyCount = Math.max(0, parseInt(document.getElementById('qbAutoEasy')?.value, 10) || 0);
+    const mediumCount = Math.max(0, parseInt(document.getElementById('qbAutoMed')?.value, 10) || 0);
+    const hardCount = Math.max(0, parseInt(document.getElementById('qbAutoHard')?.value, 10) || 0);
+    const chks = Array.from(document.querySelectorAll('.qb-q-chk'));
+    if (!chks.length) return;
+
+    const candidates = chks.map(chk => {
+      const bankId = chk.dataset.bank;
+      const q = (S.workspace.questionsByBank[bankId] || []).find(x => x.id === chk.value);
+      const diff = ['easy', 'medium', 'hard'].includes(chk.dataset.diff) ? chk.dataset.diff : (q?.difficulty || 'medium');
+      return q ? { ...q, difficulty: diff, _chkId: chk.value } : { id: chk.value, difficulty: diff, stemMd: '', type: 'single_mcq', _chkId: chk.value };
+    });
+
+    const res = E.fetchQuestionsByRequirementsLocal({
+      candidates,
+      easyCount,
+      mediumCount,
+      hardCount
+    });
+    const pickedIds = new Set(res.selected.map(q => q.id));
+    chks.forEach(chk => {
+      chk.checked = pickedIds.has(chk.value);
+    });
+    updateQbSelectedCount();
+
+    const breakdown = { easy: 0, medium: 0, hard: 0 };
+    res.selected.forEach(q => {
+      const d = ['easy', 'medium', 'hard'].includes(q.difficulty) ? q.difficulty : 'medium';
+      breakdown[d]++;
+    });
+    const statusEl = document.getElementById('qbAutoStatus');
+    if (statusEl) {
+      statusEl.textContent = `Auto-selected ${res.selected.length} questions (${breakdown.easy} Easy · ${breakdown.medium} Med · ${breakdown.hard} Hard).${res.gapReport ? ` Notice: ${res.gapReport}` : ''}`;
+    }
+    if (Sfx) Sfx.click();
   }
 
   async function commitSaveQuizFromModal() {
@@ -569,7 +748,7 @@
       mode: document.getElementById('qbMode').value,
       status: 'published',
       durationMinutes: Number(document.getElementById('qbDur').value) || 15,
-      questionDurationSec: Number(document.getElementById('qbLiveSec').value) || 25,
+      questionDurationSec: 25,
       passingPercent: Number(document.getElementById('qbPass').value) || 50,
       startAt: document.getElementById('qbStartAt').value || null,
       endAt: document.getElementById('qbEndAt').value || null,
@@ -2729,9 +2908,12 @@
     setManualQType,
     setManualCorrectOption,
     resetManualQuizDraft,
+    autoFillManualFromBanks,
     commitManualQuizPage,
     sendLobbyEmote,
     openQuizBuilderModal,
+    updateQbSelectedCount,
+    autoSelectQuestionsByDifficulty,
     commitSaveQuizFromModal,
     handleDeleteQuiz,
     copyShareLink,

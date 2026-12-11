@@ -215,7 +215,7 @@ test('Difficulty classifier and requirement-based local fetcher handle Easy/Medi
   assert.match(res.gapReport, /hard: found 1\/2/i);
 });
 
-test('Full 7-script browser boot executes cleanly and initializes app shell without ReferenceError', () => {
+test('Full 7-script browser boot executes cleanly and initializes app shell without ReferenceError', async () => {
   const noop = () => {};
   const elMock = () => ({
     style: {},
@@ -246,7 +246,7 @@ test('Full 7-script browser boot executes cleanly and initializes app shell with
     document: {
       body: { classList: { toggle: noop, add: noop, remove: noop, contains: () => false }, appendChild: noop },
       documentElement: { style: { setProperty: noop }, setAttribute: noop, getAttribute: () => '' },
-      getElementById: () => elMock(),
+      getElementById: id => (String(id || '').startsWith('mq') ? null : elMock()),
       querySelectorAll: () => [],
       addEventListener: noop,
       removeEventListener: noop,
@@ -280,6 +280,45 @@ test('Full 7-script browser boot executes cleanly and initializes app shell with
     assert.equal(typeof sandbox.QuizPilotAvatar, 'object');
     assert.equal(typeof sandbox.QuizPilotAvatar.renderAvatarHtml, 'function');
     assert.equal(typeof sandbox.triggerVictoryBurst, 'function');
+    assert.equal(typeof sandbox.enterAsGuest, 'function');
+    assert.equal(typeof sandbox.chooseEntryIntent, 'function');
+    assert.equal(typeof sandbox.autoSelectQuestionsByDifficulty, 'function');
+    assert.equal(typeof sandbox.autoFillManualFromBanks, 'function');
+
+    // Entry gate & Guest vs Creator access scoping
+    sandbox.enterAsGuest();
+    assert.equal(sandbox.QPState.appRoleMode, 'player');
+    assert.equal(sandbox.isCreatorMode(), false);
+    sandbox.switchTab('quizzes');
+    assert.notEqual(sandbox.QPState.activeTab, 'quizzes');
+
+    sandbox.chooseEntryIntent('create');
+    assert.equal(sandbox.QPState.pendingEntryIntent, 'create');
+    assert.equal(sandbox.isCreatorMode(), false);
+
+    // Signed-in creator unlocks Creator Studio
+    sandbox.QPState.user = { uid: 'creator-1', isAnonymous: false, displayName: 'Prof. Ada' };
+    sandbox.QPState.appRoleMode = 'creator';
+    assert.equal(sandbox.isCreatorMode(), true);
+
+    // Regression check: publishing a manual quiz must work cleanly without throwing
+    sandbox.QPState.manualQuizDraft = {
+      title: 'Manual Publish Check',
+      subject: 'Science',
+      mode: 'live',
+      durationMinutes: 10,
+      questionDurationSec: 25,
+      passingPercent: 50,
+      negativeMarking: false,
+      allowReview: true,
+      showLeaderboard: true,
+      questions: [
+        { type: 'single_mcq', difficulty: 'easy', stemMd: '2+2?', options: ['4', '5', '', ''], correctIndices: [0], explanationMd: '4', marks: 1 }
+      ]
+    };
+    await assert.doesNotReject(() => sandbox.commitManualQuizPage());
+    assert.equal(sandbox.QPState.workspace.quizzes.length, 1);
+    assert.ok(sandbox.QPState.workspace.quizzes[0].joinCode);
   } finally {
     timers.forEach(id => clearTimeout(id));
   }
@@ -318,11 +357,51 @@ test('generateQuestionsLocal produces valid MCQs from study notes with zero API 
   });
 });
 
-test('arena-runner.js contains no duplicate Anti-Cheat blocks and uses no augmented-ui attributes', () => {
+test('arena-runner.js contains no duplicate Anti-Cheat blocks, no augmented-ui, and no Live Sec/Q input', () => {
   const src = fs.readFileSync(new URL('../arena-runner.js', import.meta.url), 'utf8');
   const matches = src.match(/LIVE ANTI-CHEAT &amp; INTEGRITY MONITOR/g) || [];
   assert.equal(matches.length, 1, 'Expected exactly one Anti-Cheat monitor block in renderLiveHostConsole');
   assert.doesNotMatch(src, /data-augmented-ui/);
+  assert.doesNotMatch(src, /qbLiveSec|mqQuizLiveSec|Live Sec\/Q|Seconds \/ Question/);
+});
+
+test('parseExamDocument mcqOnly rejects lecture notes with A)/B) subheadings and autoAnswerMissingMcqKeysLocal fills missing keys', () => {
+  const noteAndMcq = [
+    'Environmental Education helps people understand:',
+    '• Reduce: Minimize unnecessary consumption.',
+    '• Reuse: Use an item again.',
+    '• Recycle: Convert waste into useful products.',
+    'Components of an Ecosystem',
+    'A) Abiotic Components: Non-living physical and chemical factors like sunlight and air.',
+    'B) Biotic Components: Living organisms present in an ecosystem.',
+    '',
+    '1. Which gas makes up about 78% of Earth atmosphere?',
+    'A) Oxygen',
+    'B) Nitrogen',
+    'C) Argon',
+    'D) Helium'
+  ].join('\n');
+
+  const res = E.parseExamDocument({ text: noteAndMcq, fileName: 'notes_mcq.pdf', mcqOnly: true });
+  assert.equal(res.drafts.length, 1);
+  assert.match(res.drafts[0].stemMd, /78% of Earth atmosphere/);
+  assert.equal(res.drafts[0].answerKey, null);
+
+  const notesContext = 'Earth atmosphere is composed mostly of Nitrogen gas (78%) and Oxygen (21%).';
+  const auto = AI.autoAnswerMissingMcqKeysLocal(res.drafts, notesContext);
+  assert.equal(auto.answeredCount, 1);
+  assert.equal(res.drafts[0].answerKey.correctOptionId, 'b');
+  assert.equal(res.drafts[0].autoAnswered, true);
+  assert.equal(res.drafts[0].warnings.includes('missing_answer_key'), false);
+});
+
+test('script.js places Organize & Save above extracted drafts and exports + Add Question helpers', () => {
+  const src = fs.readFileSync(new URL('../script.js', import.meta.url), 'utf8');
+  const orgIdx = src.indexOf('Organize &amp; Save Approved Questions');
+  const listIdx = src.indexOf('${filteredDrafts.map(');
+  assert.ok(orgIdx > 0 && listIdx > 0 && orgIdx < listIdx, 'Organize & Save must appear above filteredDrafts list');
+  assert.match(src, /openAddImportedDraftModal/);
+  assert.match(src, /saveNewImportedDraft/);
 });
 
 test('QuizPilotAI exports Gemini test and extraction/notes-to-quiz helpers', async () => {

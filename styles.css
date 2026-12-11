@@ -16,7 +16,7 @@ html, body {
   font-family: var(--font-body);
   -webkit-font-smoothing: antialiased;
   overflow-x: hidden;
-  transition: background-color 0.3s ease, color 0.3s ease;
+  transition: background-color 0.16s ease;
 }
 
 body.scroll-locked { overflow: hidden; }
@@ -62,10 +62,9 @@ button, input, select, textarea { font-family: inherit; }
   top: 0;
   z-index: 900;
   height: 68px;
-  background: var(--surface-card);
+  background-color: var(--surface-card);
   border-bottom: 2px solid var(--border-soft);
   box-shadow: 0 4px 16px rgba(15, 23, 42, 0.04);
-  transition: background-color 0.3s ease, border-color 0.3s ease;
 }
 .game-header-inner {
   max-width: 1400px;
@@ -283,8 +282,9 @@ button, input, select, textarea { font-family: inherit; }
   background: var(--surface-subtle);
   border: 2px solid var(--border-soft);
   border-radius: var(--radius-pill);
+  color: var(--text-primary);
 }
-.tb-nameplate-title { font-family: var(--font-display); font-size: 1.2rem; font-weight: 700; line-height: 1.1; }
+.tb-nameplate-title { font-family: var(--font-display); font-size: 1.2rem; font-weight: 700; color: var(--text-primary); line-height: 1.1; }
 .tb-nameplate-meta { font-family: var(--font-mono); font-size: 0.74rem; color: var(--text-secondary); }
 
 .tb-command-dock { display: flex; flex-direction: column; }
@@ -845,6 +845,61 @@ button, input, select, textarea { font-family: inherit; }
 .app-prompt-overlay.active { display: flex; }
 .app-prompt-card { width: 100%; max-width: 420px; background: var(--surface-card); border: 2px solid var(--border-soft); border-radius: var(--radius-card); padding: 24px; box-shadow: var(--shadow-card); }
 .app-prompt-icon { font-size: 1.5rem; margin-bottom: 8px; }
+
+/* Role-Based UI Visibility & Entry Gate */
+body.role-player-only .creator-only-item { display: none !important; }
+
+.entry-gate-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 4200;
+  background: rgba(15, 23, 42, 0.52);
+  backdrop-filter: blur(8px);
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+.entry-gate-overlay.active { display: flex; }
+.entry-gate-card {
+  width: 100%;
+  max-width: 680px;
+  background: var(--surface-card);
+  border: 2px solid var(--border-soft);
+  border-radius: var(--radius-card);
+  padding: 28px;
+  box-shadow: var(--shadow-card);
+  text-align: center;
+  animation: jellyPop 0.34s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+.entry-choice-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  margin-top: 20px;
+}
+@media (max-width: 620px) { .entry-choice-grid { grid-template-columns: 1fr; } }
+.entry-choice-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  gap: 8px;
+  padding: 22px 20px;
+  background: var(--surface-subtle);
+  border: 2px solid var(--border-soft);
+  border-bottom: 6px solid var(--border-strong);
+  border-radius: var(--radius-card);
+  color: var(--text-primary);
+  cursor: pointer;
+  transition: transform 0.16s cubic-bezier(0.34, 1.56, 0.64, 1), border-color 0.16s ease;
+}
+.entry-choice-card:hover { transform: translateY(-4px); border-color: var(--sky); }
+.entry-choice-card.is-create:hover { border-color: var(--coral); }
+.entry-choice-card:active { transform: translateY(2px); border-bottom-width: 2px; }
+.entry-choice-emoji { font-size: 2rem; line-height: 1; }
+.entry-choice-title { font-family: var(--font-display); font-size: 1.35rem; font-weight: 700; }
+.entry-choice-desc { font-size: 0.86rem; color: var(--text-secondary); line-height: 1.45; }
 
 .split-screen-overlay { position: fixed; inset: 0; z-index: 5000; background: var(--bg-canvas); display: none; flex-direction: column; }
 .split-screen-overlay.active { display: flex; }

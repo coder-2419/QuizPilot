@@ -42,8 +42,8 @@
   <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore-compat.js"></script>
 
-  <link rel="stylesheet" href="theme.css?v=7">
-  <link rel="stylesheet" href="styles.css?v=7">
+  <link rel="stylesheet" href="theme.css?v=9">
+  <link rel="stylesheet" href="styles.css?v=9">
   <link rel="manifest" href="manifest.json">
   <link rel="icon" type="image/svg+xml" href="icon.svg">
   <meta name="theme-color" content="#3B82F6">
@@ -124,7 +124,7 @@
         <button class="top-nav-pill active" id="top-nav-play" onclick="switchTab('studio')">PLAY</button>
         <button class="top-nav-pill" id="top-nav-locker" onclick="switchTab('locker')">LOCKER</button>
         <button class="top-nav-pill" id="top-nav-leaderboard" onclick="switchTab('leaderboard')">LEADERBOARD</button>
-        <button class="top-nav-pill" id="top-nav-creator" onclick="navigateTo('quizzes','builder')">STUDIO</button>
+        <button class="top-nav-pill creator-only-item" id="top-nav-creator" onclick="navigateTo('quizzes','builder')">STUDIO</button>
       </nav>
 
       <!-- Zone A Right: Compact Identity Module & Quiet Utilities -->
@@ -176,13 +176,13 @@
       <li onclick="toggleMenu(); switchTab('studio');">Play Lobby</li>
       <li onclick="toggleMenu(); switchTab('locker');">Avatar Locker</li>
       <li onclick="toggleMenu(); switchTab('leaderboard');">Global Leaderboard</li>
-      <li onclick="toggleMenu(); openQuickJoinModal();">Enter Room Code</li>
-      <li onclick="toggleMenu(); navigateTo('banks','repo');">Question Banks</li>
-      <li onclick="toggleMenu(); navigateTo('banks','import');">Universal Paper Import</li>
-      <li onclick="toggleMenu(); navigateTo('banks','ai');">AI Studio (Optional)</li>
-      <li onclick="toggleMenu(); navigateTo('quizzes','builder');">Quiz Builder</li>
-      <li onclick="toggleMenu(); navigateTo('quizzes','live');">Host Squad Lobby</li>
-      <li onclick="toggleMenu(); navigateTo('quizzes','analytics');">Cohort &amp; Exam Analytics</li>
+      <li onclick="openQuickJoinModal(); toggleMenu(false);">Enter Room Code</li>
+      <li class="creator-only-item" onclick="toggleMenu(); navigateTo('banks','repo');">Question Banks</li>
+      <li class="creator-only-item" onclick="toggleMenu(); navigateTo('banks','import');">Universal Paper Import</li>
+      <li class="creator-only-item" onclick="toggleMenu(); navigateTo('banks','ai');">AI Studio (Optional)</li>
+      <li class="creator-only-item" onclick="toggleMenu(); navigateTo('quizzes','builder');">Quiz Builder</li>
+      <li class="creator-only-item" onclick="toggleMenu(); navigateTo('quizzes','live');">Host Squad Lobby</li>
+      <li class="creator-only-item" onclick="toggleMenu(); navigateTo('quizzes','analytics');">Cohort &amp; Exam Analytics</li>
       <li onclick="toggleMenu(); switchTab('settings');">Settings &amp; Player Card</li>
       <li onclick="openModal('userManual')">Client &amp; Host Guide</li>
       <li onclick="openModal('reportAbuse')">Report Issue / Abuse</li>
@@ -192,6 +192,11 @@
   <!-- Global Glass Modal Overlay -->
   <div class="modal-overlay" id="modalOverlay" onclick="closeModal(event)">
     <div class="modal-content" id="modalContent" onclick="event.stopPropagation()"></div>
+  </div>
+
+  <!-- Entry Intent Gate ("Create a Quiz" vs "Enter a Quiz") -->
+  <div id="entryGateOverlay" class="entry-gate-overlay" aria-hidden="true">
+    <div id="entryGateCard" class="entry-gate-card" role="dialog" aria-modal="true" aria-labelledby="entryGateTitle"></div>
   </div>
 
   <!-- Branded Prompt / Confirm Overlay -->
@@ -253,18 +258,18 @@
       <span class="nav-icon" aria-hidden="true">▲</span>
       <span>RANKS</span>
     </button>
-    <button class="nav-btn" id="nav-quizzes" onclick="navigateTo('quizzes','builder')">
+    <button class="nav-btn creator-only-item" id="nav-quizzes" onclick="navigateTo('quizzes','builder')">
       <span class="nav-icon" aria-hidden="true">⊞</span>
       <span>STUDIO</span>
     </button>
   </nav>
 
-  <script src="soundEngine.js?v=7"></script>
-  <script src="avatarEngine.js?v=7"></script>
-  <script src="parser.js?v=7"></script>
-  <script src="ai-studio.js?v=7"></script>
-  <script src="firebase-sync.js?v=7"></script>
-  <script src="script.js?v=7"></script>
-  <script src="arena-runner.js?v=7"></script>
+  <script src="soundEngine.js?v=9"></script>
+  <script src="avatarEngine.js?v=9"></script>
+  <script src="parser.js?v=9"></script>
+  <script src="ai-studio.js?v=9"></script>
+  <script src="firebase-sync.js?v=9"></script>
+  <script src="script.js?v=9"></script>
+  <script src="arena-runner.js?v=9"></script>
 </body>
 </html>
