@@ -938,24 +938,33 @@
   async function autoAnswerMissingMcqKeysWithAI(drafts = [], rawText = '') {
     const cfg = loadAiConfig();
     if (!cfg || cfg.provider === 'none' || !Array.isArray(drafts) || !drafts.length) {
-      return { answeredCount: 0, source: 'local' };
+      return { answeredCount: 0, source: 'local', error: 'No AI provider' };
     }
     const targets = drafts.filter(d => d && Array.isArray(d.options) && d.options.length >= 2 && (!d.answerKey || d.autoAnswered));
     if (!targets.length) return { answeredCount: 0, source: cfg.provider };
 
     let solved = 0;
-    const notesExcerpt = String(rawText || '').slice(0, 4500);
-    for (let i = 0; i < targets.length; i += 10) {
-      const slice = targets.slice(i, i + 10);
+    let lastError = '';
+    const rawStr = String(rawText || '');
+    for (let i = 0; i < targets.length; i += 8) {
+      const slice = targets.slice(i, i + 8);
       const payload = slice.map((d, idx) => ({
         idx,
         question: d.stemMd,
         options: d.options.map(o => ({ id: o.id, text: o.textMd }))
       }));
+      // Pick up to 2500 chars of notes relevant to this specific batch
+      const batchTerms = tokenizeMeaningful(slice.map(s => s.stemMd).join(' ')).slice(0, 12);
+      const relevantLines = rawStr
+        .split(/\n+/)
+        .filter(line => line.length > 12 && batchTerms.some(t => line.toLowerCase().includes(t)))
+        .slice(0, 22)
+        .join('\n')
+        .slice(0, 2500);
       try {
         const res = await callAiProvider(
-          'You are an accurate academic exam solver. Return strict JSON: {"answers":[{"idx":0,"correctOptionId":"a"}]}. Always pick the single best option id from the provided options.',
-          `Reference notes (if helpful):\n${notesExcerpt}\n\nSolve these MCQs:\n${JSON.stringify(payload)}`,
+          'You are an expert university professor solving multiple-choice exam questions. Verify every fact carefully before choosing. Return ONLY valid JSON: {"answers":[{"idx":0,"correctOptionId":"a"}]}. Use ONLY an option id ("a","b","c","d") from the question.',
+          `${relevantLines ? `Relevant study notes:\n${relevantLines}\n\n` : ''}Solve these MCQs accurately:\n${JSON.stringify(payload)}`,
           cfg
         );
         const list = Array.isArray(res?.answers) ? res.answers : [];
@@ -967,16 +976,16 @@
             d.answerKey = { type: 'single_mcq', correctOptionId: cid };
             d.autoAnswered = true;
             d.autoAnswerConfidence = 'high';
-            d.autoAnswerSource = cfg.provider;
+            d.autoAnswerSource = cfg.provider === 'platform' ? 'ai-70b' : cfg.provider;
             d.warnings = (Array.isArray(d.warnings) ? d.warnings : []).filter(w => w !== 'missing_answer_key');
             solved++;
           }
         });
-      } catch (_err) {
-        // Keep local/web prediction if AI call fails or rate-limits
+      } catch (err) {
+        lastError = err?.message || 'AI proxy error';
       }
     }
-    return { answeredCount: solved, source: cfg.provider };
+    return { answeredCount: solved, source: cfg.provider, error: lastError };
   }
 
   return {

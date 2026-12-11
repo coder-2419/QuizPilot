@@ -79,8 +79,19 @@ function parseJsonFromModel(raw) {
     .replace(/^```\s*/i, '')
     .replace(/```$/i, '')
     .trim();
-  const idx = cleaned.search(/[\[{]/);
-  return JSON.parse(idx > 0 ? cleaned.slice(idx) : cleaned);
+  const startObj = cleaned.indexOf('{');
+  const startArr = cleaned.indexOf('[');
+  let start = -1;
+  let end = -1;
+  if (startObj >= 0 && (startArr < 0 || startObj < startArr)) {
+    start = startObj;
+    end = cleaned.lastIndexOf('}');
+  } else if (startArr >= 0) {
+    start = startArr;
+    end = cleaned.lastIndexOf(']');
+  }
+  const slice = start >= 0 && end > start ? cleaned.slice(start, end + 1) : cleaned;
+  return JSON.parse(slice);
 }
 
 async function callUpstreamFreeLlm(systemPrompt, userPrompt, env) {
@@ -131,19 +142,29 @@ async function callUpstreamFreeLlm(systemPrompt, userPrompt, env) {
     if (!env.AI) throw new Error(`Groq fallback error (${res.status})`);
   }
 
-  // 3. Built-In Cloudflare Workers AI (open-weights Llama 3.1 8B, zero external API key needed)
+  // 3. Built-In Cloudflare Workers AI (70B open-weights primary, 8B fallback — zero external API key needed)
   if (env.AI && typeof env.AI.run === 'function') {
-    const modelId = env.WORKERS_AI_MODEL || '@cf/meta/llama-3.1-8b-instruct';
-    const aiOut = await env.AI.run(modelId, {
-      messages: [
-        { role: 'system', content: `${systemPrompt} Always return strict valid JSON only.` },
-        { role: 'user', content: userPrompt }
-      ],
-      temperature: 0.25,
-      max_tokens: 1400
-    });
-    const text = aiOut?.response || aiOut?.result?.response || '';
-    if (text) return parseJsonFromModel(text);
+    const modelsToTry = env.WORKERS_AI_MODEL
+      ? [env.WORKERS_AI_MODEL]
+      : ['@cf/meta/llama-3.3-70b-instruct-fp8-fast', '@cf/meta/llama-3.1-8b-instruct'];
+    for (const modelId of modelsToTry) {
+      try {
+        const aiOut = await env.AI.run(modelId, {
+          messages: [
+            { role: 'system', content: `${systemPrompt} Return ONLY strict valid JSON with no markdown or extra commentary.` },
+            { role: 'user', content: userPrompt }
+          ],
+          temperature: 0.1,
+          max_tokens: 1800
+        });
+        const text = typeof aiOut?.response === 'string'
+          ? aiOut.response
+          : (aiOut?.response ? JSON.stringify(aiOut.response) : (aiOut?.result?.response || ''));
+        if (text) return parseJsonFromModel(text);
+      } catch (_err) {
+        // Try next Workers AI model
+      }
+    }
   }
 
   throw new Error('No AI provider or Workers AI binding configured on proxy.');

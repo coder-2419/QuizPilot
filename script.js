@@ -1769,7 +1769,7 @@
                       <span class="game-pill pill-neutral">${E.escapeHtml(d.sourceFilename)} · p.${d.sourcePage || 1}</span>
                       <span class="game-pill ${d.difficulty==='hard'?'pill-live':d.difficulty==='easy'?'pill-practice':'pill-warn'}">${E.escapeHtml((d.difficulty || 'medium').toUpperCase())}</span>
                       <span class="game-pill pill-exam">Conf: ${Math.round((d.confidence || 0.8) * 100)}%</span>
-                      ${d.autoAnswered ? `<span class="game-pill ${d.autoAnswerConfidence === 'low' ? 'pill-live' : 'pill-warn'}">${d.autoAnswerConfidence === 'low' ? '⚠ Low-Conf Guess (Check)' : '🤖 Auto-Answered (Verify)'}</span>` : ''}
+                      ${d.autoAnswered ? `<span class="game-pill ${d.autoAnswerConfidence === 'low' ? 'pill-live' : 'pill-warn'}">${d.autoAnswerConfidence === 'low' ? '⚠ Low-Conf Guess (Check)' : `🤖 ${d.autoAnswerSource === 'ai-70b' ? 'AI Solved (70B)' : d.autoAnswerSource === 'wikipedia' ? 'Wikipedia Solved' : 'Auto-Answered'} (Verify)`}</span>` : ''}
                       ${(d.warnings || []).map(w => `<span class="game-pill pill-warn">⚠ ${E.escapeHtml(w)}</span>`).join('')}
                     </div>
                     <div style="display:flex; gap:6px; flex-wrap:wrap;">
@@ -1821,6 +1821,9 @@
         if (typeof AI.autoAnswerMissingMcqKeysWithAI === 'function' && AI.loadAiConfig().provider !== 'none') {
           const aiRes = await AI.autoAnswerMissingMcqKeysWithAI(res.drafts, res.rawText || '');
           aiSolved = aiRes?.answeredCount || 0;
+          if (aiSolved === 0 && aiRes?.error) {
+            console.warn('Edge AI auto-answer fallback:', aiRes.error);
+          }
         }
         if (aiSolved === 0 && typeof AI.autoAnswerMissingMcqKeysWithWeb === 'function') {
           await AI.autoAnswerMissingMcqKeysWithWeb(res.drafts);
