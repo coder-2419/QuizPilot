@@ -1816,9 +1816,12 @@
           ? AI.autoAnswerMissingMcqKeysLocal(res.drafts, res.rawText || '')
           : { answeredCount: 0 };
         totalAutoAnswered += autoRes.answeredCount || 0;
+        let aiSolved = 0;
         if (typeof AI.autoAnswerMissingMcqKeysWithAI === 'function' && AI.loadAiConfig().provider !== 'none') {
-          await AI.autoAnswerMissingMcqKeysWithAI(res.drafts, res.rawText || '');
-        } else if (typeof AI.autoAnswerMissingMcqKeysWithWeb === 'function') {
+          const aiRes = await AI.autoAnswerMissingMcqKeysWithAI(res.drafts, res.rawText || '');
+          aiSolved = aiRes?.answeredCount || 0;
+        }
+        if (aiSolved === 0 && typeof AI.autoAnswerMissingMcqKeysWithWeb === 'function') {
           await AI.autoAnswerMissingMcqKeysWithWeb(res.drafts);
         }
         rec.status = 'done';

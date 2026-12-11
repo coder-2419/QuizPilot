@@ -20,7 +20,7 @@
   const AI_DIFF_CACHE_KEY = 'quizpilot_ai_diff_cache_v1';
   const SOUND_PREF_KEY = 'quizpilot_sound_enabled';
   const DEFAULT_OLLAMA_URL = 'http://localhost:11434';
-  const DEFAULT_PLATFORM_PROXY_URL = '';
+  const DEFAULT_PLATFORM_PROXY_URL = 'https://quizpilot-ai-proxy.quizpilot-api.workers.dev';
 
   // ========================================================================
   // 1. Web Audio Arcade Sound Synthesizer (Zero external assets!)
@@ -167,8 +167,9 @@
       const sess = JSON.parse(sessionStorage.getItem(AI_CONFIG_KEY) || 'null');
       const pers = JSON.parse(localStorage.getItem(AI_CONFIG_KEY) || 'null');
       const base = sess || pers || {};
+      const defaultProv = DEFAULT_PLATFORM_PROXY_URL ? 'platform' : 'none';
       return {
-        provider: base.provider || 'none', // 'none' | 'platform' | 'gemini' | 'openai' | 'groq' | 'openrouter' | 'ollama'
+        provider: base.provider || defaultProv, // 'none' | 'platform' | 'gemini' | 'openai' | 'groq' | 'openrouter' | 'ollama'
         model: base.model || '',
         apiKey: (sess?.apiKey || pers?.apiKey || ''),
         ollamaUrl: base.ollamaUrl || DEFAULT_OLLAMA_URL,
@@ -176,7 +177,7 @@
         rememberKey: Boolean(pers?.apiKey)
       };
     } catch {
-      return { provider: 'none', model: '', apiKey: '', ollamaUrl: DEFAULT_OLLAMA_URL, platformUrl: DEFAULT_PLATFORM_PROXY_URL, rememberKey: false };
+      return { provider: DEFAULT_PLATFORM_PROXY_URL ? 'platform' : 'none', model: '', apiKey: '', ollamaUrl: DEFAULT_OLLAMA_URL, platformUrl: DEFAULT_PLATFORM_PROXY_URL, rememberKey: false };
     }
   }
 
@@ -952,7 +953,7 @@
         options: d.options.map(o => ({ id: o.id, text: o.textMd }))
       }));
       try {
-        const res = await callChatCompletion(
+        const res = await callAiProvider(
           'You are an accurate academic exam solver. Return strict JSON: {"answers":[{"idx":0,"correctOptionId":"a"}]}. Always pick the single best option id from the provided options.',
           `Reference notes (if helpful):\n${notesExcerpt}\n\nSolve these MCQs:\n${JSON.stringify(payload)}`,
           cfg
@@ -966,12 +967,13 @@
             d.answerKey = { type: 'single_mcq', correctOptionId: cid };
             d.autoAnswered = true;
             d.autoAnswerConfidence = 'high';
+            d.autoAnswerSource = cfg.provider;
             d.warnings = (Array.isArray(d.warnings) ? d.warnings : []).filter(w => w !== 'missing_answer_key');
             solved++;
           }
         });
       } catch (_err) {
-        // Keep local prediction if AI call fails or rate-limits
+        // Keep local/web prediction if AI call fails or rate-limits
       }
     }
     return { answeredCount: solved, source: cfg.provider };
