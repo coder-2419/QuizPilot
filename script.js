@@ -1164,17 +1164,14 @@
     const wrap = document.getElementById('banksSubContainer');
     if (!wrap) return;
     const banks = state.workspace.banks || [];
-    if (!state.selectedBankId && banks.length) {
-      state.selectedBankId = banks[0].id;
-      if (!state.workspace.questionsByBank[state.selectedBankId] && state.user && !String(state.selectedBankId).startsWith('demo_')) {
-        FB.loadBankQuestions(state.selectedBankId, state.user.uid).then(qs => {
-          state.workspace.questionsByBank[state.selectedBankId] = qs;
-          if (state.activeTab === 'banks' && state.banksSubTab === 'repo') renderBanksRepo();
-        });
-      }
+    const activeBank = state.selectedBankId ? (banks.find(b => b.id === state.selectedBankId) || null) : null;
+    if (activeBank && !state.workspace.questionsByBank[activeBank.id] && state.user && !String(activeBank.id).startsWith('demo_')) {
+      FB.loadBankQuestions(activeBank.id, state.user.uid).then(qs => {
+        state.workspace.questionsByBank[activeBank.id] = qs;
+        if (state.activeTab === 'banks' && state.banksSubTab === 'repo') renderBanksRepo();
+      });
     }
 
-    const activeBank = banks.find(b => b.id === state.selectedBankId) || null;
     const allQs = activeBank ? (state.workspace.questionsByBank[activeBank.id] || []) : [];
     const filtered = allQs.filter(q => {
       const term = state.bankSearch.toLowerCase();
@@ -1191,31 +1188,49 @@
     const pageItems = filtered.slice((state.bankPage - 1) * pageSize, state.bankPage * pageSize);
 
     wrap.innerHTML = `
-      <div class="game-card">
-        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
-          <div>
-            <h2 style="font-size:1.35rem;">Question Bank Vault</h2>
-            <p style="font-size:0.86rem; color:var(--text-sub);">Scalable Firestore subcollections (300+ questions supported), version history &amp; duplicate scanner.</p>
+      ${!activeBank ? `
+        <div class="game-card">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:16px;">
+            <div>
+              <h2 style="font-size:1.35rem;">Question Bank Vault</h2>
+              <p style="font-size:0.86rem; color:var(--text-sub);">Tap any question bank tile below to inspect, edit, or export its questions.</p>
+            </div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <button class="btn-arcade btn-arcade-indigo btn-sm-arcade" onclick="openCreateBankModal()">+ New Bank</button>
+              <button class="btn-arcade btn-arcade-surface btn-sm-arcade" onclick="navigateTo('banks','import')">📥 Import File</button>
+            </div>
           </div>
-          <div style="display:flex; gap:8px; flex-wrap:wrap;">
-            <button class="btn-arcade btn-arcade-indigo btn-sm-arcade" onclick="openCreateBankModal()">+ New Bank</button>
-            <button class="btn-arcade btn-arcade-surface btn-sm-arcade" onclick="navigateTo('banks','import')">📥 Import File</button>
-          </div>
-        </div>
-        <div style="display:flex; gap:8px; flex-wrap:wrap;">
-          ${banks.map(b => `
-            <button type="button" class="btn-arcade btn-sm-arcade ${b.id === state.selectedBankId ? 'btn-arcade-gold' : 'btn-arcade-surface'}" onclick="selectBank('${E.escapeAttr(b.id)}')">
-              ${E.escapeHtml(b.title)} <span style="opacity:0.75;">(${b.questionCount ?? 0})</span>
-            </button>`).join('') || '<span style="color:var(--text-sub);">No banks yet. Create one or import a paper.</span>'}
-        </div>
-      </div>
 
-      ${activeBank ? `
+          ${banks.length ? `
+            <div class="cards-grid-2">
+              ${banks.map(b => `
+                <button type="button" class="quiz-deck-card" style="text-align:left; cursor:pointer; width:100%;" onclick="selectBank('${E.escapeAttr(b.id)}')">
+                  <div>
+                    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:8px;">
+                      <span class="game-pill pill-exam">${E.escapeHtml(b.subject || 'General')}</span>
+                      <span class="game-pill pill-neutral">${b.questionCount ?? 0} Questions</span>
+                    </div>
+                    <h3 style="font-size:1.2rem; margin-bottom:4px; color:var(--text-primary);">${E.escapeHtml(b.title)}</h3>
+                    <p style="font-size:0.84rem; color:var(--text-secondary);">${E.escapeHtml(b.description || 'Tap to view & manage questions')}</p>
+                  </div>
+                  <div style="display:flex; justify-content:space-between; align-items:center; padding-top:10px; border-top:2px solid var(--border-soft); font-size:0.8rem; font-weight:700; color:var(--sky);">
+                    <span>${b.visibility === 'public' ? 'Public Bank' : 'Private Bank'}</span>
+                    <span>Open Questions →</span>
+                  </div>
+                </button>
+              `).join('')}
+            </div>
+          ` : '<p style="color:var(--text-sub);">No banks yet. Create one or import a paper.</p>'}
+        </div>
+      ` : `
         <div class="game-card">
           <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
-            <div>
-              <h3 style="font-size:1.25rem;">${E.escapeHtml(activeBank.title)}</h3>
-              <p style="font-size:0.84rem; color:var(--text-sub);">${E.escapeHtml(activeBank.subject)} · ${allQs.length} questions loaded · ${activeBank.visibility === 'public' ? 'Public' : 'Private'}</p>
+            <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
+              <button type="button" class="btn-party btn-party-subtle btn-tier-sm" onclick="state.selectedBankId=null; renderBanksRepo();">← All Banks</button>
+              <div>
+                <h3 style="font-size:1.25rem;">${E.escapeHtml(activeBank.title)}</h3>
+                <p style="font-size:0.84rem; color:var(--text-sub);">${E.escapeHtml(activeBank.subject)} · ${allQs.length} questions loaded · ${activeBank.visibility === 'public' ? 'Public' : 'Private'}</p>
+              </div>
             </div>
             <div style="display:flex; gap:6px; flex-wrap:wrap;">
               <button class="btn-arcade btn-arcade-emerald btn-sm-arcade" onclick="openQuestionEditorModal(null)">+ Add Question</button>
@@ -1301,7 +1316,7 @@
               <button class="btn-arcade btn-arcade-surface btn-sm-arcade" ${state.bankPage>=totalPages?'disabled':''} onclick="state.bankPage++; renderBanksRepo();">Next ▶</button>
             </div>` : ''}
         </div>
-      ` : ''}
+      `}
     `;
   }
 
