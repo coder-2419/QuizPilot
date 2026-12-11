@@ -48,7 +48,3 @@ Built for serious classrooms, colleges, and competitive assessments—without in
 - **Deep Analytics & Exports:** Track accuracy, question difficulty, and cohort leaderboards, apply manual regrades, and export **CSV, Excel (`.xlsx`), and print-ready PDF reports**.
 
 ---
-
-## 📄 License
-
-MIT
