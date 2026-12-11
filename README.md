@@ -3,62 +3,49 @@
 <p align="center"><strong>Turn any PDF, study note, or topic into a high-energy multiplayer party quiz, timed exam, or self-paced practice arena.</strong></p>
 
 <p align="center">
-  <a href="https://quizpilot-2419.web.app"><strong>🚀 Launch Live App (Firebase)</strong></a> ·
+  <a href="https://quizpilot-2419.web.app"><strong>🚀 Launch Live App</strong></a> ·
   <a href="https://coder-2419.github.io/QuizPilot/"><strong>🌐 GitHub Pages Mirror</strong></a>
 </p>
 
 ---
 
-## ✨ Why QuizPilot?
+## 🎨 Console-Grade Party-Game UI
 
-QuizPilot combines a **joyful, console-inspired party-game interface** with a **serious assessment & question-bank engine**—running 100% free-first in the browser with zero build step.
+Forget boring gray quiz forms—QuizPilot feels like a **real multiplayer game client** built for desktop, tablet, and mobile:
 
-### 🎮 Joyful Party-Game Experience
-- **Choose Your Entry:** Launch straight into **Enter a Quiz** (sign in or jump in as a **Guest** with a Room PIN) or sign in to **Create a Quiz** with full studio tools unlocked.
-- **Custom Stylized Human Avatars (`avatarEngine.js`):** 100% local, offline-ready layered SVG characters with natural eye blinking, 8 skin tones, 8 hairstyles, 6 expressions, 8 outfits, accessories, and interactive tap-to-jump speech bubbles.
-- **Squad Ready Room & Victory Podium:** Pre-match multiplayer lobby with live player avatars on pedestals, `READY!` status badges, quick lobby emotes (`👋`, `🔥`, `🎉`, `😎`), `3-2-1-GO!` launch countdown, `2x / 3x COMBO` streaks, 2×2 color-coded keyboard-bound answer tiles (`1–4` / `A–D`), confetti bursts, and a Top 3 Gold/Silver/Bronze Podium.
-- **Auto Light & Dark Themes:** Automatically matches your device's Light (*Sunny Playground*) or Dark (*Cozy Game Night*) preference with a bouncy Sun/Moon toggle, Comfort Reading (`Lexend`) font mode, synthesized Web Audio sound effects (`soundEngine.js`), and a clean scrollbar-free responsive layout on desktop, tablet, and mobile.
-
-### 📥 Smart Question Bank Import & AI Studio
-- **MCQ-Only Document Extractor (`parser.js`):** Drop PDFs (multi-column text or scanned OCR via Tesseract.js), Word `.docx` (with `<m:oMath>` equations converted to LaTeX), PNG/JPG/WEBP images, CSV, or JSON. Automatically filters out lecture-note prose so only genuine MCQs enter review.
-- **Auto-Answer Missing Keys:** Extracted MCQs without an explicit answer key are automatically solved using your built-in **Cloudflare Workers AI / Gemini edge proxy** (`workers/ai-proxy`), Wikipedia public knowledge lookup, and local PDF-notes grounding—plus a **1-click `🔍 Google`** verify button and **`+ Add Question`** right inside the review queue.
-- **Diagram Cropper & Clickable Bank Vault:** Drag-crop figures straight from PDF/image pages, organize into combined or per-file banks, and tap any **Bank Tile** to inspect, search, filter, deduplicate, export (CSV/JSON), or edit questions.
-- **Notes-to-Quiz & Optional BYOK (`ai-studio.js`):** Works offline without any user API key (`Generate MCQs From Notes`), or connects to the built-in Cloudflare Worker proxy (`quizpilot-ai-proxy`), Gemini, OpenAI, Groq, OpenRouter, or local Ollama.
-
-### ⚡ Quiz Creation, Live Hosting & Exam Integrity
-- **Manual Quiz Creator & Auto-Select by Difficulty:** Type questions (`Single MCQ`, `Multi-Select`, `True/False`) from scratch or pull from your banks with **Easy / Medium / Hard** automatic question selection.
-- **Three Modes:** Live Multiplayer Party Show, Fullscreen Timed Examination (with autosave crash recovery, scientific calculator, and negative marking), and Self-Paced Practice.
-- **Integrity & Analytics:** Protected server-side answer keys (`quizzes/{id}/private/answerKeys`), tab-switch & fullscreen-exit monitoring, manual regrading, and CSV, Excel (`.xlsx`), and print PDF reports.
+- **Joyful Tactile Design:** Chunky 3D squishy buttons, spring-animated tab transitions, `2×2` color-coded answer tiles (`A–D` & `1–4` keyboard shortcuts), combo streak multipliers (`1.5x`, `2x`, `3x 🔥`), and synthesized Web Audio sound effects.
+- **Custom Human Avatar Locker:** Design your own expressive character with natural blinking eyes, 8 skin tones, 8 hairstyles, 6 expressions, 8 outfits, accessories, stage auras, and interactive tap-to-jump speech bubbles.
+- **Squad Ready Room & Victory Podium:** Gather players on live avatar pedestals before launch, drop quick lobby emotes (`👋`, `🔥`, `🎉`, `😎`), trigger a `3–2–1–GO!` countdown, and celebrate winners on a **Gold / Silver / Bronze Podium** with confetti bursts.
+- **Adaptive Light & Dark Modes:** Automatically matches your device's Light (*Sunny Playground*) or Dark (*Cozy Game Night*) theme—complete with a Sun/Moon toggle, Comfort Reading (`Lexend`) font mode, and a sleek **scrollbar-free responsive layout**.
 
 ---
 
-## 🧱 Architecture
+## 🛡️ Anti-Cheat & Exam Integrity System
 
-- **`index.html`, `theme.css`, `styles.css`**: Zero-build PWA (`Fredoka` + `Plus Jakarta Sans` + `JetBrains Mono`) with responsive breakpoints and Service Worker (`sw.js`).
-- **`avatarEngine.js` & `soundEngine.js`**: Local inline SVG human avatar generator + Web Audio API cue synthesizer (zero external media dependencies).
-- **`parser.js`**: PDF.js multi-column layout reconstruction, Mammoth DOCX + OMML-to-LaTeX, Tesseract.js OCR, SHA-256 + n-gram duplicate detection, and deterministic grading.
-- **`ai-studio.js` & `workers/ai-proxy/`**: Built-in Cloudflare Worker AI proxy (Firebase ID token verification + Gemini / Groq / Workers AI Llama 3.3 70B failover), Wikipedia fallback, and local NLP MCQ generator.
-- **`firebase-sync.js`, `script.js`, `arena-runner.js`, `firestore.rules`**: Firebase Auth, Cloud Firestore real-time room & bank sync, and strict owner/host security rules.
+Built for serious classrooms, colleges, and competitive assessments—without intrusive webcam surveillance:
+
+- **Protected Answer Keys:** Correct answers stay locked on the server and are never exposed to participants during live games or timed exams.
+- **Fullscreen Lock & Activity Monitoring:** Automatically enters fullscreen during tests and logs **tab switches, window blurs, fullscreen exits, copy/paste attempts, and DevTools triggers** in real time.
+- **Live Integrity Monitor & Cheat Logs:** Hosts get a live dashboard flagging suspicious activity by severity (`LOW` / `MED` / `HIGH`) with one-click **CSV & Excel cheat-log exports** for fair human review.
+- **Tamper-Resistant Submissions:** Unique attempt IDs, server-validated timers, duplicate-submission prevention, and automatic crash-recovery saves.
 
 ---
 
-## 💻 Local Development
+## 🤖 Built-In AI & Universal MCQ Importer
 
-No bundler or build step is required. Open the folder in VS Code and serve statically on **`http://localhost:<port>`** (required for Google OAuth; `localhost` is authorized by Firebase):
+- **Drop PDFs, Word Docs & Images:** Upload multi-column PDFs, scanned papers (OCR), `.docx` files (preserving math equations as LaTeX), images, CSV, or JSON—automatically filtering out lecture notes so **only genuine MCQs** are extracted.
+- **Auto-Answer Missing Keys:** MCQs without an answer key in your PDF are automatically solved via built-in **Gemini / Llama 3.3 70B AI**, Wikipedia knowledge lookup, and local PDF-notes grounding—complete with confidence badges and a **1-click `🔍 Google` verify button**.
+- **Diagram Cropper & `+ Add Question`:** Drag-crop diagrams directly from PDF/image pages or add extra questions right inside the review queue before saving.
+- **Notes-to-Quiz Studio:** Turn raw lecture notes into practice MCQs anytime—even without a user API key.
 
-```powershell
-# Using Node serve
-npx serve . -l 5000
+---
 
-# Or using Firebase Hosting Emulator
-npx -y firebase-tools@latest emulators:start --only hosting
-```
+## ⚡ Quiz Creation, Hosting & Analytics
 
-Run the automated test suite:
-
-```powershell
-node --test tests/core.test.mjs
-```
+- **Entry Flow for Everyone:** Players can **Enter a Quiz** immediately as a **Guest** (with `PLAY`, `LOCKER`, and `LEADERBOARD` access) or sign in to save XP, while Creators sign in to unlock the full studio.
+- **Manual Builder & Auto-Select by Difficulty:** Type questions (`Single MCQ`, `Multi-Select`, `True/False`) from scratch or auto-pick balanced **Easy / Medium / Hard** mixes from your clickable **Bank Tiles Vault**.
+- **Three Play Modes:** **Live Party Show**, **Timed Examination** (with negative marking & built-in scientific calculator), and **Self-Paced Practice**.
+- **Deep Analytics & Exports:** Track accuracy, question difficulty, and cohort leaderboards, apply manual regrades, and export **CSV, Excel (`.xlsx`), and print-ready PDF reports**.
 
 ---
 
