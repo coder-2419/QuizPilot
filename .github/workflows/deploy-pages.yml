@@ -30,7 +30,7 @@ jobs:
       - name: Verify JS syntax & tests before publish
         run: |
           node --check soundEngine.js
-          node --check avatar.js
+          node --check avatarEngine.js
           node --check parser.js
           node --check ai-studio.js
           node --check firebase-sync.js
@@ -41,7 +41,7 @@ jobs:
       - name: Stage static site bundle
         run: |
           mkdir -p _site
-          cp index.html theme.css styles.css soundEngine.js avatar.js parser.js ai-studio.js firebase-sync.js script.js arena-runner.js manifest.json sw.js icon.svg icon-192.png icon-512.png _site/
+          cp index.html theme.css styles.css soundEngine.js avatarEngine.js parser.js ai-studio.js firebase-sync.js script.js arena-runner.js manifest.json sw.js icon.svg icon-192.png icon-512.png _site/
 
       - name: Setup Pages
         uses: actions/configure-pages@v5

@@ -7,9 +7,9 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="referrer" content="strict-origin-when-cross-origin">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://www.gstatic.com https://apis.google.com https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; worker-src 'self' blob: https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net https://unpkg.com; font-src 'self' https://fonts.gstatic.com https://cdn.jsdelivr.net data:; img-src 'self' data: blob: https:; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://unpkg.com https://tessdata.projectnaptha.com https://generativelanguage.googleapis.com https://api.openai.com https://api.groq.com https://openrouter.ai http://localhost:* http://127.0.0.1:*; frame-src 'self' blob: https://quizpilot-2419.firebaseapp.com https://accounts.google.com; object-src 'none'; base-uri 'self';">
-  <title>QuizPilot — Gamified Quiz, Exam &amp; Live Arena Platform</title>
-  <meta name="description" content="AAA multiplayer quiz client, customizable vector avatar locker, squad lobby pedestals, universal PDF/DOCX/OCR bank engine, and Firebase realtime arena.">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://www.gstatic.com https://apis.google.com https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; worker-src 'self' blob: https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net; font-src 'self' https://fonts.gstatic.com https://cdn.jsdelivr.net data:; img-src 'self' data: blob:; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://tessdata.projectnaptha.com https://generativelanguage.googleapis.com https://api.openai.com https://api.groq.com https://openrouter.ai http://localhost:* http://127.0.0.1:*; frame-src 'self' blob: https://quizpilot-2419.firebaseapp.com https://accounts.google.com; object-src 'none'; base-uri 'self';">
+  <title>QuizPilot — Joyful Quiz, Exam &amp; Party Arena</title>
+  <meta name="description" content="Joyful multiplayer party quiz platform with local expressive human avatars, squad lobby pedestals, manual quiz builder, and universal MCQ PDF importer.">
   <meta name="author" content="coder-2419">
 
   <!-- Open Graph -->
@@ -19,13 +19,10 @@
   <meta property="og:description" content="Create, customize avatars, launch squad lobbies, and compete in real-time multiplayer quizzes.">
   <meta property="og:image" content="https://github.com/coder-2419.png">
 
-  <!-- Tactical Broadcast Fonts: Barlow Condensed + Inter + JetBrains Mono + Lexend -->
+  <!-- Party-Game Typography: Fredoka + Plus Jakarta Sans + JetBrains Mono + Lexend -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@700;800&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@500;700&family=Lexend:wght@400;600&display=swap" rel="stylesheet">
-
-  <!-- Augmented-UI: Pure CSS chamfered corners & tactical HUD borders -->
-  <link rel="stylesheet" href="https://unpkg.com/augmented-ui@2/augmented-ui.min.css" crossorigin="anonymous">
+  <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@600;700&family=JetBrains+Mono:wght@500;700&family=Lexend:wght@400;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
 
   <!-- Canvas Confetti: Lightweight particle bursts for streaks & podium -->
   <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.3/dist/confetti.browser.min.js" defer crossorigin="anonymous"></script>
@@ -45,31 +42,37 @@
   <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore-compat.js"></script>
 
-  <link rel="stylesheet" href="theme.css?v=6">
-  <link rel="stylesheet" href="styles.css?v=6">
+  <link rel="stylesheet" href="theme.css?v=7">
+  <link rel="stylesheet" href="styles.css?v=7">
   <link rel="manifest" href="manifest.json">
   <link rel="icon" type="image/svg+xml" href="icon.svg">
-  <meta name="theme-color" content="#0E0E10">
+  <meta name="theme-color" content="#3B82F6">
+  <script>
+    (function(){
+      try {
+        var t = localStorage.getItem('qp_theme') || 'light';
+        document.documentElement.setAttribute('data-theme', t === 'dark' ? 'dark' : 'light');
+      } catch(e) {}
+    })();
+  </script>
 </head>
 <body>
 
-  <!-- AAA Boot / Loading Page (triggers immediately on site open) -->
+  <!-- Joyful Boot / Loading Page -->
   <div id="aaaBootLoader" class="aaa-boot-loader" role="status" aria-live="polite" aria-label="Loading QuizPilot">
-    <div class="aaa-boot-glow" aria-hidden="true"></div>
-    <div class="aaa-boot-card hud-panel" data-augmented-ui="tl-clip br-clip border">
+    <div class="aaa-boot-card">
       <div class="aaa-boot-emblem" aria-hidden="true">
-        <svg viewBox="0 0 64 64" width="56" height="56" fill="none">
-          <polygon points="32,4 58,19 58,45 32,60 6,45 6,19" stroke="#F8FAFC" stroke-width="2.4" fill="rgba(245,158,11,0.1)"/>
-          <polygon points="32,12 50,22.5 50,41.5 32,52 14,41.5 14,22.5" stroke="#F59E0B" stroke-width="1.4" stroke-dasharray="6 4"/>
-          <path d="M22 33L29 40L43 24" stroke="#F59E0B" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/>
+        <svg viewBox="0 0 64 64" width="58" height="58" fill="none">
+          <rect x="6" y="6" width="52" height="52" rx="18" fill="#FF6B4A"/>
+          <path d="M21 33L29 41L44 24" stroke="#FFFFFF" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
         </svg>
       </div>
-      <div class="aaa-boot-title">QUIZPILOT</div>
-      <div class="aaa-boot-subtitle">QUIZ CREATION · EXAMINATIONS · LIVE ARENA</div>
+      <div class="aaa-boot-title">QuizPilot</div>
+      <div class="aaa-boot-subtitle">QUIZ STUDIO · EXAMS · LIVE PARTY ARENA</div>
       <div class="aaa-boot-bar-track">
         <div id="aaaBootBarFill" class="aaa-boot-bar-fill"></div>
       </div>
-      <div id="aaaBootStatus" class="aaa-boot-status">INITIALIZING QUIZ ENGINE...</div>
+      <div id="aaaBootStatus" class="aaa-boot-status">Warming up Quiz Studio...</div>
     </div>
   </div>
   <script>
@@ -83,22 +86,13 @@
     }, 3400);
   </script>
 
-  <!-- Continuous Matte Studio Stage Environment -->
-  <div class="studio-stage-env" aria-hidden="true">
-    <div class="studio-drafting-grid"></div>
-    <div class="studio-spotlight-cone"></div>
-    <div class="studio-perspective-floor"></div>
-    <div class="studio-vignette"></div>
+  <!-- Continuous Living Party Stage Environment (Drifting Geometric Shapes) -->
+  <div class="party-stage-env" aria-hidden="true">
+    <div class="party-drift-shape party-shape-1"></div>
+    <div class="party-drift-shape party-shape-2"></div>
+    <div class="party-drift-shape party-shape-3"></div>
+    <div class="party-drift-shape party-shape-4"></div>
   </div>
-
-  <!-- Faint SVG Film Grain Overlay (opacity: 0.03) -->
-  <svg class="aaa-film-grain" aria-hidden="true" width="100%" height="100%">
-    <filter id="aaaFilmGrainFilter">
-      <feTurbulence type="fractalNoise" baseFrequency="0.78" numOctaves="3" stitchTiles="stitch"/>
-      <feColorMatrix type="saturate" values="0"/>
-    </filter>
-    <rect width="100%" height="100%" filter="url(#aaaFilmGrainFilter)"/>
-  </svg>
 
   <!-- Celebratory Confetti Canvas (Podium & Combo Streaks) -->
   <canvas id="confettiCanvas" class="confetti-canvas" aria-hidden="true"></canvas>
@@ -113,13 +107,12 @@
         <div class="brand-logo" onclick="switchTab('studio')" role="button" tabindex="0">
           <div class="brand-badge-3d" aria-hidden="true">
             <svg viewBox="0 0 32 32" width="18" height="18" fill="none">
-              <polygon points="4,4 28,4 28,22 22,28 4,28" stroke="#ECE8E1" stroke-width="2.2"/>
-              <path d="M11 16.5L14.5 20L21.5 12" stroke="#FF4655" stroke-width="2.6" stroke-linecap="square"/>
+              <path d="M9 16.5L13.5 21L23 11.5" stroke="#FFFFFF" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
             </svg>
           </div>
           <div class="brand-text">
-            <span class="brand-title">QUIZPILOT</span>
-            <span class="brand-sub">QUIZ &amp; EXAM STUDIO</span>
+            <span class="brand-title">QuizPilot</span>
+            <span class="brand-sub">QUIZ STUDIO</span>
           </div>
         </div>
         <span id="hudRoomPill" class="game-pill pill-live" style="display:none;">ROOM LIVE</span>
@@ -150,6 +143,9 @@
           </div>
         </div>
 
+        <button type="button" class="icon-circle-btn" id="themeToggleBtn" onclick="toggleStudioTheme()" title="Switch Light / Dark Theme" aria-label="Switch Theme">
+          <span id="themeToggleIcon">☀️</span>
+        </button>
         <button type="button" class="icon-circle-btn" id="soundToggleBtn" onclick="toggleSoundFx()" title="Mute / Unmute Audio" aria-label="Toggle Sound Effects">
           <span id="soundToggleIcon">🔊</span>
         </button>
@@ -263,12 +259,12 @@
     </button>
   </nav>
 
-  <script src="soundEngine.js?v=6"></script>
-  <script src="avatar.js?v=6"></script>
-  <script src="parser.js?v=6"></script>
-  <script src="ai-studio.js?v=6"></script>
-  <script src="firebase-sync.js?v=6"></script>
-  <script src="script.js?v=6"></script>
-  <script src="arena-runner.js?v=6"></script>
+  <script src="soundEngine.js?v=7"></script>
+  <script src="avatarEngine.js?v=7"></script>
+  <script src="parser.js?v=7"></script>
+  <script src="ai-studio.js?v=7"></script>
+  <script src="firebase-sync.js?v=7"></script>
+  <script src="script.js?v=7"></script>
+  <script src="arena-runner.js?v=7"></script>
 </body>
 </html>

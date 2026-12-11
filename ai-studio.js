@@ -397,10 +397,136 @@
     }
   }
 
+  // ========================================================================
+  // 4b. Zero-Key Local Study-Note MCQ Synthesizer (Works 100% Offline!)
+  // ========================================================================
+  function extractKeyFactPairsFromText(rawText) {
+    const clean = String(rawText || '').replace(/\r\n?/g, '\n');
+    const lines = clean.split('\n').map(l => l.trim()).filter(Boolean);
+    const pairs = [];
+    const seenTerms = new Set();
+
+    const addPair = (term, def) => {
+      const t = String(term || '').replace(/^[\d.)•\-*\s]+/, '').trim();
+      const d = String(def || '').trim().replace(/\s+/g, ' ');
+      if (t.length < 3 || t.length > 68 || d.length < 18 || d.length > 220) return;
+      if (/^(page|unit|chapter|course|teaching|department|note|figure|table|source|example|answer|mcq)\b/i.test(t)) return;
+      if (/\b(?:nmit|credits|hours|semester)\b/i.test(t)) return;
+      const key = t.toLowerCase();
+      if (seenTerms.has(key)) return;
+      seenTerms.add(key);
+      pairs.push({ term: t, def: d.replace(/[.]+$/, '') });
+    };
+
+    for (const line of lines) {
+      // Pattern 1: "Term: Definition" or "Term – Definition" or "Term = Definition"
+      const colonM = line.match(/^(?:[•\-*]|\d+\.)?\s*([A-Za-z0-9][A-Za-z0-9\s\-/()]{2,55}?)\s*(?::|–|—|=)\s+(.{18,220})$/);
+      if (colonM) {
+        addPair(colonM[1], colonM[2]);
+        continue;
+      }
+      // Pattern 2: "X is defined as / refers to / means Y"
+      const defM = line.match(/^([A-Z][A-Za-z0-9\s\-/]{2,48}?)\s+(?:is defined as|refers to|means|is the)\s+(.{18,210}?)[.;]?$/);
+      if (defM) {
+        addPair(defM[1], defM[2]);
+        continue;
+      }
+      // Pattern 3: Table row separated by 2+ spaces or tabs: "Term   Meaning..."
+      const cols = line.split(/\s{2,}|\t+/).map(c => c.trim()).filter(Boolean);
+      if (cols.length >= 2 && cols[0].length >= 3 && cols[0].length <= 48 && cols[1].length >= 18) {
+        addPair(cols[0], cols[1]);
+      }
+    }
+    return pairs;
+  }
+
+  function generateQuestionsLocal({ topic = '', sourceText = '', count = 10, difficulty = 'medium', subject = 'General', sourceFilename = 'Local Study Notes' }) {
+    const pairs = extractKeyFactPairsFromText(sourceText);
+    const maxCount = Math.max(1, Math.min(30, Number(count) || 10));
+    if (pairs.length < 2) return [];
+
+    const letters = ['a', 'b', 'c', 'd'];
+    const out = [];
+    for (let i = 0; i < Math.min(maxCount, pairs.length); i++) {
+      const target = pairs[i];
+      const distractors = [];
+      for (let step = 1; distractors.length < 3 && step < pairs.length; step++) {
+        const cand = pairs[(i + step * 3) % pairs.length];
+        if (cand.term !== target.term && cand.def !== target.def && !distractors.includes(cand.def)) {
+          distractors.push(cand.def);
+        }
+      }
+      if (distractors.length < 2) continue;
+
+      const askTerm = i % 3 === 1 && pairs.length >= 4;
+      const correctIdx = i % (distractors.length + 1);
+      const rawChoices = [...distractors];
+      if (askTerm) {
+        const termDistractors = [];
+        for (let s = 1; termDistractors.length < 3 && s < pairs.length; s++) {
+          const c = pairs[(i + s * 2) % pairs.length];
+          if (c.term !== target.term && !termDistractors.includes(c.term)) termDistractors.push(c.term);
+        }
+        if (termDistractors.length < 2) continue;
+        const choices = [...termDistractors];
+        const cPos = i % (choices.length + 1);
+        choices.splice(cPos, 0, target.term);
+        out.push({
+          tempId: `local_gen_${Date.now()}_${i}`,
+          sourceFilename,
+          sourcePage: Math.floor(i / 4) + 1,
+          type: 'single_mcq',
+          stemMd: `Which concept is best described as: "${target.def}"?`,
+          options: choices.slice(0, 4).map((txt, idx) => ({ id: letters[idx], textMd: txt })),
+          answerKey: { type: 'single_mcq', correctOptionId: letters[cPos] },
+          explanationMd: `${target.term}: ${target.def}.`,
+          difficulty: ['easy', 'medium', 'hard'].includes(difficulty) ? difficulty : 'medium',
+          subject: subject || 'General',
+          topic: topic || target.term,
+          marks: 1,
+          negativeMarks: 0,
+          extractionMode: 'local_notes',
+          confidence: 0.86,
+          warnings: [],
+          status: 'pending'
+        });
+      } else {
+        rawChoices.splice(correctIdx, 0, target.def);
+        out.push({
+          tempId: `local_gen_${Date.now()}_${i}`,
+          sourceFilename,
+          sourcePage: Math.floor(i / 4) + 1,
+          type: 'single_mcq',
+          stemMd: `Which statement accurately describes **${target.term}**?`,
+          options: rawChoices.slice(0, 4).map((txt, idx) => ({ id: letters[idx], textMd: txt })),
+          answerKey: { type: 'single_mcq', correctOptionId: letters[correctIdx] },
+          explanationMd: `${target.term}: ${target.def}.`,
+          difficulty: ['easy', 'medium', 'hard'].includes(difficulty) ? difficulty : 'medium',
+          subject: subject || 'General',
+          topic: topic || target.term,
+          marks: 1,
+          negativeMarks: 0,
+          extractionMode: 'local_notes',
+          confidence: 0.86,
+          warnings: [],
+          status: 'pending'
+        });
+      }
+    }
+    return out;
+  }
+
   async function extractQuestionsWithGemini({ rawText, sourceFilename = 'Uploaded PDF', defaultSubject = 'General', defaultTopic = 'General', mode = 'extract', existingStems = [] }) {
     const cfg = loadAiConfig();
     if (!cfg || cfg.provider === 'none') {
-      throw new Error('Connect Google Gemini (or another AI provider) first.');
+      return generateQuestionsLocal({
+        topic: defaultTopic,
+        sourceText: rawText,
+        count: 15,
+        difficulty: 'medium',
+        subject: defaultSubject,
+        sourceFilename
+      });
     }
     const text = String(rawText || '').trim();
     if (!text) return [];
@@ -454,6 +580,10 @@
   }
 
   async function generateQuestionsWithAI({ topic, sourceText, count = 5, difficulty = 'medium', subject = 'General', allowedTypes = ['single_mcq', 'true_false', 'short_answer'] }) {
+    const cfg = loadAiConfig();
+    if (!cfg || cfg.provider === 'none') {
+      return generateQuestionsLocal({ topic, sourceText, count, difficulty, subject, sourceFilename: topic ? `Notes: ${topic}` : 'Local Note Generator' });
+    }
     const sys = `You are a rigorous academic assessment author. Output ONLY valid JSON: { "questions": [ { "type": "single_mcq"|"multi_mcq"|"true_false"|"short_answer", "stemMd": string, "options": [{"id":"a","textMd":"..."}, ...], "answerKey": { "type": "...", "correctOptionId"?: "a", "correctOptionIds"?: ["a"], "correctBoolean"?: true, "acceptedAnswers"?: ["..."] }, "explanationMd": string, "difficulty": "easy"|"medium"|"hard", "topic": string, "marks": 1 } ] }. Use $...$ for math LaTeX when helpful. Every question must be factual and unambiguous.`;
     const usr = [
       `Generate ${Math.max(1, Math.min(25, Number(count) || 5))} ${difficulty} difficulty questions for subject "${subject}".`,
@@ -636,6 +766,7 @@
     testPlatformProxy,
     testGeminiConnection,
     extractQuestionsWithGemini,
+    generateQuestionsLocal,
     classifyQuestionsBatch,
     fetchQuestionsByRequirements,
     generateQuestionsWithAI,

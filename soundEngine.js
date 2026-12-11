@@ -80,8 +80,16 @@
     } catch {}
   }
 
-  function hover() { tone(620, 0.028, 'triangle', 0, 0.022, 740); }
-  function click() { tone(180, 0.065, 'sine', 0, 0.09, 320); }
+  function hover() { tone(740, 0.025, 'sine', 0, 0.015, 880); }
+  function click() { tone(520, 0.055, 'triangle', 0, 0.06, 680); }
+  function tabSwitch() {
+    tone(523.25, 0.06, 'sine', 0, 0.055, 659.25);
+    tone(783.99, 0.09, 'sine', 0.045, 0.055);
+  }
+  function emote() {
+    tone(587.33, 0.06, 'triangle', 0, 0.055);
+    tone(880, 0.1, 'sine', 0.05, 0.065);
+  }
   function join() {
     tone(440, 0.09, 'triangle', 0, 0.055, 587.33);
     tone(659.25, 0.14, 'sine', 0.06, 0.065);
@@ -161,6 +169,8 @@
     toggle: toggleSound,
     hover,
     click,
+    tabSwitch,
+    emote,
     join,
     readyLockIn,
     unready,

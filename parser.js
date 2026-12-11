@@ -1028,7 +1028,15 @@
     let answerKeyInlineTail = '';
     for (let i = 0; i < allLines.length; i++) {
       const m = allLines[i].text.trim().match(/^(?:#+\s*)?(?:answers?\s*(?:&|and)\s*solutions?|answer\s*key|correct\s*answers?|marking\s*scheme|key)\s*(?::\s*(.*))?$/i);
-      if (m) { answerKeyStart = i; answerKeyInlineTail = (m[1] || '').trim(); break; }
+      if (m) {
+        const upcoming = allLines.slice(i + 1, i + 15).map(l => l.text).join('\n');
+        const hasKeyPairs = /\b1\s*[.):\-]\s*[A-Ha-h1-8]|^\s*1\b/m.test(upcoming) || /answer\s*key/i.test(allLines[i].text);
+        if (hasKeyPairs) {
+          answerKeyStart = i;
+          answerKeyInlineTail = (m[1] || '').trim();
+          break;
+        }
+      }
     }
 
     const bodyLines = answerKeyStart >= 0 ? allLines.slice(0, answerKeyStart) : allLines;
@@ -1212,6 +1220,9 @@
       if (confidence < 0.7) warnings.add('low_confidence');
 
       const finalOpts = type === 'true_false' ? [] : options;
+      if (input.mcqOnly && !((type === 'single_mcq' || type === 'multi_mcq') && finalOpts.length >= 2)) {
+        return;
+      }
       const draft = {
         tempId: `${input.sourceFileId || 'doc'}_q${b.questionNumber}_${idx + 1}`,
         sourceFileId: input.sourceFileId || 'doc',
@@ -1377,6 +1388,8 @@
 
   async function extractFileInBrowser(file, options = {}, onProgress = () => {}) {
     const fileId = options.fileId || `f_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const mcqOnly = options.mcqOnly !== false;
+    const mergedOpts = { ...options, mcqOnly };
     const buffer = await file.arrayBuffer();
     const bytes = new Uint8Array(buffer);
     const valid = validateImportFile({ name: file.name, type: file.type, size: file.size, bytes });
@@ -1422,7 +1435,7 @@
         onProgress({ stage: 'Complete', progress: 100 });
         return { detectedMime: mime, drafts, rawText: text, pagePreviews: [], pageCount: 1, warnings: [] };
       }
-      const res = parseExamDocument({ sourceFileId: fileId, sourceFilename: file.name, text, ...options });
+      const res = parseExamDocument({ sourceFileId: fileId, sourceFilename: file.name, text, ...mergedOpts });
       onProgress({ stage: 'Complete', progress: 100 });
       return { detectedMime: mime, drafts: res.drafts, rawText: text, pagePreviews: [], pageCount: 1, warnings: res.warnings };
     }
@@ -1433,7 +1446,7 @@
       const docXml = await readZipEntryText(buffer, 'word/document.xml');
       if (docXml) {
         const docxExtracted = extractDocxXmlText(docXml);
-        const res = parseExamDocument({ sourceFileId: fileId, sourceFilename: file.name, docxXml: docXml, ...options });
+        const res = parseExamDocument({ sourceFileId: fileId, sourceFilename: file.name, docxXml: docXml, ...mergedOpts });
         if (res.drafts.length > 0) {
           onProgress({ stage: 'Complete', progress: 100 });
           return { detectedMime: mime, drafts: res.drafts, rawText: docxExtracted.text || '', pagePreviews: [], pageCount: 1, warnings: res.warnings };
@@ -1441,7 +1454,7 @@
       }
       if (typeof mammoth !== 'undefined' && mammoth.extractRawText) {
         const mm = await mammoth.extractRawText({ arrayBuffer: buffer });
-        const res = parseExamDocument({ sourceFileId: fileId, sourceFilename: file.name, text: mm.value || '', ...options });
+        const res = parseExamDocument({ sourceFileId: fileId, sourceFilename: file.name, text: mm.value || '', ...mergedOpts });
         onProgress({ stage: 'Complete', progress: 100 });
         return { detectedMime: mime, drafts: res.drafts, rawText: mm.value || '', pagePreviews: [], pageCount: 1, warnings: res.warnings };
       }
@@ -1475,7 +1488,7 @@
         sourceFileId: fileId,
         sourceFilename: file.name,
         pages: [{ page: 1, text, ocrConfidence }],
-        ...options
+        ...mergedOpts
       });
       onProgress({ stage: 'Complete', progress: 100 });
       return {
@@ -1542,7 +1555,7 @@
         });
       }
 
-      const res = parseExamDocument({ sourceFileId: fileId, sourceFilename: file.name, pages: pagesOut, ...options });
+      const res = parseExamDocument({ sourceFileId: fileId, sourceFilename: file.name, pages: pagesOut, ...mergedOpts });
       const rawText = pagesOut.map(p => `[Page ${p.page}]\n${p.text || ''}`).join('\n\n');
       onProgress({ stage: 'Complete', progress: 100 });
       return { detectedMime: mime, drafts: res.drafts, rawText, pagePreviews, pageCount: totalPages, warnings: res.warnings };

@@ -6,7 +6,7 @@ import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
 const E = require('../parser.js');
-const Av = require('../avatar.js');
+const Av = require('../avatarEngine.js');
 const Sfx = require('../soundEngine.js');
 const AI = require('../ai-studio.js');
 
@@ -113,11 +113,11 @@ test('escapeCsvCell neutralizes spreadsheet formula injection', () => {
   assert.equal(E.escapeCsvCell('normal text'), 'normal text');
 });
 
-test('AvatarEngine sanitizes invalid inputs and renders layered full & portrait SVGs cleanly', () => {
-  assert.equal(Av.SKIN_TONES.length, 6);
+test('AvatarEngine sanitizes invalid inputs and renders local human full & portrait SVGs cleanly', () => {
+  assert.equal(Av.SKIN_TONES.length, 8);
   assert.ok(Av.HEAD_STYLES.length >= 8);
   assert.ok(Av.FACE_STYLES.length >= 6);
-  assert.ok(Av.OUTFIT_STYLES.length >= 14);
+  assert.ok(Av.OUTFIT_STYLES.length >= 8);
   assert.ok(Av.BACK_GEAR.length >= 6);
   assert.equal(Av.BACKDROP_AURAS.length, 6);
 
@@ -125,7 +125,7 @@ test('AvatarEngine sanitizes invalid inputs and renders layered full & portrait 
     skinTone: 'invalid_skin',
     headStyle: 'unknown',
     hairColor: 'not-a-hex',
-    outfitAccent: '#F59E0B',
+    outfitAccent: '#FBBF24',
     backdropAura: 'solar_gold'
   });
   for (const outfit of Av.OUTFIT_STYLES) {
@@ -135,14 +135,19 @@ test('AvatarEngine sanitizes invalid inputs and renders layered full & portrait 
   assert.equal(clean.skinTone, Av.DEFAULT_AVATAR_CONFIG.skinTone);
   assert.equal(clean.headStyle, Av.DEFAULT_AVATAR_CONFIG.headStyle);
   assert.equal(clean.hairColor, Av.DEFAULT_AVATAR_CONFIG.hairColor);
-  assert.equal(clean.outfitAccent, '#F59E0B');
+  assert.equal(clean.outfitAccent, '#FBBF24');
   assert.equal(clean.backdropAura, 'solar_gold');
 
   const fullSvg = Av.renderAvatarSvg(clean, { mode: 'full' });
   const portSvg = Av.renderAvatarSvg(clean, { mode: 'portrait' });
   assert.match(fullSvg, /<svg[^>]*viewBox="0 0 240 280"/);
-  assert.match(portSvg, /<svg[^>]*viewBox="46 18 148 134"/);
-  assert.doesNotMatch(fullSvg, /<image|https?:\/\/(?!www\.w3\.org)/i);
+  assert.match(portSvg, /<svg[^>]*viewBox="48 16 144 138"/);
+  assert.match(fullSvg, /av-eye-blink/);
+  assert.doesNotMatch(fullSvg, /<image|dicebear|https?:\/\/(?!www\.w3\.org)/i);
+
+  const html = Av.renderAvatarHtml(clean, { mode: 'full', interactive: true });
+  assert.match(html, /avatar-renderer/);
+  assert.doesNotMatch(html, /dicebear|<img/i);
 });
 
 test('generateBotAvatarConfig produces distinct deterministic bot loadouts', () => {
@@ -153,14 +158,18 @@ test('generateBotAvatarConfig produces distinct deterministic bot loadouts', () 
   assert.notEqual(JSON.stringify(a), JSON.stringify(c));
 });
 
-test('SoundEngine exports full AAA cue set and stays SSR/Node safe', () => {
+test('SoundEngine exports full party cue set and stays SSR/Node safe', () => {
   assert.equal(typeof Sfx.readyLockIn, 'function');
   assert.equal(typeof Sfx.countdownBeep, 'function');
   assert.equal(typeof Sfx.saveLoadout, 'function');
   assert.equal(typeof Sfx.levelUp, 'function');
   assert.equal(typeof Sfx.podium, 'function');
+  assert.equal(typeof Sfx.tabSwitch, 'function');
+  assert.equal(typeof Sfx.emote, 'function');
   assert.doesNotThrow(() => {
     Sfx.click();
+    Sfx.tabSwitch();
+    Sfx.emote();
     Sfx.readyLockIn();
     Sfx.podium();
   });
@@ -236,7 +245,7 @@ test('Full 7-script browser boot executes cleanly and initializes app shell with
     window: null,
     document: {
       body: { classList: { toggle: noop, add: noop, remove: noop, contains: () => false }, appendChild: noop },
-      documentElement: { style: { setProperty: noop } },
+      documentElement: { style: { setProperty: noop }, setAttribute: noop, getAttribute: () => '' },
       getElementById: () => elMock(),
       querySelectorAll: () => [],
       addEventListener: noop,
@@ -256,49 +265,70 @@ test('Full 7-script browser boot executes cleanly and initializes app shell with
   vm.createContext(sandbox);
 
   try {
-    for (const f of ['soundEngine.js', 'avatar.js', 'parser.js', 'ai-studio.js', 'firebase-sync.js', 'script.js', 'arena-runner.js']) {
+    for (const f of ['soundEngine.js', 'avatarEngine.js', 'parser.js', 'ai-studio.js', 'firebase-sync.js', 'script.js', 'arena-runner.js']) {
       const code = fs.readFileSync(new URL(`../${f}`, import.meta.url), 'utf8');
       assert.doesNotThrow(() => vm.runInContext(code, sandbox, { filename: f }), `${f} threw during boot`);
     }
     assert.equal(typeof sandbox.bootstrapAuthAndApp, 'function');
     assert.equal(typeof sandbox.toggleLiveMultiChoice, 'function');
     assert.equal(typeof sandbox.enterTestFullscreen, 'function');
+    assert.equal(typeof sandbox.commitManualQuizPage, 'function');
+    assert.equal(typeof sandbox.sendLobbyEmote, 'function');
     assert.equal(typeof sandbox.soundFX, 'object');
     assert.equal(typeof sandbox.soundFX.hover, 'function');
-    assert.equal(typeof sandbox.getAvatarUrl, 'function');
+    assert.equal(typeof sandbox.soundFX.tabSwitch, 'function');
+    assert.equal(typeof sandbox.QuizPilotAvatar, 'object');
+    assert.equal(typeof sandbox.QuizPilotAvatar.renderAvatarHtml, 'function');
     assert.equal(typeof sandbox.triggerVictoryBurst, 'function');
   } finally {
     timers.forEach(id => clearTimeout(id));
   }
 });
 
-test('DiceBear getAvatarUrl builds valid SVG endpoint URLs and supports offline fallback', () => {
-  const url = Av.getAvatarUrl({
-    seed: 'ace-1',
-    top: 'shortFlat',
-    accessories: 'none',
-    clothing: 'hoodie',
-    clothesColor: '262e33',
-    skinColor: 'edb98a'
-  });
-  assert.match(url, /^https:\/\/api\.dicebear\.com\/9\.x\/avataaars\/svg\?/);
-  assert.match(url, /accessoriesProbability=0/);
-  assert.match(url, /seed=ace-1/);
-
-  const html = Av.renderAvatarHtml({ avatarEngine: 'dicebear', seed: 'ace-1' }, { mode: 'full' });
-  assert.match(html, /api\.dicebear\.com\/9\.x\/avataaars\/svg/);
-  assert.match(html, /<svg/);
+test('parseExamDocument mcqOnly mode filters out short_answer questions and keeps MCQs', () => {
+  const text = [
+    '1. Which gas makes up most of Earth atmosphere?',
+    'A) Oxygen',
+    'B) Nitrogen',
+    'C) Argon',
+    'D) Helium',
+    'Answer: B',
+    '2. Explain the greenhouse effect in one short phrase.',
+    'Answer: Trapping of infrared heat by atmospheric gases'
+  ].join('\n');
+  const res = E.parseExamDocument({ text, fileName: 'mix.txt', mcqOnly: true });
+  assert.equal(res.drafts.length, 1);
+  assert.equal(res.drafts[0].type, 'single_mcq');
+  assert.equal(res.drafts[0].answerKey.correctOptionId, 'b');
 });
 
-test('arena-runner.js contains no duplicate Anti-Cheat blocks and renders Studio without crashing', () => {
+test('generateQuestionsLocal produces valid MCQs from study notes with zero API key', () => {
+  const notes = [
+    'Solar Energy: Energy harvested from sunlight using photovoltaic solar cells or solar thermal collectors.',
+    'Wind Turbine: A rotary mechanical device that converts kinetic wind energy into electrical energy.',
+    'Geothermal Power: Thermal energy extracted from subsurface steam and hot water reservoirs in the crust.',
+    'Biomass Fuel: Organic matter derived from plants and agricultural waste used for renewable combustion.'
+  ].join('\n');
+  const qs = AI.generateQuestionsLocal({ sourceText: notes, count: 4, difficulty: 'medium', subject: 'Energy' });
+  assert.ok(qs.length >= 2);
+  qs.forEach(q => {
+    assert.equal(q.type, 'single_mcq');
+    assert.ok(Array.isArray(q.options) && q.options.length >= 3);
+    assert.ok(q.answerKey?.correctOptionId);
+  });
+});
+
+test('arena-runner.js contains no duplicate Anti-Cheat blocks and uses no augmented-ui attributes', () => {
   const src = fs.readFileSync(new URL('../arena-runner.js', import.meta.url), 'utf8');
   const matches = src.match(/LIVE ANTI-CHEAT &amp; INTEGRITY MONITOR/g) || [];
   assert.equal(matches.length, 1, 'Expected exactly one Anti-Cheat monitor block in renderLiveHostConsole');
+  assert.doesNotMatch(src, /data-augmented-ui/);
 });
 
 test('QuizPilotAI exports Gemini test and extraction/notes-to-quiz helpers', async () => {
   assert.equal(typeof AI.testGeminiConnection, 'function');
   assert.equal(typeof AI.extractQuestionsWithGemini, 'function');
+  assert.equal(typeof AI.generateQuestionsLocal, 'function');
   const emptyPing = await AI.testGeminiConnection('');
   assert.equal(emptyPing.ok, false);
 });

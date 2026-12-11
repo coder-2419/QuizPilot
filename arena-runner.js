@@ -26,14 +26,20 @@
 
   function renderCreatorHeaderForQuizzes() {
     if (typeof root.renderCreatorHubSwitcherHtml === 'function') {
-      const key = S.quizzesSubTab === 'live' ? 'quizzes_live' : S.quizzesSubTab === 'analytics' ? 'quizzes_analytics' : 'quizzes_builder';
+      const key = S.quizzesSubTab === 'manual'
+        ? 'quizzes_manual'
+        : S.quizzesSubTab === 'live'
+          ? 'quizzes_live'
+          : S.quizzesSubTab === 'analytics'
+            ? 'quizzes_analytics'
+            : 'quizzes_builder';
       return root.renderCreatorHubSwitcherHtml(key);
     }
     return '';
   }
 
   // ========================================================================
-  // 1. Quizzes Main Tabs & Quiz Builder
+  // 1. Quizzes Main Tabs, Full-Page Manual Quiz Creator & Quiz Builder
   // ========================================================================
   function renderQuizzesSection() {
     const sec = document.getElementById('quizzesSection');
@@ -42,16 +48,371 @@
       ${renderCreatorHeaderForQuizzes()}
       <div class="arena-subtabs">
         <button class="arena-subtab-btn ${S.quizzesSubTab==='builder'?'active':''}" onclick="navigateTo('quizzes','builder')">⚡ My Quizzes (${(S.workspace.quizzes||[]).length})</button>
+        <button class="arena-subtab-btn ${S.quizzesSubTab==='manual'?'active':''}" onclick="navigateTo('quizzes','manual')">✍️ Create Manually</button>
         <button class="arena-subtab-btn ${S.quizzesSubTab==='live'?'active':''}" onclick="navigateTo('quizzes','live')">📡 Host Squad Lobby</button>
         <button class="arena-subtab-btn ${S.quizzesSubTab==='join'?'active':''}" onclick="navigateTo('quizzes','join')">🎫 Join / Resume</button>
         <button class="arena-subtab-btn ${S.quizzesSubTab==='analytics'?'active':''}" onclick="navigateTo('quizzes','analytics')">📊 Analytics &amp; Reports</button>
       </div>
       <div id="quizzesSubContainer" style="display:flex; flex-direction:column; gap:16px;"></div>
     `;
-    if (S.quizzesSubTab === 'builder') renderQuizzesBuilderList();
+    if (S.quizzesSubTab === 'manual') renderManualQuizCreatorView();
+    else if (S.quizzesSubTab === 'builder') renderQuizzesBuilderList();
     else if (S.quizzesSubTab === 'live') renderLiveHostConsole();
     else if (S.quizzesSubTab === 'join') renderJoinAndResumeView();
     else renderAnalyticsView();
+  }
+
+  function makeEmptyManualQuestion() {
+    return {
+      localId: `mq_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      type: 'single_mcq',
+      stemMd: '',
+      options: ['', '', '', ''],
+      correctIndices: [0],
+      explanationMd: '',
+      marks: 1
+    };
+  }
+
+  function ensureManualQuizDraft() {
+    if (!S.manualQuizDraft) {
+      S.manualQuizDraft = {
+        title: '',
+        subject: 'General',
+        mode: 'live',
+        durationMinutes: 15,
+        questionDurationSec: 25,
+        passingPercent: 50,
+        negativeMarking: false,
+        allowReview: true,
+        showLeaderboard: true,
+        questions: [makeEmptyManualQuestion(), makeEmptyManualQuestion()]
+      };
+    }
+    return S.manualQuizDraft;
+  }
+
+  function syncManualDraftFromDom() {
+    const D = ensureManualQuizDraft();
+    const titleEl = document.getElementById('mqQuizTitle');
+    if (titleEl) D.title = titleEl.value;
+    const subjEl = document.getElementById('mqQuizSubject');
+    if (subjEl) D.subject = subjEl.value;
+    const modeEl = document.getElementById('mqQuizMode');
+    if (modeEl) D.mode = modeEl.value;
+    const durEl = document.getElementById('mqQuizDur');
+    if (durEl) D.durationMinutes = Math.max(1, Number(durEl.value) || 15);
+    const liveSecEl = document.getElementById('mqQuizLiveSec');
+    if (liveSecEl) D.questionDurationSec = Math.max(5, Number(liveSecEl.value) || 25);
+    const passEl = document.getElementById('mqQuizPass');
+    if (passEl) D.passingPercent = Math.min(100, Math.max(0, Number(passEl.value) || 50));
+    const negEl = document.getElementById('mqQuizNeg');
+    if (negEl) D.negativeMarking = negEl.checked;
+    const revEl = document.getElementById('mqQuizRev');
+    if (revEl) D.allowReview = revEl.checked;
+    const lbEl = document.getElementById('mqQuizLb');
+    if (lbEl) D.showLeaderboard = lbEl.checked;
+
+    D.questions.forEach((q, qi) => {
+      const stemEl = document.getElementById(`mqStem_${qi}`);
+      if (stemEl) q.stemMd = stemEl.value;
+      const expEl = document.getElementById(`mqExp_${qi}`);
+      if (expEl) q.explanationMd = expEl.value;
+      const marksEl = document.getElementById(`mqMarks_${qi}`);
+      if (marksEl) q.marks = Math.max(1, Number(marksEl.value) || 1);
+      if (q.type !== 'true_false') {
+        for (let oi = 0; oi < 4; oi++) {
+          const optEl = document.getElementById(`mqOpt_${qi}_${oi}`);
+          if (optEl) q.options[oi] = optEl.value;
+        }
+      }
+    });
+    return D;
+  }
+
+  function addManualQuestion() {
+    const D = syncManualDraftFromDom();
+    D.questions.push(makeEmptyManualQuestion());
+    if (Sfx) Sfx.click();
+    renderManualQuizCreatorView();
+  }
+
+  function removeManualQuestion(index) {
+    const D = syncManualDraftFromDom();
+    if (D.questions.length <= 1) return root.showToast('Keep at least 1 question card.');
+    D.questions.splice(index, 1);
+    if (Sfx) Sfx.click();
+    renderManualQuizCreatorView();
+  }
+
+  function setManualQType(index, typeVal) {
+    const D = syncManualDraftFromDom();
+    const q = D.questions[index];
+    if (!q) return;
+    q.type = typeVal;
+    if (typeVal === 'true_false') {
+      q.correctIndices = [q.correctIndices?.[0] === 1 ? 1 : 0];
+    } else if (typeVal === 'single_mcq') {
+      q.correctIndices = [Number.isInteger(q.correctIndices?.[0]) ? Math.min(3, q.correctIndices[0]) : 0];
+    } else {
+      q.correctIndices = Array.isArray(q.correctIndices) && q.correctIndices.length ? q.correctIndices : [0];
+    }
+    if (Sfx) Sfx.click();
+    renderManualQuizCreatorView();
+  }
+
+  function setManualCorrectOption(qIndex, optIndex) {
+    const D = syncManualDraftFromDom();
+    const q = D.questions[qIndex];
+    if (!q) return;
+    if (q.type === 'multi_mcq') {
+      const set = new Set(q.correctIndices || []);
+      if (set.has(optIndex)) {
+        if (set.size > 1) set.delete(optIndex);
+      } else {
+        set.add(optIndex);
+      }
+      q.correctIndices = Array.from(set).sort((a, b) => a - b);
+    } else {
+      q.correctIndices = [optIndex];
+    }
+    if (Sfx) Sfx.click();
+    renderManualQuizCreatorView();
+  }
+
+  function resetManualQuizDraft() {
+    S.manualQuizDraft = null;
+    ensureManualQuizDraft();
+    renderManualQuizCreatorView();
+  }
+
+  function renderManualQuizCreatorView() {
+    const wrap = document.getElementById('quizzesSubContainer');
+    if (!wrap) return;
+    const D = ensureManualQuizDraft();
+    const optLetters = ['A', 'B', 'C', 'D'];
+
+    wrap.innerHTML = `
+      <div class="game-card" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+        <div>
+          <span class="aaa-kicker">HAND-CRAFTED QUIZ BUILDER</span>
+          <h2 style="font-size:1.55rem; margin-top:2px;">✍️ Create a Quiz Manually</h2>
+          <p style="font-size:0.88rem; color:var(--text-secondary);">Type your own questions, choices A–D, and mark the right answers — zero API keys needed.</p>
+        </div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button type="button" class="btn-party btn-party-subtle btn-tier-sm" onclick="resetManualQuizDraft()">🧹 Clear Draft</button>
+          <button type="button" class="btn-party btn-party-sky btn-tier-sm" onclick="addManualQuestion()">+ Add Question</button>
+          <button type="button" class="btn-party btn-party-coral" onclick="commitManualQuizPage()">🚀 Publish Quiz &amp; Get PIN</button>
+        </div>
+      </div>
+
+      <div class="game-card">
+        <h3 style="font-size:1.15rem; margin-bottom:12px;">⚙️ Quiz Settings</h3>
+        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(210px, 1fr)); gap:12px; margin-bottom:12px;">
+          <div>
+            <label class="field-label" for="mqQuizTitle">Quiz Title</label>
+            <input id="mqQuizTitle" class="arcade-input" value="${E.escapeAttr(D.title)}" placeholder="e.g. Friday Science Showdown">
+          </div>
+          <div>
+            <label class="field-label" for="mqQuizSubject">Subject / Topic</label>
+            <input id="mqQuizSubject" class="arcade-input" value="${E.escapeAttr(D.subject)}" placeholder="e.g. Biology, General">
+          </div>
+          <div>
+            <label class="field-label" for="mqQuizMode">Game Mode</label>
+            <select id="mqQuizMode" class="arcade-select">
+              <option value="live" ${D.mode === 'live' ? 'selected' : ''}>Live Party Show</option>
+              <option value="practice" ${D.mode === 'practice' ? 'selected' : ''}>Self-Paced Practice</option>
+              <option value="exam" ${D.mode === 'exam' ? 'selected' : ''}>Timed Exam</option>
+            </select>
+          </div>
+        </div>
+        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:12px; margin-bottom:12px;">
+          <div>
+            <label class="field-label" for="mqQuizLiveSec">Seconds / Question</label>
+            <input id="mqQuizLiveSec" type="number" min="5" class="arcade-input" value="${D.questionDurationSec}">
+          </div>
+          <div>
+            <label class="field-label" for="mqQuizDur">Exam Minutes</label>
+            <input id="mqQuizDur" type="number" min="1" class="arcade-input" value="${D.durationMinutes}">
+          </div>
+          <div>
+            <label class="field-label" for="mqQuizPass">Pass %</label>
+            <input id="mqQuizPass" type="number" min="0" max="100" class="arcade-input" value="${D.passingPercent}">
+          </div>
+        </div>
+        <div style="display:flex; flex-wrap:wrap; gap:14px; font-size:0.86rem;">
+          <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer;"><input type="checkbox" id="mqQuizNeg" ${D.negativeMarking ? 'checked' : ''}> Negative Marking</label>
+          <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer;"><input type="checkbox" id="mqQuizRev" ${D.allowReview ? 'checked' : ''}> Show Answer Explanations</label>
+          <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer;"><input type="checkbox" id="mqQuizLb" ${D.showLeaderboard ? 'checked' : ''}> Show Victory Leaderboard</label>
+        </div>
+      </div>
+
+      <div style="display:flex; flex-direction:column; gap:14px;">
+        ${D.questions.map((q, qi) => `
+          <div class="game-card" style="padding:20px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:12px;">
+              <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                <span class="game-pill pill-exam">QUESTION ${String(qi + 1).padStart(2, '0')}</span>
+                <select class="arcade-select" style="width:auto; padding:6px 12px; font-size:0.82rem;" onchange="setManualQType(${qi}, this.value)">
+                  <option value="single_mcq" ${q.type === 'single_mcq' ? 'selected' : ''}>Single Choice MCQ</option>
+                  <option value="multi_mcq" ${q.type === 'multi_mcq' ? 'selected' : ''}>Multi-Select MCQ</option>
+                  <option value="true_false" ${q.type === 'true_false' ? 'selected' : ''}>True / False</option>
+                </select>
+                <label style="font-size:0.8rem; color:var(--text-secondary); display:inline-flex; align-items:center; gap:6px;">
+                  Marks: <input id="mqMarks_${qi}" type="number" min="1" class="arcade-input" style="width:68px; padding:6px 10px;" value="${q.marks || 1}">
+                </label>
+              </div>
+              <button type="button" class="btn-party btn-party-subtle btn-tier-sm" onclick="removeManualQuestion(${qi})">🗑 Remove</button>
+            </div>
+
+            <label class="field-label" for="mqStem_${qi}">Question Prompt</label>
+            <textarea id="mqStem_${qi}" rows="2" class="arcade-textarea" placeholder="Type your question here...">${E.escapeHtml(q.stemMd)}</textarea>
+
+            ${q.type === 'true_false' ? `
+              <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:12px;">
+                ${['True', 'False'].map((tfLabel, ti) => {
+                  const isRight = (q.correctIndices || [0]).includes(ti);
+                  return `
+                    <button type="button" class="btn-party ${isRight ? 'btn-party-mint' : 'btn-party-subtle'}" style="justify-content:space-between;" onclick="setManualCorrectOption(${qi}, ${ti})">
+                      <span>${tfLabel}</span>
+                      <span>${isRight ? '✅ CORRECT' : 'Set Correct'}</span>
+                    </button>`;
+                }).join('')}
+              </div>
+            ` : `
+              <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); gap:10px; margin-top:12px;">
+                ${optLetters.map((letter, oi) => {
+                  const isRight = (q.correctIndices || []).includes(oi);
+                  return `
+                    <div style="display:flex; align-items:center; gap:8px; padding:8px 10px; border-radius:16px; background:var(--surface-subtle); border:2px solid ${isRight ? 'var(--mint)' : 'var(--border-soft)'};">
+                      <button type="button" title="Mark ${letter} as correct answer" class="btn-party ${isRight ? 'btn-party-mint' : 'btn-party-subtle'} btn-tier-sm" style="min-width:44px; padding:6px 10px;" onclick="setManualCorrectOption(${qi}, ${oi})">${isRight ? `✓ ${letter}` : letter}</button>
+                      <input id="mqOpt_${qi}_${oi}" class="arcade-input" style="flex:1; padding:8px 10px;" value="${E.escapeAttr(q.options[oi] || '')}" placeholder="Option ${letter}${oi < 2 ? ' (required)' : ' (optional)'}">
+                    </div>`;
+                }).join('')}
+              </div>
+              <p style="font-size:0.78rem; color:var(--text-secondary); margin-top:8px;">Click any letter badge (${q.type === 'multi_mcq' ? 'one or more' : 'A–D'}) to mark it as the correct answer.</p>
+            `}
+
+            <div style="margin-top:12px;">
+              <label class="field-label" for="mqExp_${qi}">Answer Explanation (Optional)</label>
+              <input id="mqExp_${qi}" class="arcade-input" value="${E.escapeAttr(q.explanationMd || '')}" placeholder="Shown to players after they answer...">
+            </div>
+          </div>
+        `).join('')}
+      </div>
+
+      <div class="game-card" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+        <button type="button" class="btn-party btn-party-sky" onclick="addManualQuestion()">+ Add Another Question</button>
+        <button type="button" class="btn-party btn-party-coral" onclick="commitManualQuizPage()">🚀 Publish Manual Quiz (${D.questions.length} Qs)</button>
+      </div>
+    `;
+  }
+
+  async function commitManualQuizPage() {
+    const D = syncManualDraftFromDom();
+    const title = (D.title || '').trim();
+    if (!title) return root.showAppPrompt({ title: 'Title Required', message: 'Give your quiz a fun title before publishing.' });
+
+    const builtQuestions = [];
+    for (let i = 0; i < D.questions.length; i++) {
+      const raw = D.questions[i];
+      const stem = (raw.stemMd || '').trim();
+      if (!stem) {
+        return root.showAppPrompt({ title: `Question ${i + 1} Empty`, message: `Type a prompt for Question ${i + 1} or remove that card.` });
+      }
+      if (raw.type === 'true_false') {
+        const correctBool = (raw.correctIndices?.[0] ?? 0) === 0;
+        builtQuestions.push({
+          id: FB.genId('q'),
+          type: 'true_false',
+          stemMd: stem,
+          options: [],
+          answerKey: { type: 'true_false', correctBoolean: correctBool },
+          explanationMd: (raw.explanationMd || '').trim(),
+          subject: D.subject || 'General',
+          topic: 'Manual',
+          difficulty: 'medium',
+          marks: Math.max(1, Number(raw.marks) || 1),
+          negativeMarks: D.negativeMarking ? 0.25 : 0
+        });
+      } else {
+        const mappedOpts = [];
+        const origToNew = {};
+        for (let oi = 0; oi < 4; oi++) {
+          const text = (raw.options[oi] || '').trim();
+          if (text) {
+            const optId = ['a', 'b', 'c', 'd'][oi];
+            origToNew[oi] = optId;
+            mappedOpts.push({ id: optId, textMd: text });
+          }
+        }
+        if (mappedOpts.length < 2) {
+          return root.showAppPrompt({ title: `Need More Choices (Q${i + 1})`, message: `Question ${i + 1} needs at least 2 filled answer options.` });
+        }
+        const validCorrectIds = (raw.correctIndices || [])
+          .map(idx => origToNew[idx])
+          .filter(Boolean);
+        if (!validCorrectIds.length) {
+          return root.showAppPrompt({ title: `Pick Correct Answer (Q${i + 1})`, message: `Click a filled option badge (A–D) to mark the right answer for Question ${i + 1}.` });
+        }
+        const qType = raw.type === 'multi_mcq' ? 'multi_mcq' : 'single_mcq';
+        builtQuestions.push({
+          id: FB.genId('q'),
+          type: qType,
+          stemMd: stem,
+          options: mappedOpts,
+          answerKey: qType === 'multi_mcq'
+            ? { type: 'multi_mcq', correctOptionIds: validCorrectIds }
+            : { type: 'single_mcq', correctOptionId: validCorrectIds[0] },
+          explanationMd: (raw.explanationMd || '').trim(),
+          subject: D.subject || 'General',
+          topic: 'Manual',
+          difficulty: 'medium',
+          marks: Math.max(1, Number(raw.marks) || 1),
+          negativeMarks: D.negativeMarking ? 0.25 : 0
+        });
+      }
+    }
+
+    const uid = S.user && !S.user.isAnonymous ? S.user.uid : 'local_creator';
+    const ownerName = S.profile.nickname || S.profile.displayName || 'Creator';
+    const bankSave = await FB.saveBankAndQuestions({
+      bank: { title: `${title} Bank`, subject: D.subject || 'General', description: 'Created manually in Quiz Studio', questionCount: builtQuestions.length },
+      questions: builtQuestions,
+      uid,
+      ownerName
+    });
+
+    const savedQuestions = bankSave.questions || builtQuestions.map(q => ({ ...q, bankId: bankSave.bank.id }));
+    const existingIdx = (S.workspace.banks || []).findIndex(b => b.id === bankSave.bank.id);
+    if (existingIdx >= 0) S.workspace.banks[existingIdx] = bankSave.bank;
+    else S.workspace.banks.unshift(bankSave.bank);
+    S.workspace.questionsByBank[bankSave.bank.id] = savedQuestions;
+
+    const savedQuiz = await FB.saveQuiz({
+      title,
+      subject: D.subject || 'General',
+      mode: D.mode || 'live',
+      status: 'published',
+      durationMinutes: Number(D.durationMinutes) || 15,
+      questionDurationSec: Number(D.questionDurationSec) || 25,
+      passingPercent: Number(D.passingPercent) || 50,
+      shuffleQuestions: false,
+      shuffleOptions: false,
+      negativeMarking: Boolean(D.negativeMarking),
+      lockNavigation: false,
+      allowReview: Boolean(D.allowReview),
+      showExplanations: Boolean(D.allowReview),
+      showLeaderboard: Boolean(D.showLeaderboard),
+      partialCreditMode: 'none',
+      pools: []
+    }, savedQuestions, uid, ownerName);
+
+    S.workspace.quizzes.unshift(savedQuiz);
+    S.manualQuizDraft = null;
+    if (Sfx) Sfx.correct(2);
+    navigateTo('quizzes', 'builder');
+    root.showToast(`Published "${title}"! Share PIN: ${savedQuiz.joinCode}`);
   }
 
   function renderQuizzesBuilderList() {
@@ -62,10 +423,13 @@
     wrap.innerHTML = `
       <div class="game-card" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
         <div>
-          <h2 style="font-size:1.35rem;">⚡ Quizzes &amp; Examinations</h2>
-          <p style="font-size:0.86rem; color:var(--text-sub);">Create Live Game Shows, Scheduled Examinations, or Self-Paced Practice Decks with random pools &amp; protected keys.</p>
+          <h2 style="font-size:1.45rem;">⚡ Quizzes &amp; Party Showdowns</h2>
+          <p style="font-size:0.86rem; color:var(--text-secondary);">Type questions from scratch, pull from your Question Banks, or launch a live multiplayer room.</p>
         </div>
-        <button class="btn-arcade btn-arcade-indigo" onclick="openQuizBuilderModal()">+ Build New Quiz</button>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button class="btn-party btn-party-coral" onclick="navigateTo('quizzes','manual')">✍️ Create Quiz Manually</button>
+          <button class="btn-party btn-party-sky" onclick="openQuizBuilderModal()">+ Pull From Bank</button>
+        </div>
       </div>
       <div class="cards-grid-2">
         ${quizzes.map(q => `
@@ -505,6 +869,18 @@
     renderLiveHostConsole();
   }
 
+  function sendLobbyEmote(emoji) {
+    const R = S.runner;
+    if (!R || !emoji) return;
+    const mySlot = document.querySelector(`.aaa-pedestal-slot[data-uid="${R.uid}"] .avatar-renderer`)
+      || document.querySelector('.aaa-pedestal-slot.is-self .avatar-renderer');
+    if (mySlot && typeof root.triggerAvatarJoyReaction === 'function') {
+      root.triggerAvatarJoyReaction(mySlot, emoji);
+    } else if (Sfx) {
+      Sfx.emote();
+    }
+  }
+
   function renderPedestalStageHtml(players, selfUid, maxCap = 8) {
     return `
       <div class="aaa-squad-stage">
@@ -513,15 +889,16 @@
           const avCfg = p.avatarConfig || (Av ? Av.generateBotAvatarConfig(p.uid || p.displayName) : null);
           const ready = Boolean(p.isReady);
           return `
-            <div class="aaa-pedestal-slot ${isSelf ? 'is-self' : ''}">
+            <div class="aaa-pedestal-slot ${isSelf ? 'is-self' : ''}" data-uid="${E.escapeAttr(p.uid || '')}">
+              <div class="avatar-bubble-anchor" data-avatar-bubble-anchor></div>
               <div style="display:flex; justify-content:space-between; width:100%; align-items:center; margin-bottom:4px;">
                 <span class="game-pill pill-warn" style="font-size:0.7rem;">LV.${Number(p.level) || 1}</span>
-                ${isSelf ? `<span class="game-pill pill-exam" style="font-size:0.68rem;">YOU</span>` : p.isBot ? `<span class="game-pill pill-neutral" style="font-size:0.68rem;">AI RIVAL</span>` : ''}
+                ${isSelf ? `<span class="game-pill pill-exam" style="font-size:0.68rem;">YOU</span>` : p.isBot ? `<span class="game-pill pill-neutral" style="font-size:0.68rem;">BOT PAL</span>` : ''}
               </div>
-              ${Av ? Av.renderAvatarHtml(avCfg, { mode: 'full', animate: true }) : ''}
+              ${Av ? Av.renderAvatarHtml(avCfg, { mode: 'full', animate: true, interactive: true }) : ''}
               <div class="aaa-pedestal-floor" aria-hidden="true"></div>
-              <strong style="margin-top:8px; font-family:var(--font-display); font-size:1.1rem; letter-spacing:0.05em; text-transform:uppercase;">${E.escapeHtml(p.displayName || 'Player')}</strong>
-              <span class="aaa-ready-tag ${ready ? 'is-ready' : 'is-preparing'}">${ready ? 'READY' : 'NOT READY'}</span>
+              <strong style="margin-top:8px; font-family:var(--font-display); font-size:1.1rem; letter-spacing:0.04em;">${E.escapeHtml(p.displayName || 'Player')}</strong>
+              <span class="aaa-ready-tag ${ready ? 'is-ready' : 'is-preparing'}">${ready ? 'READY!' : 'GETTING READY'}</span>
             </div>`;
         }).join('')}
       </div>`;
@@ -1314,24 +1691,24 @@
       </div>
 
       <div class="runner-body">
-        <div class="game-card hud-panel" data-augmented-ui="tl-clip br-clip border" style="text-align:center; padding:26px 20px;">
-          <span class="hud-tag">VICTORY PODIUM</span>
-          <h1 style="font-size:2.4rem; margin-top:6px;">${E.escapeHtml(mySummary)}</h1>
+        <div class="game-card" style="text-align:center; padding:26px 20px;">
+          <span class="aaa-kicker">VICTORY PODIUM</span>
+          <h1 style="font-size:2.2rem; margin-top:6px;">${E.escapeHtml(mySummary)}</h1>
 
           <div class="podium-stage">
             ${topOrder.map(lbIdx => {
               const entry = leaderboard[lbIdx];
               const rank = lbIdx + 1;
               if (!entry) return `<div></div>`;
-              const medal = `#${rank}`;
+              const medal = rank === 1 ? '🥇 #1' : rank === 2 ? '🥈 #2' : '🥉 #3';
               const avCfg = entry.avatarConfig || (Av ? Av.generateBotAvatarConfig(entry.uid || entry.name) : null);
               return `
                 <div class="podium-slot podium-${rank}">
-                  ${Av ? Av.renderAvatarHtml(avCfg, { mode: 'full', animate: true }) : ''}
+                  ${Av ? Av.renderAvatarHtml(avCfg, { mode: 'full', animate: true, interactive: true }) : ''}
                   <div class="podium-pedestal">
-                    <div style="font-family:var(--font-display); font-size:1.35rem; font-weight:800; color:${rank === 1 ? 'var(--gold)' : 'var(--focus-white)'};">${medal}</div>
+                    <div style="font-family:var(--font-display); font-size:1.35rem; font-weight:700; color:${rank === 1 ? 'var(--marigold-lip)' : 'var(--text-primary)'};">${medal}</div>
                     <div style="font-weight:700; font-size:0.95rem; margin:2px 0;">${E.escapeHtml(entry.name)}</div>
-                    <div style="font-size:0.84rem; font-family:var(--font-mono); color:var(--text-sub);">${entry.score} PTS</div>
+                    <div style="font-size:0.84rem; font-family:var(--font-mono); color:var(--text-secondary);">${entry.score} PTS</div>
                   </div>
                 </div>`;
             }).join('')}
@@ -1344,7 +1721,7 @@
               <span class="aaa-kicker">CAREER PROGRESSION</span>
               <h3 style="font-size:1.35rem;">+${earnedXp} XP EARNED · LEVEL ${newLvInfo.level}</h3>
             </div>
-            ${leveledUp ? `<span class="game-pill pill-warn">LEVEL UP UNLOCKED</span>` : `<span class="game-pill pill-neutral">${newLvInfo.within} / 500 TO LV.${newLvInfo.level + 1}</span>`}
+            ${leveledUp ? `<span class="game-pill pill-warn">LEVEL UP UNLOCKED!</span>` : `<span class="game-pill pill-neutral">${newLvInfo.within} / 500 TO LV.${newLvInfo.level + 1}</span>`}
           </div>
           <div class="progress-track">
             <div id="podiumXpBar" class="progress-fill" style="width:${startBarPct}%;"></div>
@@ -1352,15 +1729,15 @@
         </div>
 
         <div class="game-card">
-          <h3 style="font-size:1.35rem; margin-bottom:12px;">FULL MATCH LEADERBOARD</h3>
+          <h3 style="font-size:1.35rem; margin-bottom:12px;">🏆 FULL MATCH LEADERBOARD</h3>
           <div class="aaa-leaderboard-table">
             ${leaderboard.map((p, i) => `
               <div class="aaa-lb-row ${p.uid === selfUid ? 'is-self' : ''}">
-                <strong style="font-family:var(--font-mono); font-size:1.05rem; color:${i === 0 ? 'var(--gold)' : 'var(--text-main)'};">#${i + 1}</strong>
+                <strong style="font-family:var(--font-mono); font-size:1.05rem; color:${i === 0 ? 'var(--marigold-lip)' : 'var(--text-primary)'};">#${i + 1}</strong>
                 <div class="aaa-lb-portrait">${Av ? Av.renderAvatarHtml(p.avatarConfig || (Av ? Av.generateBotAvatarConfig(p.name) : null), { mode: 'portrait', animate: false }) : ''}</div>
                 <strong style="font-size:0.95rem;">${E.escapeHtml(p.name)}</strong>
-                <span class="aaa-lb-col-hide-sm" style="font-family:var(--font-mono); color:var(--text-sub); font-size:0.82rem;">${p.accuracyPct ?? 0}% ACC</span>
-                <span class="aaa-lb-col-hide-sm" style="font-family:var(--font-mono); color:var(--gold); font-size:0.82rem; font-weight:700;">STREAK ${p.bestStreak ?? p.streak ?? 0}</span>
+                <span class="aaa-lb-col-hide-sm" style="font-family:var(--font-mono); color:var(--text-secondary); font-size:0.82rem;">${p.accuracyPct ?? 0}% ACC</span>
+                <span class="aaa-lb-col-hide-sm" style="font-family:var(--font-mono); color:var(--marigold-lip); font-size:0.82rem; font-weight:700;">🔥 ${p.bestStreak ?? p.streak ?? 0}</span>
                 <strong style="font-family:var(--font-mono); font-size:1.05rem; text-align:right;">${p.score} PTS</strong>
               </div>
             `).join('')}
@@ -1369,10 +1746,10 @@
 
         <div class="aaa-squad-action-bar">
           <div style="display:flex; gap:10px; flex-wrap:wrap;">
-            ${canPlayAgain ? `<button class="btn-tier-2" onclick="advanceSimulatedLiveDemo('lobby')">RETURN TO LOBBY</button>` : ''}
-            <button class="btn-tier-2" onclick="cleanupRunner(); switchTab('locker');">CUSTOMIZE AVATAR</button>
+            ${canPlayAgain ? `<button class="btn-party btn-party-subtle" onclick="advanceSimulatedLiveDemo('lobby')">RETURN TO LOBBY</button>` : ''}
+            <button class="btn-party btn-party-sky" onclick="cleanupRunner(); switchTab('locker');">WARDROBE LOCKER</button>
           </div>
-          <button class="btn-mission" data-augmented-ui="tl-clip br-clip exe" onclick="${canPlayAgain ? `advanceSimulatedLiveDemo('lobby')` : `cleanupRunner(); switchTab('studio');`}">${canPlayAgain ? 'PLAY AGAIN' : 'RETURN HOME'}</button>
+          <button class="btn-party btn-party-coral" onclick="${canPlayAgain ? `advanceSimulatedLiveDemo('lobby')` : `cleanupRunner(); switchTab('studio');`}">${canPlayAgain ? '🎮 PLAY AGAIN' : '🏠 HOME'}</button>
         </div>
       </div>`;
   }
@@ -1383,14 +1760,14 @@
     if (!ov || !R) return;
     const st = R.session;
 
-    // 1. Cinematic 3-2-1 Countdown Launch
+    // 1. Bouncy 3-2-1-GO Countdown Launch
     if (R.countdownValue !== null && R.countdownValue !== undefined) {
       ov.innerHTML = `
         <div class="aaa-countdown-screen">
-          <span class="aaa-kicker">INITIALIZING ARENA</span>
+          <span class="aaa-kicker">GET READY TO PLAY</span>
           <div class="aaa-countdown-num">${R.countdownValue <= 0 ? 'GO!' : R.countdownValue}</div>
           <h2 style="font-size:1.8rem; margin-top:12px;">${E.escapeHtml(st.title)}</h2>
-          <p style="color:var(--text-sub); margin-top:6px;">Lock in fast — keys 1–4 / A–D active!</p>
+          <p style="color:var(--text-secondary); margin-top:6px;">Answer fast — keyboard keys 1–4 &amp; A–D work too!</p>
         </div>`;
       return;
     }
@@ -1411,38 +1788,41 @@
       ov.innerHTML = `
         <div class="runner-hud">
           <div style="display:flex; align-items:center; gap:10px;">
-            <span class="game-pill pill-live">SQUAD READY ROOM</span>
+            <span class="game-pill pill-live">SQUAD PARTY LOBBY</span>
             <strong style="font-family:var(--font-mono); font-size:0.95rem; letter-spacing:0.08em;">${E.escapeHtml(st.code)}</strong>
           </div>
-          <button class="btn-tier-3" onclick="cleanupRunner()">LEAVE</button>
+          <button class="btn-party btn-party-subtle btn-tier-sm" onclick="cleanupRunner()">LEAVE</button>
         </div>
 
         <div class="runner-body">
-          <div class="aaa-squad-header hud-panel" data-augmented-ui="tl-clip br-clip border">
+          <div class="aaa-squad-header">
             <div>
-              <span class="hud-tag">PRE-MATCH LOBBY</span>
-              <h1 style="font-size:2.1rem; margin-top:4px;">${E.escapeHtml(st.title)}</h1>
+              <span class="aaa-kicker">PRE-MATCH PARTY ROOM</span>
+              <h1 style="font-size:2rem; margin-top:4px;">${E.escapeHtml(st.title)}</h1>
               <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px;">
-                <span class="game-pill pill-exam">${st.totalQuestions} ROUNDS · ${R.isSimulated ? 'SOLO SCRIMMAGE' : 'RANKED LIVE'}</span>
+                <span class="game-pill pill-exam">${st.totalQuestions} ROUNDS · ${R.isSimulated ? 'SOLO SCRIMMAGE' : 'MULTIPLAYER PARTY'}</span>
                 <span class="game-pill pill-warn">${roster.length} / ${maxCap} PLAYERS</span>
               </div>
             </div>
-            <button type="button" class="btn-tier-2 btn-tier-sm" style="font-family:var(--font-mono);" onclick="copyShareLink('${E.escapeAttr(st.code)}')">CODE: ${E.escapeHtml(st.code)} · COPY</button>
+            <button type="button" class="btn-party btn-party-sky btn-tier-sm" style="font-family:var(--font-mono);" onclick="copyShareLink('${E.escapeAttr(st.code)}')">PIN: ${E.escapeHtml(st.code)} · COPY</button>
           </div>
 
           ${renderPedestalStageHtml(roster, R.uid, maxCap)}
 
           <div class="aaa-squad-action-bar">
-            <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
-              <button type="button" class="btn-tier-3" onclick="cleanupRunner()">LEAVE</button>
-              <button type="button" class="btn-tier-2" onclick="openAvatarEditModal(() => renderLiveParticipantOverlay())">EDIT AVATAR</button>
-              <button type="button" class="btn-tier-2 ${R.myReady ? 'is-ready-btn' : ''}" style="${R.myReady ? 'border-color:var(--emerald); color:var(--emerald);' : ''}" onclick="toggleLiveReadyState()">
-                ${R.myReady ? 'READY LOCKED' : 'READY UP'}
+            <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+              <button type="button" class="btn-party btn-party-subtle btn-tier-sm" onclick="cleanupRunner()">LEAVE</button>
+              <button type="button" class="btn-party btn-party-subtle btn-tier-sm" onclick="openAvatarEditModal(() => renderLiveParticipantOverlay())">👕 EDIT AVATAR</button>
+              <button type="button" class="btn-party ${R.myReady ? 'btn-party-mint' : 'btn-party-subtle'} btn-tier-sm" onclick="toggleLiveReadyState()">
+                ${R.myReady ? '✅ READY!' : 'READY UP'}
               </button>
+              <div class="emote-bar" title="Send quick lobby emote">
+                ${['👋', '🔥', '🎉', '😎'].map(em => `<button type="button" class="emote-btn" onclick="sendLobbyEmote('${em}')">${em}</button>`).join('')}
+              </div>
             </div>
             ${R.isSimulated
-              ? `<button type="button" class="btn-mission" data-augmented-ui="tl-clip br-clip exe" onclick="launchSimulatedSquadCountdown()">START MATCH</button>`
-              : `<div class="game-pill pill-exam">WAITING FOR HOST START</div>`}
+              ? `<button type="button" class="btn-party btn-party-coral" onclick="launchSimulatedSquadCountdown()">▶ START MATCH</button>`
+              : `<div class="game-pill pill-exam">WAITING FOR HOST START...</div>`}
           </div>
         </div>`;
       return;
@@ -1463,7 +1843,7 @@
       return;
     }
 
-    // 4. Active Match Arena HUD + 2x2 Tactile Keyboard-Bound Tiles
+    // 4. Active Match Arena HUD + 2x2 Color-Coded Tactile Tiles
     const q = st.currentQuestion;
     const isRevealed = st.status === 'revealed';
     const isAnswered = R.localSubmittedIdx === st.currentQuestionIndex;
@@ -1484,14 +1864,17 @@
           <div class="aaa-live-player-mini">${Av ? Av.renderAvatarHtml(myAv, { mode: 'portrait', animate: false }) : ''}</div>
           <div>
             <strong style="font-family:var(--font-display); font-size:0.95rem;">#${liveRank} ${E.escapeHtml(R.playerName)}</strong>
-            <div style="font-family:var(--font-mono); font-size:0.72rem; color:var(--gold); font-weight:700;">${R.myGrade.score || 0} PTS · ${comboMult}</div>
+            <div style="font-family:var(--font-mono); font-size:0.75rem; color:var(--marigold-lip); font-weight:700; display:flex; gap:6px; align-items:center;">
+              <span>${R.myGrade.score || 0} PTS</span>
+              ${streak >= 2 ? `<span class="game-pill pill-warn" style="padding:2px 8px; font-size:0.68rem;">${comboMult} COMBO 🔥</span>` : ''}
+            </div>
           </div>
         </div>
         <div style="display:flex; align-items:center; gap:10px;">
-          <span class="game-pill pill-neutral" style="font-family:var(--font-mono);">QUESTION ${qNumPad} // ${qTotPad}</span>
-          <strong id="liveTimerText" style="font-family:var(--font-mono); font-size:1.35rem; color:var(--gold); min-width:44px; text-align:right;">${st.questionDurationSec || 25}s</strong>
-          ${!isFullscreenActive() ? `<button class="btn-tier-2 btn-tier-sm" onclick="enterTestFullscreen()" title="Enter Fullscreen Test Mode">FULLSCREEN</button>` : ''}
-          <button class="btn-tier-3" onclick="cleanupRunner()">EXIT</button>
+          <span class="game-pill pill-neutral" style="font-family:var(--font-mono);">Q ${qNumPad} / ${qTotPad}</span>
+          <strong id="liveTimerText" style="font-family:var(--font-mono); font-size:1.35rem; color:var(--marigold-lip); min-width:44px; text-align:right;">${st.questionDurationSec || 25}s</strong>
+          ${!isFullscreenActive() ? `<button class="btn-party btn-party-subtle btn-tier-sm" onclick="enterTestFullscreen()" title="Enter Fullscreen Test Mode">FULLSCREEN</button>` : ''}
+          <button class="btn-party btn-party-subtle btn-tier-sm" onclick="cleanupRunner()">EXIT</button>
         </div>
       </div>
 
@@ -1505,16 +1888,16 @@
           <div class="aaa-shrinking-timer-track"><div id="liveTimerBar" class="aaa-shrinking-timer-fill"></div></div>
 
           ${isRevealed ? `
-            <div class="game-card" style="background:${R.myGrade.lastQuestionCorrect ? 'var(--emerald-soft)' : 'var(--crimson-soft)'}; border-color:${R.myGrade.lastQuestionCorrect ? 'var(--emerald)' : 'var(--crimson)'}; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+            <div class="game-card ${!R.myGrade.lastQuestionCorrect && isAnswered ? 'is-wrong-wiggle' : ''}" style="background:${R.myGrade.lastQuestionCorrect ? 'var(--mint-soft)' : 'var(--wrong-soft)'}; border-color:${R.myGrade.lastQuestionCorrect ? 'var(--mint)' : 'var(--wrong)'}; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
               <div>
-                <strong style="font-size:1.1rem;">${R.myGrade.lastQuestionCorrect ? `CORRECT +${R.myGrade.lastPointsDelta || 1000} PTS` : isAnswered ? 'INCORRECT CHOICE' : 'TIME EXPIRED'}</strong>
-                ${st.revealedExplanation ? `<div style="font-size:0.88rem; margin-top:4px; color:var(--text-main);">${E.renderMathHtml(st.revealedExplanation)}</div>` : ''}
+                <strong style="font-size:1.1rem;">${R.myGrade.lastQuestionCorrect ? `🎉 NICE! +${R.myGrade.lastPointsDelta || 1000} PTS` : isAnswered ? '😬 CLOSE ONE! WRONG CHOICE' : '⏱ TIME UP!'}</strong>
+                ${st.revealedExplanation ? `<div style="font-size:0.88rem; margin-top:4px; color:var(--text-primary);">${E.renderMathHtml(st.revealedExplanation)}</div>` : ''}
               </div>
-              ${R.isSimulated ? `<button class="btn-tier-1 btn-tier-sm" onclick="advanceSimulatedLiveDemo('next')">${st.currentQuestionIndex+1>=st.totalQuestions?'VIEW PODIUM':'NEXT ROUND'}</button>` : ''}
+              ${R.isSimulated ? `<button class="btn-party btn-party-coral btn-tier-sm" onclick="advanceSimulatedLiveDemo('next')">${st.currentQuestionIndex+1>=st.totalQuestions?'🏆 VIEW PODIUM':'NEXT QUESTION ▶'}</button>` : ''}
             </div>` : ''}
 
-          <div class="game-card hud-panel" data-augmented-ui="tl-clip br-clip border" style="padding:32px;">
-            <div class="hud-tag" style="margin-bottom:10px;">QUESTION ${qNumPad} // ${qTotPad}</div>
+          <div class="game-card" style="padding:28px;">
+            <span class="aaa-kicker" style="display:block; margin-bottom:10px;">QUESTION ${qNumPad} OF ${qTotPad}</span>
             <div style="font-size:1.25rem; font-weight:600; line-height:1.55;">${E.renderMathHtml(q?.stemMd || 'Waiting for next round...')}</div>
             ${E.sanitizeImageDataUrl(q?.cropDataUrl) ? `<img src="${E.sanitizeImageDataUrl(q.cropDataUrl)}" class="crop-thumb" style="margin-top:14px;" alt="Question visual">` : ''}
           </div>
@@ -2340,6 +2723,14 @@
   Object.assign(root, {
     renderQuizzesSection,
     renderQuizzesBuilderList,
+    renderManualQuizCreatorView,
+    addManualQuestion,
+    removeManualQuestion,
+    setManualQType,
+    setManualCorrectOption,
+    resetManualQuizDraft,
+    commitManualQuizPage,
+    sendLobbyEmote,
     openQuizBuilderModal,
     commitSaveQuizFromModal,
     handleDeleteQuiz,

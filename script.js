@@ -114,11 +114,44 @@
   function applyStoredPreferences() {
     const readable = localStorage.getItem(READABLE_KEY) === 'true';
     document.body.classList.toggle('readable-font', readable);
+    const savedTheme = localStorage.getItem('qp_theme') || 'light';
+    const theme = savedTheme === 'dark' ? 'dark' : 'light';
+    document.documentElement.setAttribute('data-theme', theme);
+    document.body.classList.toggle('dark-theme', theme === 'dark');
     updateHud();
   }
 
   function toggleStudioTheme() {
-    // Tactical Broadcast uses a fixed matte #0E0E10 studio stage
+    const cur = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
+    const next = cur === 'dark' ? 'light' : 'dark';
+    document.documentElement.setAttribute('data-theme', next);
+    document.body.classList.toggle('dark-theme', next === 'dark');
+    try { localStorage.setItem('qp_theme', next); } catch {}
+    if (Sfx) Sfx.click();
+    updateHud();
+    showToast(next === 'dark' ? 'Cozy Game Night theme active.' : 'Sunny Playground theme active.');
+  }
+
+  function triggerAvatarJoyReaction(el, customText) {
+    if (!el) return;
+    if (Sfx) Sfx.emote();
+    el.classList.remove('is-jumping');
+    void el.offsetWidth;
+    el.classList.add('is-jumping');
+    setTimeout(() => el.classList.remove('is-jumping'), 680);
+
+    const lines = ["Let's play!", 'Ready!', '👋', "Let's win!", 'Trivia time!'];
+    const msg = customText || lines[Math.floor(Math.random() * lines.length)];
+    const host = el.closest('.tb-avatar-hero-wrap, .aaa-hologram-showcase, .aaa-pedestal-slot') || el.parentElement;
+    if (!host) return;
+    const anchor = host.querySelector('[data-avatar-bubble-anchor]') || host;
+    const old = anchor.querySelector('.avatar-speech-bubble');
+    if (old) old.remove();
+    const bubble = document.createElement('div');
+    bubble.className = 'avatar-speech-bubble';
+    bubble.textContent = msg;
+    anchor.appendChild(bubble);
+    setTimeout(() => bubble.remove(), 1650);
   }
 
   function applyAmbientAuraRgb() {
@@ -151,10 +184,13 @@
   }
 
   function updateHud() {
+    const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+    const tIcon = document.getElementById('themeToggleIcon');
+    if (tIcon) tIcon.textContent = isDark ? '🌙' : '☀️';
     const soundOn = Sfx ? Sfx.isSoundEnabled() : AI.isSoundEnabled();
     const sIcon = document.getElementById('soundToggleIcon');
     const sLabel = document.getElementById('drawerSoundLabel');
-    if (sIcon) sIcon.textContent = soundOn ? 'SFX' : 'MUTE';
+    if (sIcon) sIcon.textContent = soundOn ? '🔊' : '🔇';
     if (sLabel) sLabel.textContent = soundOn ? 'Audio FX: ON' : 'Audio FX: MUTED';
 
     const avCfg = state.profile?.avatarConfig || (Av ? Av.loadLocalAvatarConfig() : null);
@@ -202,8 +238,17 @@
     ov.classList.toggle('active', open);
   }
 
+  const TAB_ORDER = { studio: 0, locker: 1, leaderboard: 2, banks: 3, quizzes: 3, settings: 3 };
+  let currentTabIndex = 0;
+
   function switchTab(tab) {
-    if (Sfx && state.activeTab !== tab) Sfx.click();
+    const nextIdx = TAB_ORDER[tab] ?? 0;
+    const dirClass = nextIdx >= currentTabIndex ? 'anim-slide-right' : 'anim-slide-left';
+    currentTabIndex = nextIdx;
+    if (Sfx && state.activeTab !== tab) {
+      if (typeof Sfx.tabSwitch === 'function') Sfx.tabSwitch();
+      else Sfx.click();
+    }
     state.activeTab = tab;
     const map = {
       studio: 'studioSection',
@@ -215,7 +260,14 @@
     };
     Object.entries(map).forEach(([k, id]) => {
       const sec = document.getElementById(id);
-      if (sec) sec.style.display = k === tab ? 'flex' : 'none';
+      if (sec) {
+        sec.style.display = k === tab ? 'flex' : 'none';
+        sec.classList.remove('anim-slide-left', 'anim-slide-right', 'jelly-cascade');
+        if (k === tab) {
+          void sec.offsetWidth;
+          sec.classList.add(dirClass, 'jelly-cascade');
+        }
+      }
       const nav = document.getElementById(`nav-${k}`);
       if (nav) nav.classList.toggle('active', k === tab);
     });
@@ -458,35 +510,42 @@
     const { level } = getPlayerLevelInfo(state.profile?.xp || 0);
     const callsign = state.profile?.nickname || state.profile?.displayName || 'OPERATOR';
 
-    Av.renderAvatarLockerUi(sec, {
-      isModal: false,
-      activeTab: state.lockerTab || 'outfit',
-      draftConfig: state.lockerDraft,
-      playerName: callsign,
-      level,
-      onTabChange: tab => {
-        if (Sfx) Sfx.click();
-        state.lockerTab = tab;
-        renderLockerSection();
-      },
-      onChange: nextCfg => {
-        if (Sfx) Sfx.hover();
-        state.lockerDraft = nextCfg;
-        applyAmbientAuraRgb(Av.getAuraMeta(nextCfg).rgb);
-        renderLockerSection();
-      },
-      onRandomize: engine => {
-        if (Sfx) Sfx.click();
-        state.lockerDraft = Av.randomAvatarConfig(engine);
-        applyAmbientAuraRgb(Av.getAuraMeta(state.lockerDraft).rgb);
-        renderLockerSection();
-      },
-      onSave: async finalCfg => {
-        if (Sfx) Sfx.saveLoadout();
-        await persistAvatarConfig(finalCfg);
-        showToast('Loadout equipped & synced!');
-      }
-    });
+    const renderLocker = (equipBounce = false) => {
+      Av.renderAvatarLockerUi(sec, {
+        isModal: false,
+        activeTab: state.lockerTab || 'head',
+        draftConfig: state.lockerDraft,
+        playerName: callsign,
+        level,
+        equipBounce,
+        onTabChange: tab => {
+          if (Sfx) Sfx.click();
+          state.lockerTab = tab;
+          renderLocker(false);
+        },
+        onChange: (nextCfg, meta = {}) => {
+          if (meta.equipped && Sfx && Sfx.emote) Sfx.emote();
+          else if (Sfx) Sfx.hover();
+          state.lockerDraft = nextCfg;
+          if (meta.equipped && typeof AI.triggerVictoryBurst === 'function') {
+            AI.triggerVictoryBurst({ particleCount: 18, spread: 45, origin: { x: 0.28, y: 0.45 } });
+          }
+          renderLocker(Boolean(meta.equipped));
+        },
+        onRandomize: () => {
+          if (Sfx) Sfx.emote ? Sfx.emote() : Sfx.click();
+          state.lockerDraft = Av.randomAvatarConfig();
+          renderLocker(true);
+        },
+        onSave: async finalCfg => {
+          if (Sfx) Sfx.saveLoadout();
+          await persistAvatarConfig(finalCfg);
+          if (typeof AI.triggerVictoryBurst === 'function') AI.triggerVictoryBurst({ particleCount: 28, spread: 55, origin: { x: 0.28, y: 0.48 } });
+          showToast('Avatar saved & ready!');
+        }
+      });
+    };
+    renderLocker(false);
   }
 
   function openAvatarEditModal(onCloseRefresh) {
@@ -670,42 +729,39 @@
         <div class="tb-stage-center">
           <div class="tb-stage-header-meta">
             <div>
-              <span class="aaa-kicker">QUIZPILOT // STUDIO</span>
-              <div style="font-family:var(--font-mono); font-size:0.74rem; color:var(--text-sub); margin-top:4px; letter-spacing:0.06em;">
-                ${banks.length} BANKS · ${totalQuestions} QUESTIONS · ${stats.avg}% AVG ACCURACY
+              <span class="aaa-kicker">QUIZ STUDIO</span>
+              <div style="font-family:var(--font-mono); font-size:0.76rem; color:var(--text-secondary); margin-top:6px;">
+                ${banks.length} Banks · ${totalQuestions} Questions · ${stats.avg}% Avg Accuracy
               </div>
             </div>
-            <div style="display:flex; gap:8px; flex-wrap:wrap;">
-              <button type="button" class="btn-tier-3" onclick="navigateTo('banks','import')">IMPORT PAPER</button>
-              <button type="button" class="btn-tier-3" onclick="navigateTo('banks','ai')">AI STUDIO</button>
-              ${isGuest ? `<button type="button" class="btn-tier-3" onclick="openModal('authModal')">SIGN IN</button>` : ''}
-            </div>
+            <span class="game-pill pill-warn">🔥 STREAK ${state.profile?.streak || 0}</span>
           </div>
 
           <div class="tb-avatar-hero-wrap">
-            ${Av ? Av.renderAvatarHtml(avCfg, { mode: 'full', animate: true }) : ''}
+            <div class="avatar-bubble-anchor" data-avatar-bubble-anchor></div>
+            ${Av ? Av.renderAvatarHtml(avCfg, { mode: 'full', animate: true, interactive: true }) : ''}
             <div class="tb-studio-disc" aria-hidden="true"></div>
             <div class="tb-nameplate">
               <div>
                 <div class="tb-nameplate-title">${E.escapeHtml(callsign)}</div>
-                <div class="tb-nameplate-meta">LV.${level} · ${xp} XP · STREAK ${state.profile?.streak || 0}</div>
+                <div class="tb-nameplate-meta">LV.${level} · ${xp} XP · Tap character to say hi!</div>
               </div>
-              <button type="button" class="btn-tier-3" onclick="switchTab('locker')">CUSTOMIZE</button>
+              <button type="button" class="btn-tier-3" onclick="switchTab('locker')">Customize</button>
             </div>
           </div>
 
-          <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; border-top:1px solid var(--border-color); padding-top:12px; font-size:0.74rem; font-family:var(--font-mono); color:var(--text-muted);">
-            <span>ACTIVE MODE: ${hubMode === 'multiplayer' ? 'MULTIPLAYER LOBBY' : 'SOLO PRACTICE / EXAM'}</span>
-            <span>${selectedQuiz ? `SELECTED: ${E.escapeHtml(selectedQuiz.title).toUpperCase()}` : 'NO QUIZ SELECTED'}</span>
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; width:100%; border-top:2px solid var(--border-soft); padding-top:12px; font-size:0.78rem; font-family:var(--font-mono); color:var(--text-secondary);">
+            <span>MODE: ${hubMode === 'multiplayer' ? 'MULTIPLAYER PARTY' : 'SOLO PRACTICE / EXAM'}</span>
+            <span>${selectedQuiz ? `READY: ${E.escapeHtml(selectedQuiz.title)}` : 'PICK OR CREATE A QUIZ'}</span>
           </div>
         </div>
 
         <aside class="tb-command-dock">
-          <div class="tb-frame hud-panel" data-augmented-ui="tl-clip br-clip border" style="padding:18px; display:flex; flex-direction:column; gap:14px; flex:1; justify-content:space-between;">
+          <div class="tb-frame" style="padding:20px; display:flex; flex-direction:column; gap:14px; flex:1; justify-content:space-between;">
             <div style="display:flex; flex-direction:column; gap:14px;">
               <div class="tb-dock-header">
-                <span class="aaa-kicker">COMMAND DOCK</span>
-                <button type="button" class="btn-tier-3" onclick="openQuizBuilderModal()">+ NEW QUIZ</button>
+                <span class="aaa-kicker">PLAY HUB</span>
+                <button type="button" class="btn-tier-3" onclick="navigateTo('quizzes','manual')">+ Create Quiz</button>
               </div>
 
               <div class="tb-segmented" role="tablist" aria-label="Play Mode">
@@ -725,11 +781,11 @@
                       <span class="game-pill pill-neutral">${E.escapeHtml(q.joinCode)}</span>
                     </button>
                   `).join('') : `
-                    <div style="padding:14px; border:1px dashed var(--border-color); border-radius:var(--radius-sm); text-align:center;">
-                      <div style="font-size:0.8rem; color:var(--text-sub); margin-bottom:10px;">No quizzes created yet.</div>
+                    <div style="padding:14px; border:2px dashed var(--border-soft); border-radius:var(--radius-input); text-align:center;">
+                      <div style="font-size:0.84rem; color:var(--text-secondary); margin-bottom:10px;">No quizzes created yet!</div>
                       <div style="display:flex; gap:8px; justify-content:center; flex-wrap:wrap;">
-                        <button type="button" class="btn-tier-2 btn-tier-sm" onclick="navigateTo('banks','import')">IMPORT PAPER</button>
-                        <button type="button" class="btn-tier-2 btn-tier-sm" onclick="openQuizBuilderModal()">BUILD QUIZ</button>
+                        <button type="button" class="btn-party btn-party-sky btn-tier-sm" onclick="navigateTo('quizzes','manual')">✍️ Type Quiz</button>
+                        <button type="button" class="btn-party btn-party-subtle btn-tier-sm" onclick="navigateTo('banks','import')">📥 Import PDF</button>
                       </div>
                     </div>
                   `}
@@ -737,33 +793,33 @@
               </div>
 
               ${hubMode === 'multiplayer' ? `
-                <div style="border-top:1px solid var(--border-color); padding-top:12px;">
+                <div style="border-top:2px solid var(--border-soft); padding-top:12px;">
                   <div class="field-label" style="margin-bottom:6px;">JOIN WITH CODE</div>
                   <div style="display:grid; grid-template-columns:1fr auto; gap:8px;">
                     <input id="heroPinInput" class="pin-input-arcade" style="font-size:1.1rem; padding:10px;" placeholder="QP-XXXX" onkeydown="if(event.key==='Enter') joinQuizByPin(this.value, document.getElementById('heroNameInput').value)">
-                    <button type="button" class="btn-tier-2" onclick="joinQuizByPin(document.getElementById('heroPinInput').value, document.getElementById('heroNameInput').value)">JOIN</button>
+                    <button type="button" class="btn-party btn-party-sky" onclick="joinQuizByPin(document.getElementById('heroPinInput').value, document.getElementById('heroNameInput').value)">JOIN</button>
                   </div>
-                  <input id="heroNameInput" class="arcade-input" style="margin-top:8px;" value="${E.escapeAttr(state.profile.nickname || (isGuest ? '' : state.profile.displayName))}" placeholder="Operator Callsign">
+                  <input id="heroNameInput" class="arcade-input" style="margin-top:8px;" value="${E.escapeAttr(state.profile.nickname || (isGuest ? '' : state.profile.displayName))}" placeholder="Your Nickname">
                 </div>
               ` : `
-                <div style="border-top:1px solid var(--border-color); padding-top:12px; font-size:0.82rem; color:var(--text-sub); line-height:1.5;">
-                  Self-paced practice or timed fullscreen examination with deterministic grading and topic breakdown.
+                <div style="border-top:2px solid var(--border-soft); padding-top:12px; font-size:0.84rem; color:var(--text-secondary); line-height:1.5;">
+                  Play at your own pace or take a timed exam with instant score feedback.
                 </div>
               `}
             </div>
 
-            <div style="display:flex; flex-direction:column; gap:8px; border-top:1px solid var(--border-color); padding-top:14px;">
+            <div style="display:flex; flex-direction:column; gap:8px; border-top:2px solid var(--border-soft); padding-top:14px;">
               ${hubMode === 'multiplayer' ? `
-                <button type="button" class="btn-tier-2" style="width:100%;" onclick="${selectedQuiz ? `hostLiveQuiz('${E.escapeAttr(selectedQuiz.id)}')` : 'openQuizBuilderModal()'}">
-                  ${selectedQuiz ? 'CREATE ROOM FROM SELECTED' : 'CREATE NEW QUIZ'}
+                <button type="button" class="btn-party btn-party-subtle" style="width:100%;" onclick="${selectedQuiz ? `hostLiveQuiz('${E.escapeAttr(selectedQuiz.id)}')` : `navigateTo('quizzes','manual')`}">
+                  ${selectedQuiz ? 'Create Room From Selected' : '✍️ Create Quiz Manually'}
                 </button>
               ` : `
-                <button type="button" class="btn-tier-2" style="width:100%;" onclick="navigateTo('banks','repo')">
-                  MANAGE QUESTION BANKS (${banks.length})
+                <button type="button" class="btn-party btn-party-subtle" style="width:100%;" onclick="navigateTo('banks','repo')">
+                  Question Banks (${banks.length})
                 </button>
               `}
-              <button type="button" class="btn-mission" data-augmented-ui="tl-clip br-clip exe" style="width:100%;" onclick="launchHubMission()">
-                ${hubMode === 'multiplayer' ? (selectedQuiz ? 'ENTER LOBBY' : 'BUILD & HOST') : (selectedQuiz ? 'PLAY NOW' : 'CREATE QUIZ')}
+              <button type="button" class="btn-party btn-party-coral" style="width:100%;" onclick="launchHubMission()">
+                ${hubMode === 'multiplayer' ? (selectedQuiz ? 'ENTER LOBBY' : 'CREATE & HOST') : (selectedQuiz ? 'PLAY NOW' : 'CREATE QUIZ')}
               </button>
             </div>
           </div>
@@ -812,6 +868,7 @@
           <button type="button" class="arena-subtab-btn ${activeGroup==='banks_repo'?'active':''}" onclick="navigateTo('banks','repo')">🏦 Banks (${(state.workspace.banks||[]).length})</button>
           <button type="button" class="arena-subtab-btn ${activeGroup==='banks_import'?'active':''}" onclick="navigateTo('banks','import')">📥 Import (${state.reviewDrafts.length})</button>
           <button type="button" class="arena-subtab-btn ${activeGroup==='banks_ai'?'active':''}" onclick="navigateTo('banks','ai')">✨ AI Studio</button>
+          <button type="button" class="arena-subtab-btn ${activeGroup==='quizzes_manual'?'active':''}" onclick="navigateTo('quizzes','manual')">✍️ Create Manually</button>
           <button type="button" class="arena-subtab-btn ${activeGroup==='quizzes_builder'?'active':''}" onclick="navigateTo('quizzes','builder')">⚡ Quizzes (${(state.workspace.quizzes||[]).length})</button>
           <button type="button" class="arena-subtab-btn ${activeGroup==='quizzes_live'?'active':''}" onclick="navigateTo('quizzes','live')">📡 Host Squad Lobby</button>
           <button type="button" class="arena-subtab-btn ${activeGroup==='quizzes_analytics'?'active':''}" onclick="navigateTo('quizzes','analytics')">📊 Analytics</button>
@@ -1334,22 +1391,22 @@
       <div class="game-card tb-frame">
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
           <div>
-            <span class="aaa-kicker">UNIVERSAL IMPORTER</span>
-            <h2 style="font-size:1.45rem; margin-top:4px;">UNIVERSAL QUESTION BANK IMPORT</h2>
-            <p style="font-size:0.86rem; color:var(--text-sub);">Upload multiple PDFs, Word (.docx with equations), PNG/JPG/WEBP images, CSV, or JSON. Every draft requires review before saving.</p>
+            <span class="aaa-kicker">MCQ-ONLY IMPORTER</span>
+            <h2 style="font-size:1.45rem; margin-top:6px;">Universal MCQ Question Bank Import</h2>
+            <p style="font-size:0.86rem; color:var(--text-sub);">Upload PDFs, Word (.docx), images, CSV, or JSON. Automatically extracts <strong>only MCQ questions</strong>—or generate MCQs from study notes with zero API keys!</p>
           </div>
           <div style="display:flex; gap:8px;">
-            <button type="button" class="${state.importMode==='exact'?'btn-tier-1':'btn-tier-2'} btn-tier-sm" onclick="state.importMode='exact'; renderImporterView();">EXACT EXTRACTION</button>
-            <button type="button" class="btn-tier-2 btn-tier-sm" onclick="navigateTo('banks','ai')">AI GENERATION</button>
+            <button type="button" class="btn-party ${state.importMode==='exact'?'btn-party-sky':'btn-party-subtle'} btn-tier-sm" onclick="state.importMode='exact'; renderImporterView();">MCQ Extractor</button>
+            <button type="button" class="btn-party btn-party-gold btn-tier-sm" onclick="navigateTo('banks','ai')">Notes-to-Quiz Studio</button>
           </div>
         </div>
 
         <div class="import-dropzone" onclick="document.getElementById('multiFileUploadInput').click()" ondragover="event.preventDefault(); this.classList.add('is-dragover')" ondragleave="this.classList.remove('is-dragover')" ondrop="event.preventDefault(); this.classList.remove('is-dragover'); handleImportFiles(event.dataTransfer.files)">
           <input type="file" id="multiFileUploadInput" multiple accept=".pdf,.docx,.png,.jpg,.jpeg,.webp,.txt,.csv,.json,.doc" style="display:none;" onchange="handleImportFiles(this.files); this.value='';">
           <span class="aaa-kicker">MULTI-FILE UPLOAD</span>
-          <h3 style="font-size:1.25rem; margin:2px 0;">DROP QUESTION PAPERS HERE OR BROWSE FILES</h3>
-          <p style="font-size:0.84rem; color:var(--text-sub); max-width:560px;">Supports PDF (text &amp; scanned OCR), DOCX (Word OMML Math), PNG/JPEG/WEBP, TXT, CSV, JSON. (Max 50 MB each)</p>
-          <button type="button" class="btn-mission" data-augmented-ui="tl-clip br-clip exe" style="margin-top:6px; min-height:38px; padding:8px 18px; font-size:0.95rem;" onclick="event.stopPropagation(); document.getElementById('multiFileUploadInput').click();">SELECT FILES TO UPLOAD</button>
+          <h3 style="font-size:1.25rem; margin:2px 0;">Drop Question Papers or Study Notes Here</h3>
+          <p style="font-size:0.84rem; color:var(--text-sub); max-width:560px;">Extracts true MCQs (PDF, DOCX, Images OCR, CSV, JSON). Study notes without MCQs can be turned into MCQs locally without any API key!</p>
+          <button type="button" class="btn-party btn-party-coral btn-tier-sm" style="margin-top:6px;" onclick="event.stopPropagation(); document.getElementById('multiFileUploadInput').click();">SELECT FILES TO UPLOAD</button>
         </div>
 
         <div style="display:flex; gap:12px; flex-wrap:wrap; align-items:center; margin-top:12px;">
@@ -1362,27 +1419,23 @@
 
         ${(() => {
           const aiCfg = AI.loadAiConfig();
-          const hasGemini = aiCfg.provider === 'gemini' && Boolean(aiCfg.apiKey);
           const hasAnyAi = aiCfg.provider !== 'none';
           const hasRawFiles = state.importFiles.some(f => f.rawText && f.rawText.trim().length > 20);
           return `
-            <div style="margin-top:14px; padding:12px 14px; border:1px solid var(--line-subtle); border-radius:var(--radius-xs); background:var(--panel-inset); display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+            <div style="margin-top:14px; padding:14px 16px; border:2px solid var(--border-soft); border-radius:var(--radius-input); background:var(--surface-subtle); display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
               <div>
-                <div class="hud-tag">${hasGemini ? 'GEMINI CONNECTED · 2.5 FLASH' : hasAnyAi ? `AI CONNECTED · ${E.escapeHtml(aiCfg.provider.toUpperCase())}` : 'GEMINI AI IMPORT & NOTES-TO-QUIZ'}</div>
-                <div style="font-size:0.82rem; color:var(--text-sub); margin-top:2px;">
-                  ${hasAnyAi ? 'Use Gemini to catch MCQs missed across page breaks or generate questions from lecture-note PDFs.' : 'Connect your free Google Gemini API key (stored in browser only) to extract missed MCQs or turn notes into quizzes.'}
+                <div class="aaa-kicker">${hasAnyAi ? `AI CONNECTED · ${E.escapeHtml(aiCfg.provider.toUpperCase())}` : 'ZERO-KEY SMART GENERATOR'}</div>
+                <div style="font-size:0.84rem; color:var(--text-sub); margin-top:4px;">
+                  ${hasRawFiles
+                    ? 'Want more questions from uploaded lecture-note PDFs? Generate MCQs right here—no API key required!'
+                    : 'Upload PDFs or lecture notes above to generate extra MCQs automatically (zero API keys needed).'}
                 </div>
               </div>
               <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
-                ${!hasAnyAi ? `
-                  <input id="impGeminiKeyInput" type="password" class="arcade-input" style="width:210px; padding:7px 10px;" placeholder="Paste Gemini API Key...">
-                  <button type="button" class="btn-tier-1 btn-tier-sm" onclick="connectGeminiQuick('impGeminiKeyInput')">CONNECT GEMINI</button>
-                ` : `
-                  ${hasRawFiles ? `
-                    <button type="button" class="btn-tier-2 btn-tier-sm" onclick="runGeminiImportPass('extract')">GEMINI: EXTRACT MISSED MCQS</button>
-                    <button type="button" class="btn-tier-1 btn-tier-sm" onclick="runGeminiImportPass('generate')">GEMINI: GENERATE FROM NOTES</button>
-                  ` : `<span class="game-pill pill-neutral">UPLOAD FILES TO RUN GEMINI</span>`}
-                `}
+                ${hasRawFiles ? `
+                  <button type="button" class="btn-party btn-party-mint btn-tier-sm" onclick="runGeminiImportPass('generate')">⚡ Generate MCQs From Notes (No Key Needed)</button>
+                  ${hasAnyAi ? `<button type="button" class="btn-party btn-party-sky btn-tier-sm" onclick="runGeminiImportPass('extract')">AI: Extract Missed MCQs</button>` : ''}
+                ` : `<button type="button" class="btn-party btn-party-subtle btn-tier-sm" onclick="navigateTo('quizzes','manual')">✍️ Or Type Quiz Manually</button>`}
               </div>
             </div>`;
         })()}
@@ -1534,7 +1587,8 @@
   }
 
   async function runGeminiImportPass(mode = 'extract') {
-    if (!(await ensureExternalAiConsentIfNeeded())) return;
+    const cfg = AI.loadAiConfig();
+    if (cfg.provider !== 'none' && !(await ensureExternalAiConsentIfNeeded())) return;
     const filesWithText = state.importFiles.filter(f => f.rawText && f.rawText.trim().length > 20);
     if (!filesWithText.length) return showToast('Upload PDF/DOCX/text files first.');
     const defaultSubject = document.getElementById('impDefSubj')?.value.trim() || 'General';
@@ -1543,7 +1597,7 @@
     let added = 0;
 
     for (const f of filesWithText) {
-      showToast(`Running Gemini (${mode === 'extract' ? 'Extract MCQs' : 'Generate from Notes'}) on ${f.name}...`);
+      showToast(`${cfg.provider === 'none' ? 'Smart Note Synthesizer' : 'AI'} (${mode}) running on ${f.name}...`);
       try {
         const drafts = await AI.extractQuestionsWithGemini({
           rawText: f.rawText,
@@ -1560,12 +1614,12 @@
           added += drafts.length;
         }
       } catch (err) {
-        showAppPrompt({ title: 'Gemini Import Error', message: err?.message || `Failed on ${f.name}` });
+        showAppPrompt({ title: 'Generation Error', message: err?.message || `Failed on ${f.name}` });
         break;
       }
     }
     renderImporterView();
-    showToast(added ? `Gemini added ${added} new question(s) to Review Queue!` : 'No additional unique questions found.');
+    showToast(added ? `Generated ${added} new MCQ(s) into Review Queue!` : 'No additional unique questions found.');
   }
 
   async function handleTestGemini() {
@@ -1946,8 +2000,8 @@
           <textarea id="aiGenSource" class="arcade-textarea" rows="4" placeholder="Paste lecture notes, syllabus, or upload a file above...">${E.escapeHtml(state.aiSourceText)}</textarea>
 
           <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:14px; flex-wrap:wrap;">
-            ${cfg.provider === 'none' ? `<button type="button" class="btn-tier-2" onclick="setAiStudioTab('provider')">Connect Google Gemini</button>` : ''}
-            <button type="button" class="btn-mission" data-augmented-ui="tl-clip br-clip exe" onclick="handleGenerateQuestionsAI()">GENERATE DRAFTS → REVIEW QUEUE</button>
+            ${cfg.provider === 'none' ? `<span class="game-pill pill-practice">✓ Zero-Key Local Generator Ready</span>` : ''}
+            <button type="button" class="btn-party btn-party-coral" onclick="handleGenerateQuestionsAI()">⚡ Generate Drafts → Review Queue</button>
           </div>
         </div>
       ` : activeTab === 'fetch' ? `
@@ -2242,7 +2296,8 @@
   }
 
   async function handleGenerateQuestionsAI() {
-    if (!(await ensureExternalAiConsentIfNeeded())) return;
+    const cfg = AI.loadAiConfig();
+    if (cfg.provider !== 'none' && !(await ensureExternalAiConsentIfNeeded())) return;
     const topic = document.getElementById('aiGenTopic').value.trim();
     const subject = document.getElementById('aiGenSubj').value.trim() || 'General';
     const difficulty = document.getElementById('aiGenDiff').value;
@@ -2250,16 +2305,19 @@
     const sourceText = E.sanitizeInput(document.getElementById('aiGenSource').value, 9000);
     const allowedTypes = Array.from(document.querySelectorAll('.ai-type-chk:checked')).map(c => c.value);
     state.aiTopic = topic; state.aiSubject = subject; state.aiDraftsCount = count; state.aiSourceText = sourceText;
-    if (!topic && !sourceText) return showAppPrompt({ title: 'Input Needed', message: 'Provide a topic or source excerpt.' });
+    if (!topic && !sourceText) return showAppPrompt({ title: 'Input Needed', message: 'Upload a study file or paste lecture notes above so questions can be synthesized.' });
 
     try {
-      showToast('Generating AI question drafts...');
-      const drafts = await AI.generateQuestionsWithAI({ topic, subject, difficulty, count, sourceText, allowedTypes: allowedTypes.length ? allowedTypes : ['single_mcq', 'true_false'] });
+      showToast(cfg.provider === 'none' ? 'Synthesizing MCQs locally (no API key needed)...' : 'Generating AI question drafts...');
+      const drafts = await AI.generateQuestionsWithAI({ topic, subject, difficulty, count, sourceText, allowedTypes: allowedTypes.length ? allowedTypes : ['single_mcq'] });
+      if (!drafts.length) {
+        return showAppPrompt({ title: 'More Source Detail Needed', message: 'Paste structured study notes, definitions, or tables (or connect optional AI) to synthesize questions.' });
+      }
       state.reviewDrafts.unshift(...drafts);
       navigateTo('banks', 'import');
       showToast(`Generated ${drafts.length} drafts! Review and approve them below.`);
     } catch (err) {
-      showAppPrompt({ title: 'AI Generation Error', message: err?.message || 'Failed to generate.' });
+      showAppPrompt({ title: 'Generation Error', message: err?.message || 'Failed to generate.' });
     }
   }
 
@@ -2562,6 +2620,7 @@
     navigateTo,
     toggleReadableMode,
     toggleStudioTheme,
+    triggerAvatarJoyReaction,
     toggleSoundFx,
     getPlayerLevelInfo,
     applyAmbientAuraRgb,
