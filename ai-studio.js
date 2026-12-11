@@ -380,6 +380,79 @@
     return extractJsonPayload(content);
   }
 
+  async function testGeminiConnection(apiKey, model = 'gemini-2.5-flash') {
+    const cleanKey = String(apiKey || '').trim();
+    if (!cleanKey) return { ok: false, error: 'Enter your Gemini API key first.' };
+    try {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model || 'gemini-2.5-flash')}?key=${encodeURIComponent(cleanKey)}`;
+      const res = await fetch(url, { signal: AbortSignal.timeout(6000) });
+      if (!res.ok) {
+        const txt = await res.text().catch(() => '');
+        return { ok: false, error: `HTTP ${res.status}: ${txt.slice(0, 140)}` };
+      }
+      const json = await res.json().catch(() => ({}));
+      return { ok: true, model: json.name || model };
+    } catch (err) {
+      return { ok: false, error: err?.message || 'Could not reach Gemini API.' };
+    }
+  }
+
+  async function extractQuestionsWithGemini({ rawText, sourceFilename = 'Uploaded PDF', defaultSubject = 'General', defaultTopic = 'General', mode = 'extract', existingStems = [] }) {
+    const cfg = loadAiConfig();
+    if (!cfg || cfg.provider === 'none') {
+      throw new Error('Connect Google Gemini (or another AI provider) first.');
+    }
+    const text = String(rawText || '').trim();
+    if (!text) return [];
+
+    const chunkSize = 11000;
+    const chunks = [];
+    for (let i = 0; i < text.length && chunks.length < 4; i += chunkSize) {
+      chunks.push(text.slice(i, i + chunkSize));
+    }
+
+    const normSet = new Set((existingStems || []).map(s => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 72)).filter(Boolean));
+    const collected = [];
+
+    for (let cIdx = 0; cIdx < chunks.length; cIdx++) {
+      const chunk = chunks[cIdx];
+      const sys = mode === 'extract'
+        ? `You are an exact exam-paper extractor. Extract EVERY multiple-choice or short-answer question present in this document chunk, including questions split across page breaks. Preserve original question wording and answer options. Output ONLY valid JSON: { "questions": [ { "type": "single_mcq"|"true_false"|"short_answer", "stemMd": string, "options": [{"id":"a","textMd":"..."},{"id":"b","textMd":"..."},{"id":"c","textMd":"..."},{"id":"d","textMd":"..."}], "answerKey": { "type": "single_mcq", "correctOptionId": "a" }, "explanationMd": string, "difficulty": "easy"|"medium"|"hard", "topic": string } ] }. If no explicit questions exist in this chunk, return { "questions": [] }.`
+        : `You are an expert university professor. Generate 8-12 high-yield, unambiguous MCQs strictly grounded in these study notes/tables. Output ONLY valid JSON: { "questions": [ { "type": "single_mcq", "stemMd": string, "options": [{"id":"a","textMd":"..."},{"id":"b","textMd":"..."},{"id":"c","textMd":"..."},{"id":"d","textMd":"..."}], "answerKey": { "type": "single_mcq", "correctOptionId": "a" }, "explanationMd": string, "difficulty": "easy"|"medium"|"hard", "topic": string } ] }.`;
+
+      const usr = `Source file: "${sourceFilename}" (chunk ${cIdx + 1}/${chunks.length})\nSubject: ${defaultSubject || 'General'}\nTopic: ${defaultTopic || 'General'}\n\nTEXT:\n"""\n${chunk}\n"""`;
+      const parsed = await callAiProvider(sys, usr, cfg);
+      const items = Array.isArray(parsed) ? parsed : (parsed?.questions || []);
+      items.forEach((q, idx) => {
+        const stem = String(q.stemMd || '').trim();
+        if (stem.length < 4) return;
+        const norm = stem.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 72);
+        if (normSet.has(norm)) return;
+        normSet.add(norm);
+        collected.push({
+          tempId: `gem_${mode}_${Date.now()}_${cIdx}_${idx}`,
+          sourceFilename,
+          sourcePage: cIdx + 1,
+          type: q.type || 'single_mcq',
+          stemMd: stem,
+          options: Array.isArray(q.options) ? q.options.map((o, k) => ({ id: o.id || ['a', 'b', 'c', 'd'][k] || `o${k}`, textMd: String(o.textMd || o.text || '') })) : [],
+          answerKey: q.answerKey || null,
+          explanationMd: q.explanationMd || null,
+          difficulty: ['easy', 'medium', 'hard'].includes(q.difficulty) ? q.difficulty : 'medium',
+          subject: defaultSubject || 'General',
+          topic: q.topic || defaultTopic || 'General',
+          marks: 1,
+          negativeMarks: 0,
+          extractionMode: mode === 'extract' ? 'gemini_extract' : 'gemini_notes',
+          confidence: 0.92,
+          warnings: q.answerKey ? [] : ['missing_answer_key'],
+          status: 'pending'
+        });
+      });
+    }
+    return collected;
+  }
+
   async function generateQuestionsWithAI({ topic, sourceText, count = 5, difficulty = 'medium', subject = 'General', allowedTypes = ['single_mcq', 'true_false', 'short_answer'] }) {
     const sys = `You are a rigorous academic assessment author. Output ONLY valid JSON: { "questions": [ { "type": "single_mcq"|"multi_mcq"|"true_false"|"short_answer", "stemMd": string, "options": [{"id":"a","textMd":"..."}, ...], "answerKey": { "type": "...", "correctOptionId"?: "a", "correctOptionIds"?: ["a"], "correctBoolean"?: true, "acceptedAnswers"?: ["..."] }, "explanationMd": string, "difficulty": "easy"|"medium"|"hard", "topic": string, "marks": 1 } ] }. Use $...$ for math LaTeX when helpful. Every question must be factual and unambiguous.`;
     const usr = [
@@ -561,6 +634,8 @@
     getOllamaCorsInstructions,
     testOllamaConnection,
     testPlatformProxy,
+    testGeminiConnection,
+    extractQuestionsWithGemini,
     classifyQuestionsBatch,
     fetchQuestionsByRequirements,
     generateQuestionsWithAI,

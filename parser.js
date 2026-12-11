@@ -1394,7 +1394,7 @@
       if (mime === 'text/csv') {
         const drafts = parseCsvQuestions(text, { sourceFileId: fileId, sourceFilename: file.name, ...options });
         onProgress({ stage: 'Complete', progress: 100 });
-        return { detectedMime: mime, drafts, pagePreviews: [], pageCount: 1, warnings: [] };
+        return { detectedMime: mime, drafts, rawText: text, pagePreviews: [], pageCount: 1, warnings: [] };
       }
       if (mime === 'application/json') {
         const rawJson = JSON.parse(text);
@@ -1420,11 +1420,11 @@
           status: 'pending'
         })).filter(d => d.stemMd);
         onProgress({ stage: 'Complete', progress: 100 });
-        return { detectedMime: mime, drafts, pagePreviews: [], pageCount: 1, warnings: [] };
+        return { detectedMime: mime, drafts, rawText: text, pagePreviews: [], pageCount: 1, warnings: [] };
       }
       const res = parseExamDocument({ sourceFileId: fileId, sourceFilename: file.name, text, ...options });
       onProgress({ stage: 'Complete', progress: 100 });
-      return { detectedMime: mime, drafts: res.drafts, pagePreviews: [], pageCount: 1, warnings: res.warnings };
+      return { detectedMime: mime, drafts: res.drafts, rawText: text, pagePreviews: [], pageCount: 1, warnings: res.warnings };
     }
 
     // DOCX
@@ -1432,17 +1432,18 @@
       onProgress({ stage: 'Reading Word XML & formulas...', progress: 45 });
       const docXml = await readZipEntryText(buffer, 'word/document.xml');
       if (docXml) {
+        const docxExtracted = extractDocxXmlText(docXml);
         const res = parseExamDocument({ sourceFileId: fileId, sourceFilename: file.name, docxXml: docXml, ...options });
         if (res.drafts.length > 0) {
           onProgress({ stage: 'Complete', progress: 100 });
-          return { detectedMime: mime, drafts: res.drafts, pagePreviews: [], pageCount: 1, warnings: res.warnings };
+          return { detectedMime: mime, drafts: res.drafts, rawText: docxExtracted.text || '', pagePreviews: [], pageCount: 1, warnings: res.warnings };
         }
       }
       if (typeof mammoth !== 'undefined' && mammoth.extractRawText) {
         const mm = await mammoth.extractRawText({ arrayBuffer: buffer });
         const res = parseExamDocument({ sourceFileId: fileId, sourceFilename: file.name, text: mm.value || '', ...options });
         onProgress({ stage: 'Complete', progress: 100 });
-        return { detectedMime: mime, drafts: res.drafts, pagePreviews: [], pageCount: 1, warnings: res.warnings };
+        return { detectedMime: mime, drafts: res.drafts, rawText: mm.value || '', pagePreviews: [], pageCount: 1, warnings: res.warnings };
       }
       throw new Error('Could not extract questions from DOCX.');
     }
@@ -1480,6 +1481,7 @@
       return {
         detectedMime: mime,
         drafts: res.drafts,
+        rawText: text,
         pagePreviews: [{ page: 1, dataUrl: previewUrl }],
         pageCount: 1,
         warnings: res.warnings
@@ -1541,8 +1543,9 @@
       }
 
       const res = parseExamDocument({ sourceFileId: fileId, sourceFilename: file.name, pages: pagesOut, ...options });
+      const rawText = pagesOut.map(p => `[Page ${p.page}]\n${p.text || ''}`).join('\n\n');
       onProgress({ stage: 'Complete', progress: 100 });
-      return { detectedMime: mime, drafts: res.drafts, pagePreviews, pageCount: totalPages, warnings: res.warnings };
+      return { detectedMime: mime, drafts: res.drafts, rawText, pagePreviews, pageCount: totalPages, warnings: res.warnings };
     }
 
     throw new Error(`Unsupported MIME: ${mime}`);

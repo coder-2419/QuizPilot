@@ -8,6 +8,7 @@ const require = createRequire(import.meta.url);
 const E = require('../parser.js');
 const Av = require('../avatar.js');
 const Sfx = require('../soundEngine.js');
+const AI = require('../ai-studio.js');
 
 test('validateImportFile rejects legacy .doc OLE2 with actionable guidance', () => {
   const ole = new Uint8Array([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
@@ -293,4 +294,11 @@ test('arena-runner.js contains no duplicate Anti-Cheat blocks and renders Studio
   const src = fs.readFileSync(new URL('../arena-runner.js', import.meta.url), 'utf8');
   const matches = src.match(/LIVE ANTI-CHEAT &amp; INTEGRITY MONITOR/g) || [];
   assert.equal(matches.length, 1, 'Expected exactly one Anti-Cheat monitor block in renderLiveHostConsole');
+});
+
+test('QuizPilotAI exports Gemini test and extraction/notes-to-quiz helpers', async () => {
+  assert.equal(typeof AI.testGeminiConnection, 'function');
+  assert.equal(typeof AI.extractQuestionsWithGemini, 'function');
+  const emptyPing = await AI.testGeminiConnection('');
+  assert.equal(emptyPing.ok, false);
 });

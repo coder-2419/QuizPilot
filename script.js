@@ -1360,6 +1360,33 @@
           <input id="impDefTopic" class="arcade-input" style="width:225px; padding:7px 10px;" placeholder="Default Topic (optional)">
         </div>
 
+        ${(() => {
+          const aiCfg = AI.loadAiConfig();
+          const hasGemini = aiCfg.provider === 'gemini' && Boolean(aiCfg.apiKey);
+          const hasAnyAi = aiCfg.provider !== 'none';
+          const hasRawFiles = state.importFiles.some(f => f.rawText && f.rawText.trim().length > 20);
+          return `
+            <div style="margin-top:14px; padding:12px 14px; border:1px solid var(--line-subtle); border-radius:var(--radius-xs); background:var(--panel-inset); display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+              <div>
+                <div class="hud-tag">${hasGemini ? 'GEMINI CONNECTED · 2.5 FLASH' : hasAnyAi ? `AI CONNECTED · ${E.escapeHtml(aiCfg.provider.toUpperCase())}` : 'GEMINI AI IMPORT & NOTES-TO-QUIZ'}</div>
+                <div style="font-size:0.82rem; color:var(--text-sub); margin-top:2px;">
+                  ${hasAnyAi ? 'Use Gemini to catch MCQs missed across page breaks or generate questions from lecture-note PDFs.' : 'Connect your free Google Gemini API key (stored in browser only) to extract missed MCQs or turn notes into quizzes.'}
+                </div>
+              </div>
+              <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+                ${!hasAnyAi ? `
+                  <input id="impGeminiKeyInput" type="password" class="arcade-input" style="width:210px; padding:7px 10px;" placeholder="Paste Gemini API Key...">
+                  <button type="button" class="btn-tier-1 btn-tier-sm" onclick="connectGeminiQuick('impGeminiKeyInput')">CONNECT GEMINI</button>
+                ` : `
+                  ${hasRawFiles ? `
+                    <button type="button" class="btn-tier-2 btn-tier-sm" onclick="runGeminiImportPass('extract')">GEMINI: EXTRACT MISSED MCQS</button>
+                    <button type="button" class="btn-tier-1 btn-tier-sm" onclick="runGeminiImportPass('generate')">GEMINI: GENERATE FROM NOTES</button>
+                  ` : `<span class="game-pill pill-neutral">UPLOAD FILES TO RUN GEMINI</span>`}
+                `}
+              </div>
+            </div>`;
+        })()}
+
         ${state.importFiles.length ? `
           <div style="margin-top:16px; display:flex; flex-direction:column; gap:10px;">
             ${state.importFiles.map(f => `
@@ -1473,6 +1500,7 @@
         rec.progress = 100;
         rec.stage = `${res.pageCount} page(s) parsed`;
         rec.extractedCount = res.drafts.length;
+        rec.rawText = res.rawText || '';
         rec.pagePreviews = res.pagePreviews || [];
         state.reviewDrafts.push(...res.drafts);
       } catch (err) {
@@ -1486,6 +1514,66 @@
     if (state.reviewDrafts.length) {
       await autoSortDraftsDifficulty(true);
     }
+  }
+
+  function connectGeminiQuick(inputId) {
+    const key = E.sanitizeInput(document.getElementById(inputId)?.value || '', 300);
+    if (!key) return showToast('Paste your Google Gemini API key first.');
+    AI.saveAiConfig({
+      provider: 'gemini',
+      model: 'gemini-2.5-flash',
+      apiKey: key,
+      ollamaUrl: 'http://localhost:11434',
+      platformUrl: '',
+      rememberKey: true
+    });
+    AI.grantExternalConsent();
+    showToast('Google Gemini connected!');
+    if (state.banksSubTab === 'import') renderImporterView();
+    else renderAiStudioView();
+  }
+
+  async function runGeminiImportPass(mode = 'extract') {
+    if (!(await ensureExternalAiConsentIfNeeded())) return;
+    const filesWithText = state.importFiles.filter(f => f.rawText && f.rawText.trim().length > 20);
+    if (!filesWithText.length) return showToast('Upload PDF/DOCX/text files first.');
+    const defaultSubject = document.getElementById('impDefSubj')?.value.trim() || 'General';
+    const defaultTopic = document.getElementById('impDefTopic')?.value.trim() || 'General';
+    const existingStems = state.reviewDrafts.map(d => d.stemMd);
+    let added = 0;
+
+    for (const f of filesWithText) {
+      showToast(`Running Gemini (${mode === 'extract' ? 'Extract MCQs' : 'Generate from Notes'}) on ${f.name}...`);
+      try {
+        const drafts = await AI.extractQuestionsWithGemini({
+          rawText: f.rawText,
+          sourceFilename: f.name,
+          defaultSubject,
+          defaultTopic,
+          mode,
+          existingStems
+        });
+        if (drafts.length) {
+          state.reviewDrafts.push(...drafts);
+          drafts.forEach(d => existingStems.push(d.stemMd));
+          f.extractedCount = (f.extractedCount || 0) + drafts.length;
+          added += drafts.length;
+        }
+      } catch (err) {
+        showAppPrompt({ title: 'Gemini Import Error', message: err?.message || `Failed on ${f.name}` });
+        break;
+      }
+    }
+    renderImporterView();
+    showToast(added ? `Gemini added ${added} new question(s) to Review Queue!` : 'No additional unique questions found.');
+  }
+
+  async function handleTestGemini() {
+    const key = document.getElementById('aiCredInput')?.value.trim() || '';
+    const model = document.getElementById('aiModelInput')?.value.trim() || 'gemini-2.5-flash';
+    const res = await AI.testGeminiConnection(key, model);
+    if (res.ok) showAppPrompt({ title: 'Gemini Connected!', message: `Verified Google Gemini model: ${res.model}` });
+    else showAppPrompt({ title: 'Gemini Test Failed', message: res.error });
   }
 
   async function autoSortDraftsDifficulty(silent = false) {
@@ -1858,8 +1946,8 @@
           <textarea id="aiGenSource" class="arcade-textarea" rows="4" placeholder="Paste lecture notes, syllabus, or upload a file above...">${E.escapeHtml(state.aiSourceText)}</textarea>
 
           <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:14px; flex-wrap:wrap;">
-            ${cfg.provider === 'none' ? `<button type="button" class="btn-aaa btn-aaa-ghost" onclick="setAiStudioTab('provider')">Connect AI Provider First</button>` : ''}
-            <button type="button" class="btn-aaa btn-aaa-gold" onclick="handleGenerateQuestionsAI()">Generate Drafts → Review Queue</button>
+            ${cfg.provider === 'none' ? `<button type="button" class="btn-tier-2" onclick="setAiStudioTab('provider')">Connect Google Gemini</button>` : ''}
+            <button type="button" class="btn-mission" data-augmented-ui="tl-clip br-clip exe" onclick="handleGenerateQuestionsAI()">GENERATE DRAFTS → REVIEW QUEUE</button>
           </div>
         </div>
       ` : activeTab === 'fetch' ? `
@@ -1945,9 +2033,9 @@
             <div>
               <label class="field-label">AI Provider</label>
               <select id="aiProvSelect" class="arcade-select" onchange="onAiProvChange()">
+                <option value="gemini" ${cfg.provider === 'gemini' ? 'selected' : ''}>Google Gemini (Recommended · BYOK)</option>
                 <option value="none" ${cfg.provider === 'none' ? 'selected' : ''}>Local Zero-Cost Engine (No Key)</option>
                 <option value="platform" ${cfg.provider === 'platform' ? 'selected' : ''}>QuizPilot Platform Proxy (Owner AI)</option>
-                <option value="gemini" ${cfg.provider === 'gemini' ? 'selected' : ''}>Google Gemini (BYOK)</option>
                 <option value="openai" ${cfg.provider === 'openai' ? 'selected' : ''}>OpenAI (BYOK)</option>
                 <option value="groq" ${cfg.provider === 'groq' ? 'selected' : ''}>Groq Free Tier (BYOK)</option>
                 <option value="openrouter" ${cfg.provider === 'openrouter' ? 'selected' : ''}>OpenRouter (BYOK)</option>
@@ -1967,9 +2055,10 @@
           <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
             <label style="font-size:0.84rem; display:inline-flex; align-items:center; gap:6px;"><input type="checkbox" id="aiRememberChk" ${cfg.rememberKey ? 'checked' : ''}> Remember key in localStorage (otherwise session-only)</label>
             <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <button id="aiTestGeminiBtn" class="btn-tier-2 btn-tier-sm" style="display:${cfg.provider === 'gemini' ? 'inline-flex' : 'none'};" onclick="handleTestGemini()">TEST GEMINI KEY</button>
               <button id="aiTestProxyBtn" class="btn-aaa btn-aaa-ghost btn-sm-aaa" style="display:${cfg.provider === 'platform' ? 'inline-flex' : 'none'};" onclick="handleTestPlatformProxy()">🔌 Test Proxy</button>
               <button id="aiTestOllamaBtn" class="btn-aaa btn-aaa-ghost btn-sm-aaa" style="display:${cfg.provider === 'ollama' ? 'inline-flex' : 'none'};" onclick="handleTestOllama()">🔌 Test Ollama</button>
-              <button class="btn-aaa btn-aaa-gold btn-sm-aaa" onclick="handleSaveAiConfig()">💾 Save Provider</button>
+              <button class="btn-aaa btn-aaa-gold btn-sm-aaa" onclick="handleSaveAiConfig()">SAVE PROVIDER</button>
               ${cfg.provider !== 'none' ? `<button class="btn-aaa btn-aaa-crimson btn-sm-aaa" onclick="AI.disconnectAiProvider(); renderAiStudioView(); showToast('AI disconnected.');">Disconnect</button>` : ''}
             </div>
           </div>
@@ -1991,13 +2080,15 @@
     const cred = document.getElementById('aiCredInput');
     const oBtn = document.getElementById('aiTestOllamaBtn');
     const pBtn = document.getElementById('aiTestProxyBtn');
+    const gBtn = document.getElementById('aiTestGeminiBtn');
     if (lbl) lbl.textContent = isPlatform ? 'Cloudflare Worker URL' : isOllama ? 'Ollama Base URL' : 'BYOK API Key';
     if (cred) {
       cred.type = (isOllama || isPlatform) ? 'text' : 'password';
-      cred.placeholder = isPlatform ? 'https://quizpilot-ai-proxy.<sub >.workers.dev' : isOllama ? 'http://localhost:11434' : 'Paste API key (stays in browser)';
+      cred.placeholder = isPlatform ? 'https://quizpilot-ai-proxy.example.workers.dev' : isOllama ? 'http://localhost:11434' : 'Paste API key (stays in browser)';
     }
     if (oBtn) oBtn.style.display = isOllama ? 'inline-flex' : 'none';
     if (pBtn) pBtn.style.display = isPlatform ? 'inline-flex' : 'none';
+    if (gBtn) gBtn.style.display = prov === 'gemini' ? 'inline-flex' : 'none';
   }
 
   function handleSaveAiConfig() {
@@ -2043,8 +2134,15 @@
       }
     }
     if (newDrafts.length) {
-      const classified = await AI.classifyQuestionsDifficulty(newDrafts);
-      state.reviewDrafts.unshift(...classified);
+      const { results } = await AI.classifyQuestionsBatch(newDrafts);
+      newDrafts.forEach((d, idx) => {
+        const hit = results[String(d.id || d.tempId || idx)];
+        if (hit) {
+          d.difficulty = hit.difficulty || d.difficulty;
+          if (hit.topic && (!d.topic || d.topic === 'General')) d.topic = hit.topic;
+        }
+      });
+      state.reviewDrafts.unshift(...newDrafts);
     }
     if (extractedChunks.length) {
       const merged = [state.aiSourceText, ...extractedChunks].filter(Boolean).join('\n\n');
@@ -2527,6 +2625,9 @@
     handleSaveAiConfig,
     handleTestOllama,
     handleTestPlatformProxy,
+    handleTestGemini,
+    connectGeminiQuick,
+    runGeminiImportPass,
     handleSmartFetchQuestions,
     launchQuizBuilderWithFetched,
     applyAuditFixToQuestion,
