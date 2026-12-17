@@ -1,8 +1,10 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-type="software" data-radius="soft" data-buttons="solid" data-motion>
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="page-type" content="software">
+  <meta name="site-kind" content="gaming">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -19,10 +21,10 @@
   <meta property="og:description" content="Create, customize avatars, launch squad lobbies, and compete in real-time multiplayer quizzes.">
   <meta property="og:image" content="https://github.com/coder-2419.png">
 
-  <!-- Party-Game Typography: Fredoka + Plus Jakarta Sans + JetBrains Mono + Lexend -->
+  <!-- Dealt Typography (tasteskill): Funnel Display + Funnel Sans + DM Mono + Lexend -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@600;700&family=JetBrains+Mono:wght@500;700&family=Lexend:wght@400;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Funnel+Display:wght@400;500;600;700&family=Funnel+Sans:wght@400;500;600;700&family=Lexend:wght@400;600&display=swap" rel="stylesheet">
 
   <!-- Canvas Confetti: Lightweight particle bursts for streaks & podium -->
   <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.3/dist/confetti.browser.min.js" defer crossorigin="anonymous"></script>
@@ -42,11 +44,11 @@
   <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore-compat.js"></script>
 
-  <link rel="stylesheet" href="theme.css?v=12">
-  <link rel="stylesheet" href="styles.css?v=12">
+  <link rel="stylesheet" href="theme.css?v=15">
+  <link rel="stylesheet" href="styles.css?v=15">
   <link rel="manifest" href="manifest.json">
   <link rel="icon" type="image/svg+xml" href="icon.svg">
-  <meta name="theme-color" content="#3B82F6">
+  <meta name="theme-color" content="#c9a45a">
   <script>
     (function(){
       try {
@@ -59,6 +61,7 @@
   </script>
 </head>
 <body>
+  <a href="#mainAppContainer" class="skip-link">Skip to content</a>
 
   <!-- Joyful Boot / Loading Page -->
   <div id="aaaBootLoader" class="aaa-boot-loader" role="status" aria-live="polite" aria-label="Loading QuizPilot">
@@ -103,7 +106,7 @@
   <header class="game-header">
     <div class="game-header-inner">
       <div class="brand-cluster">
-        <button class="icon-circle-btn mobile-menu-trigger" id="menuToggleBtn" onclick="toggleMenu()" aria-label="Open Command Drawer">
+        <button class="icon-circle-btn mobile-menu-trigger" id="menuToggleBtn" onclick="toggleMenu()" aria-label="Open Command Drawer" aria-expanded="false">
           <span>☰</span>
         </button>
         <div class="brand-logo" onclick="switchTab('studio')" role="button" tabindex="0">
@@ -225,7 +228,7 @@
   </div>
 
   <!-- Main Workspace Container -->
-  <main class="main-content" id="mainAppContainer">
+  <main class="main-content" id="mainAppContainer" data-enter>
     <section id="studioSection" class="tab-panel" aria-label="Play Command Lobby"></section>
     <section id="lockerSection" class="tab-panel" style="display:none;" aria-label="Avatar Locker Studio"></section>
     <section id="leaderboardSection" class="tab-panel" style="display:none;" aria-label="Global Leaderboard"></section>
@@ -266,12 +269,12 @@
     </button>
   </nav>
 
-  <script src="soundEngine.js?v=12"></script>
-  <script src="avatarEngine.js?v=12"></script>
-  <script src="parser.js?v=12"></script>
-  <script src="ai-studio.js?v=12"></script>
-  <script src="firebase-sync.js?v=12"></script>
-  <script src="script.js?v=12"></script>
-  <script src="arena-runner.js?v=12"></script>
+  <script src="soundEngine.js?v=15"></script>
+  <script src="avatarEngine.js?v=15"></script>
+  <script src="parser.js?v=15"></script>
+  <script src="ai-studio.js?v=15"></script>
+  <script src="firebase-sync.js?v=15"></script>
+  <script src="script.js?v=15"></script>
+  <script src="arena-runner.js?v=15"></script>
 </body>
 </html>

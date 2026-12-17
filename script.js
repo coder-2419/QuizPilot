@@ -251,6 +251,8 @@
     const open = typeof forceState === 'boolean' ? forceState : !sb.classList.contains('open');
     sb.classList.toggle('open', open);
     ov.classList.toggle('active', open);
+    const btn = document.getElementById('menuToggleBtn');
+    if (btn) btn.setAttribute('aria-expanded', open ? 'true' : 'false');
   }
 
   const TAB_ORDER = { studio: 0, locker: 1, leaderboard: 2, banks: 3, quizzes: 3, settings: 3 };
@@ -1048,7 +1050,7 @@
                     <button type="button" class="tb-quiz-row ${selectedQuiz && selectedQuiz.id === q.id ? 'active' : ''}" onclick="selectHubQuiz('${E.escapeAttr(q.id)}')">
                       <div>
                         <div class="tb-quiz-row-title">${E.escapeHtml(q.title)}</div>
-                        <div class="tb-quiz-row-meta">${q.questionCount} QS · ${q.durationMinutes} MIN · ${(q.mode || 'live').toUpperCase()}</div>
+                        <div class="tb-quiz-row-meta">${q.questionCount} QS · ${Number(q.durationMinutes) === 0 ? 'UNLIMITED' : `${q.durationMinutes} MIN`} · ${(q.mode || 'live').toUpperCase()}</div>
                       </div>
                       <span class="game-pill pill-neutral">${E.escapeHtml(q.joinCode)}</span>
                     </button>
@@ -1118,7 +1120,7 @@
         </div>
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; padding-top:10px; border-top:1px solid var(--border-color);">
           <div style="font-size:0.78rem; color:var(--text-sub); font-weight:700;">
-            ${q.questionCount} Qs · ${q.durationMinutes} min · Pass ${q.passingPercent}%
+            ${q.questionCount} Qs · ${Number(q.durationMinutes) === 0 ? 'Unlimited' : `${q.durationMinutes} min`} · Pass ${q.passingPercent}%
           </div>
           <div style="display:flex; gap:6px; flex-wrap:wrap;">
             <button type="button" class="btn-arcade btn-arcade-emerald btn-sm-arcade" onclick="startLocalOrRemoteQuiz('${E.escapeAttr(q.id)}', '${q.mode === 'exam' ? 'exam' : 'practice'}')">▶ Play</button>

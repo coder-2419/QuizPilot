@@ -102,7 +102,13 @@
     const modeEl = document.getElementById('mqQuizMode');
     if (modeEl) D.mode = modeEl.value;
     const durEl = document.getElementById('mqQuizDur');
-    if (durEl) D.durationMinutes = Math.max(1, Number(durEl.value) || 15);
+    const unlimEl = document.getElementById('mqQuizUnlimited');
+    if (unlimEl && unlimEl.checked) {
+      D.durationMinutes = 0;
+    } else if (durEl) {
+      const val = Number(durEl.value);
+      D.durationMinutes = Number.isFinite(val) ? Math.max(0, val) : 15;
+    }
     const passEl = document.getElementById('mqQuizPass');
     if (passEl) D.passingPercent = Math.min(100, Math.max(0, Number(passEl.value) || 50));
     const negEl = document.getElementById('mqQuizNeg');
@@ -187,16 +193,8 @@
     renderManualQuizCreatorView();
   }
 
-  async function autoFillManualFromBanks() {
+  async function loadAllBankMcqCandidates() {
     const banks = S.workspace.banks || [];
-    if (!banks.length) return root.showToast('Import or create a Question Bank first to auto-fill.');
-    const easyCount = Math.max(0, parseInt(document.getElementById('mqAutoEasy')?.value, 10) || 0);
-    const mediumCount = Math.max(0, parseInt(document.getElementById('mqAutoMed')?.value, 10) || 0);
-    const hardCount = Math.max(0, parseInt(document.getElementById('mqAutoHard')?.value, 10) || 0);
-    if (easyCount + mediumCount + hardCount <= 0) {
-      return root.showToast('Set at least 1 Easy, Medium, or Hard question count.');
-    }
-
     for (const b of banks) {
       if (!S.workspace.questionsByBank[b.id]) {
         S.workspace.questionsByBank[b.id] = await FB.loadBankQuestions(b.id, S.user?.uid);
@@ -213,13 +211,11 @@
         }
       });
     });
-    if (!candidates.length) return root.showToast('No MCQ / True-False questions found in your banks.');
+    return candidates;
+  }
 
-    const res = E.fetchQuestionsByRequirementsLocal({ candidates, easyCount, mediumCount, hardCount });
-    if (!res.selected.length) return root.showToast('No matching questions found for those difficulty counts.');
-
-    const D = syncManualDraftFromDom();
-    const mapped = res.selected.map(q => {
+  function mapBankQuestionsToManualDraft(selected) {
+    return selected.map(q => {
       if (q.type === 'true_false') {
         const isTrue = q.answerKey?.correctBoolean !== false;
         return {
@@ -252,12 +248,45 @@
         marks: Number(q.marks) || 1
       };
     });
+  }
 
+  async function autoFillManualFromBanks() {
+    const banks = S.workspace.banks || [];
+    if (!banks.length) return root.showToast('Import or create a Question Bank first to auto-fill.');
+    const easyCount = Math.max(0, parseInt(document.getElementById('mqAutoEasy')?.value, 10) || 0);
+    const mediumCount = Math.max(0, parseInt(document.getElementById('mqAutoMed')?.value, 10) || 0);
+    const hardCount = Math.max(0, parseInt(document.getElementById('mqAutoHard')?.value, 10) || 0);
+    if (easyCount + mediumCount + hardCount <= 0) {
+      return root.showToast('Set at least 1 Easy, Medium, or Hard question count.');
+    }
+
+    const candidates = await loadAllBankMcqCandidates();
+    if (!candidates.length) return root.showToast('No MCQ / True-False questions found in your banks.');
+
+    const res = E.fetchQuestionsByRequirementsLocal({ candidates, easyCount, mediumCount, hardCount });
+    if (!res.selected.length) return root.showToast('No matching questions found for those difficulty counts.');
+
+    const D = syncManualDraftFromDom();
+    const mapped = mapBankQuestionsToManualDraft(res.selected);
     const hasTyped = D.questions.some(q => (q.stemMd || '').trim().length > 0);
     D.questions = hasTyped ? [...D.questions, ...mapped] : mapped;
     if (Sfx) Sfx.click();
     renderManualQuizCreatorView();
     root.showToast(`Auto-selected ${mapped.length} questions!${res.gapReport ? ` (${res.gapReport})` : ''}`);
+  }
+
+  async function selectAllFromBanksToManual() {
+    const banks = S.workspace.banks || [];
+    if (!banks.length) return root.showToast('Import or create a Question Bank first.');
+    const candidates = await loadAllBankMcqCandidates();
+    if (!candidates.length) return root.showToast('No MCQ / True-False questions found in your banks.');
+    const D = syncManualDraftFromDom();
+    const mapped = mapBankQuestionsToManualDraft(candidates);
+    const hasTyped = D.questions.some(q => (q.stemMd || '').trim().length > 0);
+    D.questions = hasTyped ? [...D.questions, ...mapped] : mapped;
+    if (Sfx) Sfx.click();
+    renderManualQuizCreatorView();
+    root.showToast(`Added all ${mapped.length} questions from your question banks!`);
   }
 
   function renderManualQuizCreatorView() {
@@ -303,8 +332,13 @@
         </div>
         <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:12px; margin-bottom:12px;">
           <div>
-            <label class="field-label" for="mqQuizDur">Exam Minutes</label>
-            <input id="mqQuizDur" type="number" min="1" class="arcade-input" value="${D.durationMinutes}">
+            <label class="field-label" for="mqQuizDur">Exam Minutes (0 = Unlimited)</label>
+            <div style="display:flex; gap:10px; align-items:center;">
+              <input id="mqQuizDur" type="number" min="0" class="arcade-input" value="${D.durationMinutes}" ${Number(D.durationMinutes) === 0 ? 'disabled' : ''}>
+              <label style="display:inline-flex; align-items:center; gap:6px; font-size:0.84rem; white-space:nowrap; cursor:pointer;">
+                <input type="checkbox" id="mqQuizUnlimited" ${Number(D.durationMinutes) === 0 ? 'checked' : ''} onchange="toggleUnlimitedDurationInput('mqQuizUnlimited', 'mqQuizDur')"> Unlimited
+              </label>
+            </div>
           </div>
           <div>
             <label class="field-label" for="mqQuizPass">Pass %</label>
@@ -332,6 +366,7 @@
                 <input id="mqAutoHard" type="number" min="0" class="arcade-input" style="width:84px; padding:7px 10px;" value="2">
               </div>
               <button type="button" class="btn-party btn-party-gold btn-tier-sm" onclick="autoFillManualFromBanks()">⚡ Auto-Select From Banks</button>
+              <button type="button" class="btn-party btn-party-sky btn-tier-sm" onclick="selectAllFromBanksToManual()">📚 Select All From Banks</button>
             </div>
             <span style="font-size:0.78rem; color:var(--text-secondary);">Automatically picks questions matching your Easy / Medium / Hard mix.</span>
           </div>` : ''}
@@ -491,7 +526,7 @@
       subject: D.subject || 'General',
       mode: D.mode || 'live',
       status: 'published',
-      durationMinutes: Number(D.durationMinutes) || 15,
+      durationMinutes: Number(D.durationMinutes) === 0 ? 0 : (Number(D.durationMinutes) || 15),
       questionDurationSec: Number(D.questionDurationSec) || 25,
       passingPercent: Number(D.passingPercent) || 50,
       shuffleQuestions: false,
@@ -537,7 +572,7 @@
                 <span class="game-pill pill-neutral">PIN: ${E.escapeHtml(q.joinCode)}</span>
               </div>
               <h3 style="font-size:1.15rem; margin-bottom:4px;">${E.escapeHtml(q.title)}</h3>
-              <p style="font-size:0.84rem; color:var(--text-sub);">${q.questionCount} Qs · ${q.totalMarks} marks · ${q.durationMinutes} min · Neg: ${q.negativeMarking?'Yes':'No'}</p>
+              <p style="font-size:0.84rem; color:var(--text-sub);">${q.questionCount} Qs · ${q.totalMarks} marks · ${Number(q.durationMinutes) === 0 ? 'Unlimited' : `${q.durationMinutes} min`} · Neg: ${q.negativeMarking?'Yes':'No'}</p>
             </div>
             <div style="display:flex; gap:6px; flex-wrap:wrap; padding-top:10px; border-top:1px solid var(--border-color);">
               <button class="btn-arcade btn-arcade-emerald btn-sm-arcade" onclick="startLocalOrRemoteQuiz('${E.escapeAttr(q.id)}','practice')">▶ Practice</button>
@@ -607,8 +642,16 @@
           </div>
         </div>
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:10px;">
-          <div><label class="field-label">Exam Mins</label><input id="qbDur" type="number" class="arcade-input" value="15" min="1"></div>
-          <div><label class="field-label">Pass %</label><input id="qbPass" type="number" class="arcade-input" value="50" min="0" max="100"></div>
+          <div>
+            <label class="field-label" for="qbDur">Exam Mins (0 = Unlimited)</label>
+            <div style="display:flex; gap:8px; align-items:center;">
+              <input id="qbDur" type="number" class="arcade-input" value="15" min="0">
+              <label style="display:inline-flex; align-items:center; gap:5px; font-size:0.82rem; white-space:nowrap; cursor:pointer;">
+                <input type="checkbox" id="qbUnlimited" onchange="toggleUnlimitedDurationInput('qbUnlimited', 'qbDur')"> Unlimited
+              </label>
+            </div>
+          </div>
+          <div><label class="field-label" for="qbPass">Pass %</label><input id="qbPass" type="number" class="arcade-input" value="50" min="0" max="100"></div>
         </div>
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:10px;">
           <div><label class="field-label">Start Window (Optional)</label><input id="qbStartAt" type="datetime-local" class="arcade-input"></div>
@@ -661,9 +704,13 @@
           <div id="qbAutoStatus" style="font-size:0.78rem; color:var(--text-secondary); margin-top:6px;">Set Easy / Medium / Hard counts and click Auto-Select, or tick questions manually below.</div>
         </div>
 
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
           <label class="field-label" style="margin:0;">Select Questions (${allQuestions.length} available)</label>
-          <span id="qbSelectedCount" class="game-pill pill-exam">${Math.min(8, allQuestions.length)} selected</span>
+          <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+            <button type="button" class="btn-tier-3" style="min-height:32px; padding:4px 10px; font-size:0.78rem;" onclick="selectAllBuilderQuestions(true)">Select All (${allQuestions.length})</button>
+            <button type="button" class="btn-tier-3" style="min-height:32px; padding:4px 10px; font-size:0.78rem;" onclick="selectAllBuilderQuestions(false)">Clear</button>
+            <span id="qbSelectedCount" class="game-pill pill-exam">${Math.min(8, allQuestions.length)} selected</span>
+          </div>
         </div>
         <div style="display:flex; flex-direction:column; gap:6px; max-height:200px; overflow-y:auto; padding:8px; border-radius:12px; background:var(--bg-inset); border:1px solid var(--border-color); margin-bottom:14px;">
           ${allQuestions.map((q, idx) => `
@@ -679,6 +726,34 @@
         <button class="btn-party btn-party-coral" style="width:100%;" onclick="commitSaveQuizFromModal()">🚀 Publish Quiz &amp; Generate PIN</button>
       </div>
     `);
+  }
+
+  function toggleUnlimitedDurationInput(chkId, inputId) {
+    const chk = document.getElementById(chkId);
+    const inp = document.getElementById(inputId);
+    if (!chk || !inp) return;
+    if (chk.checked) {
+      inp.dataset.prevDur = inp.value && Number(inp.value) > 0 ? inp.value : '15';
+      inp.value = '0';
+      inp.disabled = true;
+    } else {
+      inp.disabled = false;
+      inp.value = inp.dataset.prevDur || '15';
+    }
+  }
+
+  function selectAllBuilderQuestions(checked) {
+    const chks = Array.from(document.querySelectorAll('.qb-q-chk'));
+    if (!chks.length) return;
+    chks.forEach(chk => { chk.checked = Boolean(checked); });
+    updateQbSelectedCount();
+    const statusEl = document.getElementById('qbAutoStatus');
+    if (statusEl) {
+      statusEl.textContent = checked
+        ? `Selected all ${chks.length} questions from your question banks.`
+        : 'Cleared question selection.';
+    }
+    if (Sfx) Sfx.click();
   }
 
   function updateQbSelectedCount() {
@@ -747,7 +822,9 @@
       subject: document.getElementById('qbSubject').value.trim() || 'General',
       mode: document.getElementById('qbMode').value,
       status: 'published',
-      durationMinutes: Number(document.getElementById('qbDur').value) || 15,
+      durationMinutes: (document.getElementById('qbUnlimited')?.checked || Number(document.getElementById('qbDur').value) === 0)
+        ? 0
+        : (Number(document.getElementById('qbDur').value) || 15),
       questionDurationSec: 25,
       passingPercent: Number(document.getElementById('qbPass').value) || 50,
       startAt: document.getElementById('qbStartAt').value || null,
@@ -2175,7 +2252,8 @@
       tabSwitchCount: 0,
       suspiciousLog: [],
       startedAtMs: null,
-      remainingSec: (Number(quiz.durationMinutes) || 15) * 60,
+      unlimitedTime: Number(quiz.durationMinutes) === 0,
+      remainingSec: Number(quiz.durationMinutes) === 0 ? 0 : (Number(quiz.durationMinutes) || 15) * 60,
       practiceChecked: {},
       reviewKeys: null,
       gradedResult: null,
@@ -2244,7 +2322,7 @@
     runnerTimerHandle = setInterval(() => {
       const R = S.runner;
       if (!R || R.type !== 'exam' || R.phase !== 'active') return;
-      if (R.mode === 'exam') {
+      if (R.mode === 'exam' && !R.unlimitedTime && Number(R.quiz?.durationMinutes) !== 0) {
         R.remainingSec = Math.max(0, R.remainingSec - 1);
         const pill = document.getElementById('examTimerPill');
         if (pill) {
@@ -2413,7 +2491,7 @@
             <p style="color:var(--text-sub); margin-bottom:18px;">${E.escapeHtml(R.quiz.description || 'Answer all questions carefully. Progress autosaves locally.')}</p>
             <div class="hud-stats-grid" style="margin-bottom:20px;">
               <div class="hud-stat-card"><div><div class="game-stat-num">${R.questions.length}</div><div class="game-stat-label">Questions</div></div></div>
-              <div class="hud-stat-card"><div><div class="game-stat-num">${R.quiz.durationMinutes}m</div><div class="game-stat-label">Duration</div></div></div>
+              <div class="hud-stat-card"><div><div class="game-stat-num">${Number(R.quiz.durationMinutes) === 0 ? 'Unlimited' : `${R.quiz.durationMinutes}m`}</div><div class="game-stat-label">Duration</div></div></div>
               <div class="hud-stat-card"><div><div class="game-stat-num">${R.quiz.passingPercent}%</div><div class="game-stat-label">Pass Mark</div></div></div>
               <div class="hud-stat-card"><div><div class="game-stat-num">${R.quiz.negativeMarking ? 'ON' : 'OFF'}</div><div class="game-stat-label">Neg Marking</div></div></div>
             </div>
@@ -2501,7 +2579,7 @@
         <div style="display:flex; align-items:center; gap:8px;">
           ${!isFullscreenActive() ? `<button class="btn-aaa btn-aaa-gold btn-sm-aaa" onclick="enterTestFullscreen()">⛶ Fullscreen</button>` : ''}
           <button class="btn-arcade btn-arcade-surface btn-sm-arcade" onclick="S.runner.calcOpen=!S.runner.calcOpen; renderExamRunnerOverlay();">🧮 Calc</button>
-          <span id="examTimerPill" class="game-pill ${R.remainingSec<60?'pill-live':'pill-neutral'}" style="font-size:0.9rem;">⏱ ${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}</span>
+          <span id="examTimerPill" class="game-pill ${(R.unlimitedTime || Number(R.quiz?.durationMinutes) === 0) ? 'pill-practice' : (R.remainingSec<60?'pill-live':'pill-neutral')}" style="font-size:0.9rem;">${(R.unlimitedTime || Number(R.quiz?.durationMinutes) === 0) ? '∞ Unlimited' : `⏱ ${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`}</span>
           <button class="btn-arcade btn-arcade-emerald btn-sm-arcade" onclick="submitActiveExam(false)">✓ Submit</button>
         </div>
       </div>
@@ -2909,6 +2987,9 @@
     setManualCorrectOption,
     resetManualQuizDraft,
     autoFillManualFromBanks,
+    selectAllFromBanksToManual,
+    toggleUnlimitedDurationInput,
+    selectAllBuilderQuestions,
     commitManualQuizPage,
     sendLobbyEmote,
     openQuizBuilderModal,
