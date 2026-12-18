@@ -436,6 +436,7 @@
     const studioMob = document.getElementById('nav-quizzes');
     if (studioMob) studioMob.classList.toggle('active', tab === 'quizzes' || tab === 'banks');
     updateTopNavHighlight();
+    try { localStorage.setItem('quizpilot_last_view_v1', JSON.stringify({ tab: state.activeTab, banksSubTab: state.banksSubTab, quizzesSubTab: state.quizzesSubTab })); } catch {}
     renderCurrentView();
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
@@ -1837,25 +1838,48 @@
       renderImporterView();
 
       try {
+        let lastRenderProgress = -10;
+        let lastRenderAt = 0;
         const res = await E.extractFileInBrowser(file, { fileId, ocrEnabled, defaultSubject, defaultTopic }, p => {
-          rec.progress = p.progress;
-          rec.stage = p.stage;
-          renderImporterView();
+          rec.progress = Math.min(75, Math.round((p.progress || 0) * 0.75));
+          rec.stage = p.stage === 'Complete' ? 'Parsed document · Checking answers...' : p.stage;
+          const now = Date.now();
+          if (p.progress >= 100 || p.progress - lastRenderProgress >= 8 || now - lastRenderAt >= 150) {
+            lastRenderProgress = p.progress;
+            lastRenderAt = now;
+            renderImporterView();
+          }
         });
-        const autoRes = typeof AI.autoAnswerMissingMcqKeysLocal === 'function'
-          ? AI.autoAnswerMissingMcqKeysLocal(res.drafts, res.rawText || '')
-          : { answeredCount: 0 };
-        totalAutoAnswered += autoRes.answeredCount || 0;
+        const hasMissingMcqKeys = () => res.drafts.some(
+          d => d && Array.isArray(d.options) && d.options.length >= 2 && !d.answerKey
+        );
+        if (hasMissingMcqKeys() && typeof AI.autoAnswerMissingMcqKeysLocal === 'function') {
+          const autoRes = AI.autoAnswerMissingMcqKeysLocal(res.drafts, res.rawText || '');
+          totalAutoAnswered += autoRes.answeredCount || 0;
+        }
         let aiSolved = 0;
-        if (typeof AI.autoAnswerMissingMcqKeysWithAI === 'function' && AI.loadAiConfig().provider !== 'none') {
-          const aiRes = await AI.autoAnswerMissingMcqKeysWithAI(res.drafts, res.rawText || '');
+        const needsAiOrWeb = () => res.drafts.some(
+          d => d && Array.isArray(d.options) && d.options.length >= 2 && (!d.answerKey || (d.autoAnswered && d.autoAnswerConfidence === 'low'))
+        );
+        if (needsAiOrWeb() && typeof AI.autoAnswerMissingMcqKeysWithAI === 'function' && AI.loadAiConfig().provider !== 'none') {
+          rec.stage = `AI solving answers (${res.drafts.length} Qs)...`;
+          rec.progress = 78;
+          renderImporterView();
+          const aiRes = await AI.autoAnswerMissingMcqKeysWithAI(res.drafts, res.rawText || '', p => {
+            rec.stage = `AI solving answers (${p.processed}/${p.total})...`;
+            rec.progress = 78 + Math.round((p.processed / Math.max(1, p.total)) * 18);
+            renderImporterView();
+          });
           aiSolved = aiRes?.answeredCount || 0;
           if (aiSolved === 0 && aiRes?.error) {
             console.warn('Edge AI auto-answer fallback:', aiRes.error);
             showToast(`AI Proxy note: ${aiRes.error}`);
           }
         }
-        if (aiSolved === 0 && typeof AI.autoAnswerMissingMcqKeysWithWeb === 'function') {
+        if (aiSolved === 0 && needsAiOrWeb() && typeof AI.autoAnswerMissingMcqKeysWithWeb === 'function') {
+          rec.stage = 'Checking Wikipedia for missing keys...';
+          rec.progress = 96;
+          renderImporterView();
           await AI.autoAnswerMissingMcqKeysWithWeb(res.drafts);
         }
         rec.status = 'done';
@@ -2223,55 +2247,124 @@
     showToast('Diagram cropped & attached!');
   }
 
+  function showSavingBufferPrompt(title = 'Saving Approved Questions to Cloud...', message = 'Uploading your reviewed questions and updating bank metadata. Please wait.') {
+    const ov = document.getElementById('appPromptOverlay');
+    if (!ov) return;
+    ov.innerHTML = `
+      <div class="app-prompt-card" role="status" aria-live="polite" style="text-align:center;">
+        <div class="qp-buffer-spinner" aria-hidden="true"></div>
+        <h3 style="font-size:1.25rem; margin-bottom:6px;">${E.escapeHtml(title)}</h3>
+        <p style="font-size:0.88rem; color:var(--text-secondary); line-height:1.45;">${E.escapeHtml(message)}</p>
+      </div>`;
+    ov.classList.add('active');
+    ov.setAttribute('aria-hidden', 'false');
+  }
+
+  function hideSavingBufferPrompt() {
+    const ov = document.getElementById('appPromptOverlay');
+    if (!ov) return;
+    ov.classList.remove('active');
+    ov.setAttribute('aria-hidden', 'true');
+  }
+
+  function showSavedToCloudConfirmation({ savedCount, targetBankNames = [] }) {
+    const uniqueBanks = [...new Set(targetBankNames.filter(Boolean))];
+    const bankListHtml = uniqueBanks.length
+      ? `<div style="margin:12px 0 18px; padding:10px 12px; border-radius:12px; background:var(--surface-soft, rgba(99,102,241,0.08)); border:1px solid var(--border-soft); text-align:left;">
+          <div style="font-size:0.75rem; font-weight:700; text-transform:uppercase; letter-spacing:0.04em; color:var(--text-sub); margin-bottom:6px;">Target Question Bank${uniqueBanks.length > 1 ? 's' : ''}</div>
+          <div style="display:flex; flex-wrap:wrap; gap:6px;">
+            ${uniqueBanks.map(name => `<span class="badge-pill" style="font-size:0.82rem; padding:4px 10px;">🏦 ${E.escapeHtml(name)}</span>`).join('')}
+          </div>
+        </div>`
+      : '';
+
+    openCustomModal(`
+      <div style="text-align:center;">
+        <div style="font-size:2.2rem; margin-bottom:8px;" aria-hidden="true">✅</div>
+        <h2 style="font-size:1.35rem; margin-bottom:6px;">Saved to Cloud!</h2>
+        <p style="font-size:0.92rem; color:var(--text-sub); line-height:1.5; margin-bottom:4px;">
+          Successfully saved <strong>${savedCount}</strong> approved question${savedCount === 1 ? '' : 's'} to Cloud Firestore.
+        </p>
+        ${bankListHtml}
+        <div style="display:flex; gap:10px; justify-content:center; flex-wrap:wrap; margin-top:6px;">
+          <button type="button" class="btn-tier-2" onclick="forceCloseModal()">Continue</button>
+          <button type="button" class="btn-arcade btn-arcade-indigo" onclick="forceCloseModal(); navigateTo('banks', 'repo');">View Question Bank</button>
+        </div>
+      </div>
+    `);
+  }
+
   async function commitApprovedDraftsToBanks() {
+    if (state._savingApprovedDrafts) return;
     const approved = state.reviewDrafts.filter(d => d.status === 'approved');
     if (!approved.length) return;
     const uid = state.user && !state.user.isAnonymous ? state.user.uid : 'local_creator';
 
-    if (state.orgMode === 'combined') {
-      const selId = document.getElementById('impTargetBank')?.value || '__new__';
-      let targetBank = state.workspace.banks.find(b => b.id === selId);
-      if (!targetBank) {
-        const title = document.getElementById('impNewBankTitle')?.value.trim() || `Imported Bank (${new Date().toLocaleDateString()})`;
-        targetBank = await FB.saveBankAndQuestions({ bank: { title, subject: approved[0].subject || 'General', questionCount: approved.length }, questions: approved, uid, ownerName: state.profile.displayName });
-        state.workspace.banks.unshift(targetBank);
-        state.workspace.questionsByBank[targetBank.id] = approved;
+    state._savingApprovedDrafts = true;
+    showSavingBufferPrompt(
+      `Saving ${approved.length} Approved Question${approved.length === 1 ? '' : 's'} to Cloud...`,
+      'Uploading your reviewed questions and updating bank metadata. Please wait.'
+    );
+
+    const targetBankNames = [];
+    try {
+      if (state.orgMode === 'combined') {
+        const selId = document.getElementById('impTargetBank')?.value || '__new__';
+        let targetBank = state.workspace.banks.find(b => b.id === selId);
+        if (!targetBank) {
+          const title = document.getElementById('impNewBankTitle')?.value.trim() || `Imported Bank (${new Date().toLocaleDateString()})`;
+          targetBank = await FB.saveBankAndQuestions({ bank: { title, subject: approved[0].subject || 'General', questionCount: approved.length }, questions: approved, uid, ownerName: state.profile.displayName });
+          state.workspace.banks.unshift(targetBank);
+          state.workspace.questionsByBank[targetBank.id] = approved;
+        } else {
+          const existing = state.workspace.questionsByBank[targetBank.id] || await FB.loadBankQuestions(targetBank.id, uid);
+          const merged = [...approved, ...existing];
+          targetBank.questionCount = merged.length;
+          await FB.saveBankAndQuestions({ bank: targetBank, questions: approved, uid, ownerName: state.profile.displayName });
+          state.workspace.questionsByBank[targetBank.id] = merged;
+        }
+        state.selectedBankId = targetBank.id;
+        targetBankNames.push(targetBank.title);
       } else {
-        const existing = state.workspace.questionsByBank[targetBank.id] || await FB.loadBankQuestions(targetBank.id, uid);
-        const merged = [...approved, ...existing];
-        targetBank.questionCount = merged.length;
-        await FB.saveBankAndQuestions({ bank: targetBank, questions: approved, uid, ownerName: state.profile.displayName });
-        state.workspace.questionsByBank[targetBank.id] = merged;
+        // Option 2: Separate bank per source filename
+        const byFile = new Map();
+        approved.forEach(d => {
+          const fname = d.sourceFilename || 'Imported File';
+          if (!byFile.has(fname)) byFile.set(fname, []);
+          byFile.get(fname).push(d);
+        });
+        for (const [fname, qs] of byFile.entries()) {
+          const cleanTitle = fname.replace(/\.[^.]+$/, '');
+          const newB = await FB.saveBankAndQuestions({ bank: { title: cleanTitle, subject: qs[0]?.subject || 'General', questionCount: qs.length }, questions: qs, uid, ownerName: state.profile.displayName });
+          state.workspace.banks.unshift(newB);
+          state.workspace.questionsByBank[newB.id] = qs;
+          state.selectedBankId = newB.id;
+          targetBankNames.push(newB.title);
+        }
       }
-      state.selectedBankId = targetBank.id;
-    } else {
-      // Option 2: Separate bank per source filename
-      const byFile = new Map();
-      approved.forEach(d => {
-        const fname = d.sourceFilename || 'Imported File';
-        if (!byFile.has(fname)) byFile.set(fname, []);
-        byFile.get(fname).push(d);
-      });
-      for (const [fname, qs] of byFile.entries()) {
-        const cleanTitle = fname.replace(/\.[^.]+$/, '');
-        const newB = await FB.saveBankAndQuestions({ bank: { title: cleanTitle, subject: qs[0]?.subject || 'General', questionCount: qs.length }, questions: qs, uid, ownerName: state.profile.displayName });
-        state.workspace.banks.unshift(newB);
-        state.workspace.questionsByBank[newB.id] = qs;
-        state.selectedBankId = newB.id;
-      }
+
+      await FB.logImportBatch({
+        title: `Import ${new Date().toLocaleDateString()}`,
+        mode: state.importMode,
+        organizationMode: state.orgMode,
+        files: state.importFiles.map(f => ({ filename: f.name, status: f.status, extractedCount: f.extractedCount, approvedCount: approved.filter(d => d.sourceFileId === f.fileId).length }))
+      }, uid);
+
+      state.reviewDrafts = state.reviewDrafts.filter(d => d.status !== 'approved');
+      if (!state.reviewDrafts.length) state.importFiles = [];
+      renderImporterView();
+      hideSavingBufferPrompt();
+      if (Sfx) Sfx.correct(2);
+      showSavedToCloudConfirmation({ savedCount: approved.length, targetBankNames });
+      showToast(`Saved ${approved.length} reviewed questions to Cloud Firestore!`);
+    } catch (err) {
+      hideSavingBufferPrompt();
+      console.error('commitApprovedDraftsToBanks error:', err);
+      showToast(`Failed to save questions: ${err?.message || 'Cloud save error'}`);
+    } finally {
+      state._savingApprovedDrafts = false;
+      hideSavingBufferPrompt();
     }
-
-    await FB.logImportBatch({
-      title: `Import ${new Date().toLocaleDateString()}`,
-      mode: state.importMode,
-      organizationMode: state.orgMode,
-      files: state.importFiles.map(f => ({ filename: f.name, status: f.status, extractedCount: f.extractedCount, approvedCount: approved.filter(d => d.sourceFileId === f.fileId).length }))
-    }, uid);
-
-    state.reviewDrafts = state.reviewDrafts.filter(d => d.status !== 'approved');
-    if (!state.reviewDrafts.length) state.importFiles = [];
-    navigateTo('banks', 'repo');
-    showToast(`Saved ${approved.length} reviewed questions to Cloud Firestore!`);
   }
 
   // ========================================================================
@@ -2938,9 +3031,15 @@
 
     const urlParams = new URLSearchParams(window.location.search);
     const initialJoinParam = urlParams.get('join');
+    const hostRoomParam = urlParams.get('hostRoom');
+    const hostQuizParam = urlParams.get('quizId');
     if (initialJoinParam) {
       state.entryGateStep = 'done';
       state.appRoleMode = 'player';
+    }
+    if (hostRoomParam) {
+      state.entryGateStep = 'done';
+      state.appRoleMode = 'creator';
     }
 
     const maybeOpenGate = () => {
@@ -3004,6 +3103,13 @@
           firstAuthResolved = true;
           dismissWithMinBeat();
           maybeOpenGate();
+          if (typeof root.restoreHostedRoomsOnBoot === 'function') {
+            await root.restoreHostedRoomsOnBoot();
+          }
+          if (hostRoomParam && !state._bootedHostRoom && typeof root.bootHostedSquadLobbyTab === 'function') {
+            state._bootedHostRoom = true;
+            root.bootHostedSquadLobbyTab(hostRoomParam, hostQuizParam);
+          }
         }
       });
     } else {
@@ -3013,6 +3119,13 @@
       renderCurrentView();
       dismissWithMinBeat();
       maybeOpenGate();
+      if (typeof root.restoreHostedRoomsOnBoot === 'function') {
+        await root.restoreHostedRoomsOnBoot();
+      }
+      if (hostRoomParam && !state._bootedHostRoom && typeof root.bootHostedSquadLobbyTab === 'function') {
+        state._bootedHostRoom = true;
+        root.bootHostedSquadLobbyTab(hostRoomParam, hostQuizParam);
+      }
     }
 
     // Support direct ?join=QP-4821 invite URLs

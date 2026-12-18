@@ -423,6 +423,22 @@
     return rows;
   }
 
+  function isOptionPairRow(row, gx) {
+    if (!row || !row.items || row.items.length < 2) return false;
+    const leftItems = row.items.filter(i => i.x + i.width / 2 <= gx);
+    const rightItems = row.items.filter(i => i.x + i.width / 2 > gx);
+    if (!leftItems.length || !rightItems.length) return false;
+    const leftText = leftItems.map(i => i.str).join(' ').trim();
+    const rightText = rightItems.map(i => i.str).join(' ').trim();
+    const optStartRe = /^(?:\(?([A-Ha-h])\)|([A-Ha-h])\.(?:\s|$)|([A-Ha-h])\s*[:\-]\s+)/;
+    const lm = leftText.match(optStartRe);
+    const rm = rightText.match(optStartRe);
+    if (!lm || !rm) return false;
+    const li = labelToOptionIndex(lm[1] || lm[2] || lm[3]);
+    const ri = labelToOptionIndex(rm[1] || rm[2] || rm[3]);
+    return li !== null && ri !== null && ri === li + 1;
+  }
+
   function detectTwoColumnGutter(rows, minX, maxX) {
     const span = maxX - minX;
     if (rows.length < 3 || span < 120) {
@@ -478,6 +494,9 @@
             crossing++;
             bodyCount++;
           }
+        } else if (isOptionPairRow(row, gx)) {
+          // Option grids (e.g. "A) ...   B) ...") on 1-column exams should not trigger 2-column splitting
+          continue;
         } else if (hasLeft && hasRight) {
           bodyCount++;
           const gap = rightMin - leftMax;
@@ -562,7 +581,7 @@
         crossingItem.width > span * 0.52 &&
         crossingItem.x < gx - 24 &&
         crossingItem.x + crossingItem.width > gx + 24;
-      if (isWide) {
+      if (isWide || isOptionPairRow(row, gx)) {
         flushBand();
         outLines.push(joinRowItems(row.items, medianH));
         continue;
@@ -796,38 +815,65 @@
     return roman[clean] ?? null;
   }
 
-  function splitInlineOptions(line, expectedStartIndex) {
-    const markerRegex = /(?:^|\s+)(?:\(([A-Ha-h]|[1-8])\)|([A-Ha-h])[.)]|([1-8])\))\s+/g;
+  function splitInlineOptionsWithMeta(line, expectedStartIndex = 0) {
+    const markerRegex = /(?:^|\s+)(?:\(([A-Ha-h]|[1-8])\)\s*|([A-Ha-h])\)\s*|([A-Ha-h])\.(?:\s+|$)|([1-8])\)\s*)/g;
     const hits = [];
     let m;
     while ((m = markerRegex.exec(line)) !== null) {
-      const label = (m[1] ?? m[2] ?? m[3] ?? '').trim();
+      const label = (m[1] ?? m[2] ?? m[3] ?? m[4] ?? '').trim();
       const idx = labelToOptionIndex(label);
       if (idx === null) continue;
+      const kind = /^[a-z]/i.test(label) ? 'alpha' : 'num';
       const offset = m[0].search(/\S/);
-      hits.push({ label, index: idx, markerStart: m.index + Math.max(0, offset), contentStart: m.index + m[0].length });
+      hits.push({ label, kind, index: idx, markerStart: m.index + Math.max(0, offset), contentStart: m.index + m[0].length });
     }
     if (!hits.length) return null;
     const startsAtBeginning = hits[0].markerStart === 0;
     if (!startsAtBeginning && hits.length < 2) return null;
 
-    const chain = [];
-    let cursor = startsAtBeginning ? expectedStartIndex : 0;
-    for (const h of hits) {
-      if (!chain.length) {
-        if (h.index === cursor || h.index === 0) { chain.push(h); cursor = h.index + 1; }
-      } else if (h.index === cursor) {
-        chain.push(h);
-        cursor++;
+    const targetStart = startsAtBeginning ? expectedStartIndex : 0;
+    let bestChain = [];
+    for (let s = 0; s < hits.length; s++) {
+      const first = hits[s];
+      if (first.index !== targetStart) continue;
+      if (startsAtBeginning && s > 0) continue;
+      const chain = [first];
+      let cursor = first.index + 1;
+      for (let j = s + 1; j < hits.length; j++) {
+        const h = hits[j];
+        if (h.kind === first.kind && h.index === cursor) {
+          chain.push(h);
+          cursor++;
+        }
+      }
+      if (chain.length > bestChain.length) {
+        bestChain = chain;
       }
     }
-    if (!chain.length || (!startsAtBeginning && chain.length < 2)) return null;
 
-    return chain.map((cur, i) => {
-      const next = chain[i + 1];
+    // Fallback for out-of-order 2-column option splits (e.g. A, C, B, D) when line starts with an option marker
+    if (!bestChain.length && startsAtBeginning && expectedStartIndex > 0 && hits[0].index >= 0 && hits[0].index <= 7) {
+      bestChain = [hits[0]];
+    }
+
+    if (!bestChain.length || (!startsAtBeginning && bestChain.length < 2)) return null;
+
+    const options = bestChain.map((cur, i) => {
+      const next = bestChain[i + 1];
       const text = line.slice(cur.contentStart, next ? next.markerStart : line.length).trim();
       return { label: cur.label, text };
-    }).filter(o => o.text.length > 0);
+    });
+    // Only require non-empty text when multiple options share one line, or when there is text
+    const nonEmpty = options.filter(o => o.text.length > 0);
+    if (bestChain.length > 1 && nonEmpty.length < 2) return null;
+    const finalOpts = startsAtBeginning && bestChain.length === 1 ? options : nonEmpty;
+    if (!finalOpts.length) return null;
+    return { options: finalOpts, firstMarkerStart: bestChain[0].markerStart };
+  }
+
+  function splitInlineOptions(line, expectedStartIndex) {
+    const res = splitInlineOptionsWithMeta(line, expectedStartIndex);
+    return res ? res.options : null;
   }
 
   function extractInlineMarks(text) {
@@ -850,12 +896,12 @@
   }
 
   function parseQuestionStart(line) {
-    const qPrefix = line.match(/^\s*(?:Question|Q\.?)\s*(\d{1,4})\s*[.):\-]\s*(.*)$/i);
+    const qPrefix = line.match(/^\s*(?:Question|Q\.?)\s*(\d{1,4})\s*(?:[.):\-]\s*|\s+)(.*)$/i);
     if (qPrefix) return { qNum: parseInt(qPrefix[1], 10), rest: (qPrefix[2] || '').trim(), style: 'q' };
-    const wrapped = line.match(/^\s*\((\d{1,4})\)\s+(.+)$/);
-    if (wrapped) return { qNum: parseInt(wrapped[1], 10), rest: wrapped[2].trim(), style: 'wrapped' };
-    const num = line.match(/^\s*(\d{1,4})([.)])\s+(.+)$/);
-    if (num) return { qNum: parseInt(num[1], 10), rest: num[3].trim(), style: num[2] === '.' ? 'dot' : 'paren' };
+    const wrapped = line.match(/^\s*\((\d{1,4})\)(?:\s+(.*)|([A-Za-z"'(\[].*))$/);
+    if (wrapped) return { qNum: parseInt(wrapped[1], 10), rest: (wrapped[2] ?? wrapped[3] ?? '').trim(), style: 'wrapped' };
+    const num = line.match(/^\s*(\d{1,4})([.)])(?:\s+(.*)|([A-Za-z"'(\[].*))$/);
+    if (num) return { qNum: parseInt(num[1], 10), rest: (num[3] ?? num[4] ?? '').trim(), style: num[2] === '.' ? 'dot' : 'paren' };
     return null;
   }
 
@@ -928,7 +974,12 @@
     }
 
     if (options.length > 0) {
-      const parts = clean.split(/[,&/]|\band\b/i).map(p => p.trim().replace(/^[(\[]+|[)\].]+$/g, '').toLowerCase()).filter(Boolean);
+      // Handle answers like "B) Paris", "(b) Paris", "Option B", or "b. Paris"
+      const leadOptM = clean.match(/^(?:option\s*)?\(?([A-Ha-h1-8])\)?[.):\-]?\s+(?=\S)/i);
+      const normalizedClean = leadOptM && optionLabelToId.has(leadOptM[1].toLowerCase())
+        ? leadOptM[1].toLowerCase()
+        : clean;
+      const parts = normalizedClean.split(/[,&/]|\band\b/i).map(p => p.trim().replace(/^[(\[]+|[)\].]+$/g, '').toLowerCase()).filter(Boolean);
       if (parts.length === 1 && /^[a-h]{2,}$/.test(parts[0])) {
         const ids = parts[0].split('').map(c => optionLabelToId.get(c)).filter(Boolean);
         if (ids.length === parts[0].length && ids.length >= 2) {
@@ -1062,6 +1113,9 @@
         if (activeGroup?.collecting && activeGroup.stimulusLines.length) activeGroup.collecting = false;
         continue;
       }
+      if (/^(?:page\s+\d+(?:\s*(?:of|\/)\s*\d+)?|[-–—]\s*\d+\s*[-–—])$/i.test(trimmed)) {
+        continue;
+      }
 
       const passageM = trimmed.match(/^(?:Directions\s*(?:\(Q\.?\s*(\d+)\s*[-–to]+\s*Q?\.?\s*(\d+)\))?|Passage\s*\d*|Comprehension\s*\d*|Read\s+the\s+following\s+passage[^:]*)\s*:\s*(.*)$/i);
       if (passageM && !parseQuestionStart(trimmed)) {
@@ -1084,20 +1138,34 @@
         current.options.length === qStart.qNum - 1 &&
         qStart.qNum <= 8 &&
         qStart.qNum !== current.questionNumber + 1;
+      const isStemSubItem =
+        qStart &&
+        current &&
+        current.options.length === 0 &&
+        !current.inlineAnswerRaw &&
+        qStart.style !== 'q' &&
+        current.questionNumber > 10 &&
+        qStart.qNum >= 1 &&
+        qStart.qNum <= 6 &&
+        (qStart.qNum === 1 || current.stemLines.some(l => /^\s*1[.)]\s/.test(l)));
 
-      if (qStart && !isNumberedOpt) {
+      if (qStart && !isNumberedOpt && !isStemSubItem) {
         flushBlock();
         if (activeGroup) {
           activeGroup.collecting = false;
           if (activeGroup.rangeEnd !== null && qStart.qNum > activeGroup.rangeEnd) activeGroup = null;
         }
-        const marksInfo = extractInlineMarks(qStart.rest);
         const warnings = new Set(entry.pageWarnings);
         if (entry.multiColumnUncertain) warnings.add('multi_column_uncertain');
+        const inlineOnStart = qStart.rest ? splitInlineOptionsWithMeta(qStart.rest, 0) : null;
+        const stemRaw = inlineOnStart
+          ? (inlineOnStart.firstMarkerStart > 0 ? qStart.rest.slice(0, inlineOnStart.firstMarkerStart).trim() : '')
+          : qStart.rest;
+        const marksInfo = extractInlineMarks(stemRaw);
         current = {
           questionNumber: qStart.qNum,
           stemLines: marksInfo.cleaned ? [marksInfo.cleaned] : [],
-          options: [],
+          options: inlineOnStart ? [...inlineOnStart.options] : [],
           inlineAnswerRaw: null,
           explanationLines: [],
           marks: marksInfo.marks,
@@ -1140,14 +1208,13 @@
       }
       if (inExplanation) { current.explanationLines.push(trimmed); continue; }
 
-      const inlineOpts = splitInlineOptions(trimmed, current.options.length);
-      if (inlineOpts && inlineOpts.length) {
-        const firstIdx = trimmed.search(/(?:^|\s+)(?:\(([A-Ha-h]|[1-8])\)|([A-Ha-h])[.)]|([1-8])\))\s+/);
-        if (firstIdx > 0 && current.options.length === 0) {
-          const tail = trimmed.slice(0, firstIdx).trim();
+      const inlineOptRes = splitInlineOptionsWithMeta(trimmed, current.options.length);
+      if (inlineOptRes && inlineOptRes.options.length) {
+        if (inlineOptRes.firstMarkerStart > 0 && current.options.length === 0) {
+          const tail = trimmed.slice(0, inlineOptRes.firstMarkerStart).trim();
           if (tail) current.stemLines.push(tail);
         }
-        current.options.push(...inlineOpts);
+        current.options.push(...inlineOptRes.options);
         continue;
       }
 
@@ -1162,6 +1229,28 @@
     }
     flushBlock();
 
+    // Repair isolated non-sequential question number typos (e.g. 46. between 245. and 247.)
+    for (let i = 1; i < blocks.length - 1; i++) {
+      const prevNum = blocks[i - 1].questionNumber;
+      const curNum = blocks[i].questionNumber;
+      const nextNum = blocks[i + 1].questionNumber;
+      if (nextNum === prevNum + 2 && curNum !== prevNum + 1) {
+        blocks[i].questionNumber = prevNum + 1;
+      }
+    }
+    if (blocks.length >= 3) {
+      const last = blocks[blocks.length - 1];
+      const prev = blocks[blocks.length - 2];
+      const prev2 = blocks[blocks.length - 3];
+      if (
+        prev.questionNumber === prev2.questionNumber + 1 &&
+        last.questionNumber < prev.questionNumber &&
+        String(prev.questionNumber + 1).endsWith(String(last.questionNumber))
+      ) {
+        last.questionNumber = prev.questionNumber + 1;
+      }
+    }
+
     const drafts = [];
     let missingAnswerKeyCount = 0;
     const alphabet = 'abcdefghijklmnopqrstuvwxyz';
@@ -1170,7 +1259,13 @@
       const rawStem = b.stemLines.join('\n').trim();
       if (!rawStem) return;
       const optMap = new Map();
-      const options = b.options.map((o, optIdx) => {
+      const orderedRawOpts = [...b.options].sort((x, y) => {
+        const ix = labelToOptionIndex(x.label);
+        const iy = labelToOptionIndex(y.label);
+        if (ix === null || iy === null) return 0;
+        return ix - iy;
+      });
+      const options = orderedRawOpts.map((o, optIdx) => {
         const id = alphabet[optIdx] || `opt_${optIdx + 1}`;
         optMap.set(o.label.toLowerCase(), id);
         optMap.set(id, id);
@@ -1243,7 +1338,7 @@
         const looksLikeNoteHeadings = finalOpts.length === 2 && (
           finalOpts.some(o => /^[A-Z][^:]{2,45}:/.test((o.textMd || '').trim())) || avgOptLen > 75
         );
-        if ((looksLikeNoteHeadings && !hasQuestionCue) || bulletLinesCount >= 3 || (!hasQuestionCue && cleanStem.length > 520)) {
+        if ((looksLikeNoteHeadings && !hasQuestionCue) || (finalOpts.length < 3 && (bulletLinesCount >= 3 || (!hasQuestionCue && cleanStem.length > 520)))) {
           return;
         }
       }
@@ -1539,44 +1634,65 @@
       const pagesOut = [];
       const pagePreviews = [];
 
-      for (let p = 1; p <= totalPages; p++) {
-        onProgress({ stage: `Extracting page ${p} / ${totalPages}`, progress: 20 + Math.round((p / totalPages) * 65) });
-        const pageObj = await pdfDoc.getPage(p);
-        const textContent = await pageObj.getTextContent();
-        const layoutItems = pdfJsItemsToLayoutItems(textContent.items || []);
-        const layout = reconstructPdfReadingOrder(layoutItems, { coordinateOrigin: 'pdf_bottom_up' });
+      const BATCH_SIZE = 5;
+      for (let batchStart = 1; batchStart <= totalPages; batchStart += BATCH_SIZE) {
+        const batchEnd = Math.min(totalPages, batchStart + BATCH_SIZE - 1);
+        const batchNums = [];
+        for (let p = batchStart; p <= batchEnd; p++) batchNums.push(p);
 
-        // Render page canvas (up to 15 pages stored for cropping)
-        let dataUrl = null;
-        if (typeof document !== 'undefined' && p <= 15) {
-          const vp = pageObj.getViewport({ scale: 1.5 });
-          const canvas = document.createElement('canvas');
-          canvas.width = vp.width;
-          canvas.height = vp.height;
-          await pageObj.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
-          dataUrl = canvas.toDataURL('image/jpeg', 0.82);
-          pagePreviews.push({ page: p, dataUrl });
+        const batchResults = await Promise.all(
+          batchNums.map(async p => {
+            const pageObj = await pdfDoc.getPage(p);
+            const textContent = await pageObj.getTextContent();
+            const layoutItems = pdfJsItemsToLayoutItems(textContent.items || []);
+            const layout = reconstructPdfReadingOrder(layoutItems, { coordinateOrigin: 'pdf_bottom_up' });
+            const hasNativeText = layout.text.replace(/\s+/g, '').length >= 30;
+
+            let finalPageText = layout.text;
+            let ocrConf = null;
+            const pWarn = layout.multiColumnUncertain ? ['multi_column_uncertain'] : [];
+            let preview = null;
+
+            const needCanvasForOcr = !hasNativeText && options.ocrEnabled !== false && typeof Tesseract !== 'undefined';
+            const needCanvasForPreview = options.renderPreviews === true && p <= 15;
+            if (typeof document !== 'undefined' && (needCanvasForOcr || needCanvasForPreview)) {
+              const vp = pageObj.getViewport({ scale: 1.5 });
+              const canvas = document.createElement('canvas');
+              canvas.width = vp.width;
+              canvas.height = vp.height;
+              await pageObj.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
+              const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+              if (needCanvasForPreview) preview = { page: p, dataUrl };
+              if (needCanvasForOcr) {
+                onProgress({ stage: `OCR scanning page ${p} / ${totalPages}...`, progress: 20 + Math.round((p / totalPages) * 65) });
+                const ocrRes = await Tesseract.recognize(dataUrl, options.ocrLanguage || 'eng');
+                finalPageText = ocrRes?.data?.text || finalPageText;
+                ocrConf = ocrRes?.data?.confidence ?? null;
+              }
+            }
+
+            if (typeof pageObj.cleanup === 'function') pageObj.cleanup();
+            return {
+              preview,
+              pageOut: {
+                page: p,
+                text: finalPageText,
+                multiColumnUncertain: layout.multiColumnUncertain,
+                ocrConfidence: ocrConf,
+                warnings: pWarn
+              }
+            };
+          })
+        );
+
+        for (const item of batchResults) {
+          if (item.preview) pagePreviews.push(item.preview);
+          pagesOut.push(item.pageOut);
         }
-
-        let finalPageText = layout.text;
-        let ocrConf = null;
-        const pWarn = layout.multiColumnUncertain ? ['multi_column_uncertain'] : [];
-
-        // If scanned PDF (very little selectable text), run Tesseract OCR if enabled
-        if (options.ocrEnabled !== false && finalPageText.replace(/\s+/g, '').length < 30 && dataUrl && typeof Tesseract !== 'undefined') {
-          onProgress({ stage: `OCR scanning page ${p} / ${totalPages}...`, progress: 20 + Math.round((p / totalPages) * 65) });
-          const ocrRes = await Tesseract.recognize(dataUrl, options.ocrLanguage || 'eng');
-          finalPageText = ocrRes?.data?.text || finalPageText;
-          ocrConf = ocrRes?.data?.confidence ?? null;
+        onProgress({ stage: `Extracting pages ${batchStart}-${batchEnd} / ${totalPages}`, progress: 20 + Math.round((batchEnd / totalPages) * 65) });
+        if (batchEnd < totalPages) {
+          await new Promise(resolve => setTimeout(resolve, 0));
         }
-
-        pagesOut.push({
-          page: p,
-          text: finalPageText,
-          multiColumnUncertain: layout.multiColumnUncertain,
-          ocrConfidence: ocrConf,
-          warnings: pWarn
-        });
       }
 
       const res = parseExamDocument({ sourceFileId: fileId, sourceFilename: file.name, pages: pagesOut, ...mergedOpts });

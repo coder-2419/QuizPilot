@@ -235,13 +235,19 @@ test('Full 7-script browser boot executes cleanly and initializes app shell with
     offsetLeft: 10
   });
   const timers = [];
+  const intervals = [];
   const trackTimeout = (fn, ms) => {
     const id = setTimeout(fn, ms);
     timers.push(id);
     return id;
   };
+  const trackInterval = (fn, ms) => {
+    const id = setInterval(fn, ms);
+    intervals.push(id);
+    return id;
+  };
   const sandbox = {
-    console, setTimeout: trackTimeout, clearTimeout, setInterval, clearInterval, URLSearchParams, Date, Math, JSON, Array, Object, String, Number, Boolean, Set, Map, Promise, RegExp, Error,
+    console, setTimeout: trackTimeout, clearTimeout, setInterval: trackInterval, clearInterval, URLSearchParams, Date, Math, JSON, Array, Object, String, Number, Boolean, Set, Map, Promise, RegExp, Error,
     window: null,
     document: {
       body: { classList: { toggle: noop, add: noop, remove: noop, contains: () => false }, appendChild: noop },
@@ -316,11 +322,13 @@ test('Full 7-script browser boot executes cleanly and initializes app shell with
         { type: 'single_mcq', difficulty: 'easy', stemMd: '2+2?', options: ['4', '5', '', ''], correctIndices: [0], explanationMd: '4', marks: 1 }
       ]
     };
+    sandbox.showAppPrompt = async () => false;
     await assert.doesNotReject(() => sandbox.commitManualQuizPage());
     assert.equal(sandbox.QPState.workspace.quizzes.length, 1);
     assert.ok(sandbox.QPState.workspace.quizzes[0].joinCode);
   } finally {
     timers.forEach(id => clearTimeout(id));
+    intervals.forEach(id => clearInterval(id));
   }
 });
 
@@ -410,4 +418,215 @@ test('QuizPilotAI exports Gemini test and extraction/notes-to-quiz helpers', asy
   assert.equal(typeof AI.generateQuestionsLocal, 'function');
   const emptyPing = await AI.testGeminiConnection('');
   assert.equal(emptyPing.ok, false);
+});
+
+test('parseExamDocument handles cross-page MCQ splits, inline options, and non-sequential number typos', () => {
+  const res = E.parseExamDocument({
+    sourceFileId: 'f_cross',
+    sourceFilename: 'cross_page.pdf',
+    mcqOnly: true,
+    pages: [
+      {
+        page: 1,
+        text: [
+          '245. Which planet is closest to the Sun? A) Mercury B) Venus C) Earth D) Mars',
+          '46. What is the chemical symbol for gold?'
+        ].join('\n')
+      },
+      {
+        page: 2,
+        text: [
+          'A)Ag B)Au C)Fe D)Cu',
+          'Answer: B',
+          '247. Which gas is most abundant in Earth atmosphere?',
+          'A) Oxygen   B) Nitrogen   C) Argon   D) Carbon dioxide',
+          'Answer: B',
+          'Answer Key:',
+          '245. A',
+          '246. B'
+        ].join('\n')
+      }
+    ]
+  });
+
+  assert.equal(res.drafts.length, 3);
+
+  const q245 = res.drafts[0];
+  assert.match(q245.stemMd, /closest to the Sun/);
+  assert.equal(q245.options.length, 4);
+  assert.equal(q245.options[0].textMd, 'Mercury');
+  assert.equal(q245.options[3].textMd, 'Mars');
+  assert.equal(q245.sourcePage, 1);
+  assert.equal(q245.answerKey?.correctOptionId, 'a');
+
+  const q246 = res.drafts[1];
+  assert.match(q246.stemMd, /chemical symbol for gold/);
+  assert.equal(q246.options.length, 4);
+  assert.deepEqual(q246.options.map(o => o.textMd), ['Ag', 'Au', 'Fe', 'Cu']);
+  assert.equal(q246.sourcePage, 1);
+  assert.equal(q246.answerKey?.correctOptionId, 'b');
+
+  const q247 = res.drafts[2];
+  assert.equal(q247.sourcePage, 2);
+  assert.equal(q247.options.length, 4);
+  assert.equal(q247.answerKey?.correctOptionId, 'b');
+});
+
+test('commitApprovedDraftsToBanks shows saving buffer, saved confirmation prompt, and closes buffer on error', async () => {
+  const noop = () => {};
+  const elements = new Map();
+  const makeEl = () => {
+    const classes = new Set();
+    return {
+      style: {},
+      className: '',
+      classList: {
+        toggle: (c, force) => (force === undefined ? (classes.has(c) ? classes.delete(c) : classes.add(c)) : (force ? classes.add(c) : classes.delete(c))),
+        add: c => classes.add(c),
+        remove: c => classes.delete(c),
+        contains: c => classes.has(c)
+      },
+      dataset: {},
+      setAttribute: noop,
+      getAttribute: () => '',
+      appendChild: noop,
+      remove: noop,
+      addEventListener: noop,
+      querySelectorAll: () => [],
+      querySelector: () => null,
+      innerHTML: '',
+      textContent: '',
+      value: '',
+      offsetWidth: 80,
+      offsetLeft: 10
+    };
+  };
+  const getEl = id => {
+    if (String(id || '').startsWith('mq')) return null;
+    if (!elements.has(id)) elements.set(id, makeEl());
+    return elements.get(id);
+  };
+  const timers = [];
+  const intervals = [];
+  const sandbox = {
+    console,
+    setTimeout: (fn, ms) => { const id = setTimeout(fn, ms); timers.push(id); return id; },
+    clearTimeout,
+    setInterval: (fn, ms) => { const id = setInterval(fn, ms); intervals.push(id); return id; },
+    clearInterval,
+    URLSearchParams, Date, Math, JSON, Array, Object, String, Number, Boolean, Set, Map, Promise, RegExp, Error,
+    window: null,
+    document: {
+      body: { classList: { toggle: noop, add: noop, remove: noop, contains: () => false }, appendChild: noop },
+      documentElement: { style: { setProperty: noop }, setAttribute: noop, getAttribute: () => '' },
+      getElementById: getEl,
+      querySelectorAll: () => [],
+      addEventListener: noop,
+      removeEventListener: noop,
+      createElement: () => makeEl()
+    },
+    navigator: {},
+    localStorage: { getItem: () => null, setItem: noop, removeItem: noop },
+    sessionStorage: { getItem: () => null, setItem: noop, removeItem: noop }
+  };
+  sandbox.window = sandbox;
+  sandbox.window.addEventListener = noop;
+  sandbox.window.removeEventListener = noop;
+  sandbox.window.location = { origin: 'http://localhost:8080', pathname: '/', search: '' };
+  sandbox.window.scrollTo = noop;
+  sandbox.globalThis = sandbox;
+  vm.createContext(sandbox);
+
+  try {
+    for (const f of ['soundEngine.js', 'avatarEngine.js', 'parser.js', 'ai-studio.js', 'firebase-sync.js', 'script.js', 'arena-runner.js']) {
+      const code = fs.readFileSync(new URL(`../${f}`, import.meta.url), 'utf8');
+      vm.runInContext(code, sandbox, { filename: f });
+    }
+
+    sandbox.QPState.user = { uid: 'creator-1', isAnonymous: false, displayName: 'Prof. Ada' };
+    sandbox.QPState.appRoleMode = 'creator';
+    sandbox.QPState.orgMode = 'combined';
+    getEl('impTargetBank').value = '__new__';
+    getEl('impNewBankTitle').value = 'Physics Midterm Bank';
+
+    let bufferSeenActiveDuringSave = false;
+    let bufferHtmlDuringSave = '';
+    const origSave = sandbox.QuizPilotFirebase.saveBankAndQuestions;
+    sandbox.QuizPilotFirebase.saveBankAndQuestions = async args => {
+      const ov = getEl('appPromptOverlay');
+      bufferSeenActiveDuringSave = ov.classList.contains('active');
+      bufferHtmlDuringSave = ov.innerHTML;
+      return origSave(args);
+    };
+
+    sandbox.QPState.reviewDrafts = [
+      { id: 'd1', status: 'approved', type: 'single_mcq', subject: 'Physics', stemMd: 'Q1?', options: [{ id: 'a', textMd: '1' }, { id: 'b', textMd: '2' }], answerKey: { type: 'single_mcq', correctOptionId: 'a' } },
+      { id: 'd2', status: 'approved', type: 'single_mcq', subject: 'Physics', stemMd: 'Q2?', options: [{ id: 'a', textMd: '3' }, { id: 'b', textMd: '4' }], answerKey: { type: 'single_mcq', correctOptionId: 'b' } }
+    ];
+
+    await sandbox.commitApprovedDraftsToBanks();
+
+    assert.equal(bufferSeenActiveDuringSave, true, 'Saving buffer prompt must be active during cloud save');
+    assert.match(bufferHtmlDuringSave, /qp-buffer-spinner/);
+    assert.match(bufferHtmlDuringSave, /Saving 2 Approved Questions to Cloud\.\.\./);
+    assert.equal(getEl('appPromptOverlay').classList.contains('active'), false, 'Saving buffer must close after save');
+    assert.equal(sandbox.QPState._savingApprovedDrafts, false);
+
+    const modalOv = getEl('modalOverlay');
+    const modalContent = getEl('modalContent');
+    assert.equal(modalOv.classList.contains('active'), true, 'Saved confirmation modal must open on success');
+    assert.match(modalContent.innerHTML, /Saved to Cloud!/);
+    assert.match(modalContent.innerHTML, /Physics Midterm Bank/);
+    assert.match(modalContent.innerHTML, /View Question Bank/);
+
+    // Error path: buffer must always close and show error toast
+    sandbox.QuizPilotFirebase.saveBankAndQuestions = async () => {
+      throw new Error('Network offline');
+    };
+    sandbox.QPState.reviewDrafts = [
+      { id: 'd3', status: 'approved', type: 'single_mcq', subject: 'Physics', stemMd: 'Q3?', options: [{ id: 'a', textMd: '1' }, { id: 'b', textMd: '2' }], answerKey: { type: 'single_mcq', correctOptionId: 'a' } }
+    ];
+    await sandbox.commitApprovedDraftsToBanks();
+    assert.equal(getEl('appPromptOverlay').classList.contains('active'), false, 'Saving buffer must close on error');
+    assert.equal(sandbox.QPState._savingApprovedDrafts, false);
+    assert.match(getEl('cloudSyncNotice').textContent, /Failed to save questions: Network offline/);
+  } finally {
+    timers.forEach(id => clearTimeout(id));
+    intervals.forEach(id => clearInterval(id));
+  }
+});
+
+test('parseExamDocument handles 2-column option grids, marker-only option lines, and Ans: B) Text', () => {
+  const pdfItems = [
+    { str: '1. Capital of France?', x: 40, y: 740, width: 160, height: 12 },
+    { str: 'A) Berlin', x: 40, y: 715, width: 70, height: 12 },
+    { str: 'B) Paris', x: 300, y: 715, width: 70, height: 12 },
+    { str: 'C) Madrid', x: 40, y: 695, width: 75, height: 12 },
+    { str: 'D) Rome', x: 300, y: 695, width: 70, height: 12 },
+    { str: 'Ans: B) Paris', x: 40, y: 675, width: 90, height: 12 }
+  ];
+  const parsedPdf = E.parseExamDocument({
+    pdfPages: [{ page: 1, items: pdfItems }],
+    mcqOnly: true
+  });
+  assert.equal(parsedPdf.drafts.length, 1);
+  assert.deepEqual(parsedPdf.drafts[0].options.map(o => o.textMd), ['Berlin', 'Paris', 'Madrid', 'Rome']);
+  assert.equal(parsedPdf.drafts[0].answerKey?.correctOptionId, 'b');
+
+  const markerOnlyText = [
+    '2. Which gas is essential for respiration?',
+    'A)',
+    'Nitrogen',
+    'B)',
+    'Oxygen',
+    'C)',
+    'Argon',
+    'D)',
+    'Helium',
+    'Answer: (B) Oxygen'
+  ].join('\n');
+  const parsedMarker = E.parseExamDocument({ text: markerOnlyText, mcqOnly: true });
+  assert.equal(parsedMarker.drafts.length, 1);
+  assert.deepEqual(parsedMarker.drafts[0].options.map(o => o.textMd), ['Nitrogen', 'Oxygen', 'Argon', 'Helium']);
+  assert.equal(parsedMarker.drafts[0].answerKey?.correctOptionId, 'b');
 });

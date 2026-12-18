@@ -14,13 +14,13 @@
 
   const KEY_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'];
 
-  let liveUnsubHostRoom = null;
-  let liveUnsubHostPlayers = null;
+  const liveHostListeners = {};
   let liveUnsubRunnerRoom = null;
   let liveUnsubRunnerPlayers = null;
   let liveUnsubRunnerGrade = null;
   let hostTimerHandle = null;
   let runnerTimerHandle = null;
+  let examAutosaveTimer = null;
   let countdownHandle = null;
   let lastUrgentTickSec = -1;
 
@@ -193,15 +193,18 @@
     renderManualQuizCreatorView();
   }
 
-  async function loadAllBankMcqCandidates() {
-    const banks = S.workspace.banks || [];
-    for (const b of banks) {
+  async function loadAllBankMcqCandidates(bankId = 'all') {
+    const allBanks = S.workspace.banks || [];
+    const targetBanks = bankId && bankId !== 'all'
+      ? allBanks.filter(b => b.id === bankId)
+      : allBanks;
+    for (const b of targetBanks) {
       if (!S.workspace.questionsByBank[b.id]) {
         S.workspace.questionsByBank[b.id] = await FB.loadBankQuestions(b.id, S.user?.uid);
       }
     }
     const candidates = [];
-    banks.forEach(b => {
+    targetBanks.forEach(b => {
       (S.workspace.questionsByBank[b.id] || []).forEach(q => {
         if (q.type === 'single_mcq' || q.type === 'multi_mcq' || q.type === 'true_false') {
           const normDiff = ['easy', 'medium', 'hard'].includes(q.difficulty)
@@ -260,8 +263,9 @@
       return root.showToast('Set at least 1 Easy, Medium, or Hard question count.');
     }
 
-    const candidates = await loadAllBankMcqCandidates();
-    if (!candidates.length) return root.showToast('No MCQ / True-False questions found in your banks.');
+    const bankId = document.getElementById('mqBankSelect')?.value || 'all';
+    const candidates = await loadAllBankMcqCandidates(bankId);
+    if (!candidates.length) return root.showToast('No MCQ / True-False questions found in the selected bank.');
 
     const res = E.fetchQuestionsByRequirementsLocal({ candidates, easyCount, mediumCount, hardCount });
     if (!res.selected.length) return root.showToast('No matching questions found for those difficulty counts.');
@@ -278,15 +282,16 @@
   async function selectAllFromBanksToManual() {
     const banks = S.workspace.banks || [];
     if (!banks.length) return root.showToast('Import or create a Question Bank first.');
-    const candidates = await loadAllBankMcqCandidates();
-    if (!candidates.length) return root.showToast('No MCQ / True-False questions found in your banks.');
+    const bankId = document.getElementById('mqBankSelect')?.value || 'all';
+    const candidates = await loadAllBankMcqCandidates(bankId);
+    if (!candidates.length) return root.showToast('No MCQ / True-False questions found in the selected bank.');
     const D = syncManualDraftFromDom();
     const mapped = mapBankQuestionsToManualDraft(candidates);
     const hasTyped = D.questions.some(q => (q.stemMd || '').trim().length > 0);
     D.questions = hasTyped ? [...D.questions, ...mapped] : mapped;
     if (Sfx) Sfx.click();
     renderManualQuizCreatorView();
-    root.showToast(`Added all ${mapped.length} questions from your question banks!`);
+    root.showToast(`Added all ${mapped.length} questions from the selected bank!`);
   }
 
   function renderManualQuizCreatorView() {
@@ -354,21 +359,28 @@
           <div style="margin-top:14px; padding-top:14px; border-top:2px solid var(--border-soft); display:flex; align-items:flex-end; justify-content:space-between; flex-wrap:wrap; gap:10px;">
             <div style="display:flex; align-items:flex-end; gap:10px; flex-wrap:wrap;">
               <div>
+                <label class="field-label" for="mqBankSelect">1. Question Bank</label>
+                <select id="mqBankSelect" class="arcade-select" style="min-width:210px;">
+                  ${(S.workspace.banks || []).map((b, i) => `<option value="${E.escapeAttr(b.id)}" ${i === 0 ? 'selected' : ''}>${E.escapeHtml(b.title)} (${b.questionCount || (S.workspace.questionsByBank[b.id] || []).length} Qs)</option>`).join('')}
+                  <option value="all">All Question Banks</option>
+                </select>
+              </div>
+              <div>
                 <label class="field-label" for="mqAutoEasy">Easy Qs</label>
-                <input id="mqAutoEasy" type="number" min="0" class="arcade-input" style="width:84px; padding:7px 10px;" value="2">
+                <input id="mqAutoEasy" type="number" min="0" class="arcade-input" style="width:84px; padding:7px 10px;" value="0">
               </div>
               <div>
                 <label class="field-label" for="mqAutoMed">Medium Qs</label>
-                <input id="mqAutoMed" type="number" min="0" class="arcade-input" style="width:84px; padding:7px 10px;" value="3">
+                <input id="mqAutoMed" type="number" min="0" class="arcade-input" style="width:84px; padding:7px 10px;" value="0">
               </div>
               <div>
                 <label class="field-label" for="mqAutoHard">Hard Qs</label>
-                <input id="mqAutoHard" type="number" min="0" class="arcade-input" style="width:84px; padding:7px 10px;" value="2">
+                <input id="mqAutoHard" type="number" min="0" class="arcade-input" style="width:84px; padding:7px 10px;" value="0">
               </div>
-              <button type="button" class="btn-party btn-party-gold btn-tier-sm" onclick="autoFillManualFromBanks()">⚡ Auto-Select From Banks</button>
-              <button type="button" class="btn-party btn-party-sky btn-tier-sm" onclick="selectAllFromBanksToManual()">📚 Select All From Banks</button>
+              <button type="button" class="btn-party btn-party-gold btn-tier-sm" onclick="autoFillManualFromBanks()">⚡ Auto-Select</button>
+              <button type="button" class="btn-party btn-party-sky btn-tier-sm" onclick="selectAllFromBanksToManual()">📚 Select All From Bank</button>
             </div>
-            <span style="font-size:0.78rem; color:var(--text-secondary);">Automatically picks questions matching your Easy / Medium / Hard mix.</span>
+            <span style="font-size:0.78rem; color:var(--text-secondary);">Choose a Question Bank first, then auto-pick or pull all questions from it.</span>
           </div>` : ''}
       </div>
 
@@ -438,6 +450,42 @@
     `;
   }
 
+  function showCreatingBufferPrompt(title = 'Creating Quiz & Generating PIN...', message = 'Saving your questions and generating a join PIN. Please wait.') {
+    const ov = document.getElementById('appPromptOverlay');
+    if (!ov) return;
+    ov.innerHTML = `
+      <div class="app-prompt-card" role="status" aria-live="polite" style="text-align:center;">
+        <div class="qp-buffer-spinner" aria-hidden="true"></div>
+        <h3 style="font-size:1.25rem; margin-bottom:6px;">${E.escapeHtml(title)}</h3>
+        <p style="font-size:0.88rem; color:var(--text-secondary); line-height:1.45;">${E.escapeHtml(message)}</p>
+      </div>`;
+    ov.classList.add('active');
+    ov.setAttribute('aria-hidden', 'false');
+  }
+
+  function hideCreatingBufferPrompt() {
+    const ov = document.getElementById('appPromptOverlay');
+    if (!ov) return;
+    ov.classList.remove('active');
+    ov.setAttribute('aria-hidden', 'true');
+  }
+
+  async function showQuizPublishedConfirmation(saved) {
+    const durLabel = Number(saved.durationMinutes) === 0 ? 'Unlimited time' : `${saved.durationMinutes} min`;
+    const storageNote = saved._localOnly ? ' (saved locally for instant play)' : '';
+    const ok = await root.showAppPrompt({
+      kind: 'confirm',
+      title: 'Quiz Published & PIN Generated!',
+      message: `"${saved.title}" is ready with ${saved.questionCount} question(s) · ${durLabel}${storageNote}. Join PIN: ${saved.joinCode}`,
+      confirmText: 'Copy PIN & Continue',
+      cancelText: 'Done'
+    });
+    if (ok && navigator.clipboard) {
+      navigator.clipboard.writeText(saved.joinCode).catch(() => {});
+      root.showToast(`Copied PIN ${saved.joinCode}!`);
+    }
+  }
+
   async function commitManualQuizPage() {
     const D = syncManualDraftFromDom();
     const title = (D.title || '').trim();
@@ -504,47 +552,55 @@
       }
     }
 
-    const uid = S.user && !S.user.isAnonymous ? S.user.uid : 'local_creator';
-    const ownerName = S.profile.nickname || S.profile.displayName || 'Creator';
-    const savedBank = await FB.saveBankAndQuestions({
-      bank: { title: `${title} Bank`, subject: D.subject || 'General', description: 'Created manually in Quiz Studio', questionCount: builtQuestions.length },
-      questions: builtQuestions,
-      uid,
-      ownerName
-    });
+    showCreatingBufferPrompt('Creating Quiz & Generating PIN...', `Publishing "${title}" with ${builtQuestions.length} question(s)...`);
+    try {
+      const uid = S.user && !S.user.isAnonymous ? S.user.uid : 'local_creator';
+      const ownerName = S.profile.nickname || S.profile.displayName || 'Creator';
+      const savedBank = await FB.saveBankAndQuestions({
+        bank: { title: `${title} Bank`, subject: D.subject || 'General', description: 'Created manually in Quiz Studio', questionCount: builtQuestions.length },
+        questions: builtQuestions,
+        uid,
+        ownerName
+      });
 
-    const bankId = (savedBank && savedBank.id) || FB.genId('bank');
-    const normalizedBank = savedBank || { id: bankId, title: `${title} Bank`, subject: D.subject || 'General', questionCount: builtQuestions.length };
-    const savedQuestions = builtQuestions.map(q => ({ ...q, bankId, ownerUid: uid }));
-    const existingIdx = (S.workspace.banks || []).findIndex(b => b.id === bankId);
-    if (existingIdx >= 0) S.workspace.banks[existingIdx] = normalizedBank;
-    else S.workspace.banks.unshift(normalizedBank);
-    S.workspace.questionsByBank[bankId] = savedQuestions;
+      const bankId = (savedBank && savedBank.id) || FB.genId('bank');
+      const normalizedBank = savedBank || { id: bankId, title: `${title} Bank`, subject: D.subject || 'General', questionCount: builtQuestions.length };
+      const savedQuestions = builtQuestions.map(q => ({ ...q, bankId, ownerUid: uid }));
+      const existingIdx = (S.workspace.banks || []).findIndex(b => b.id === bankId);
+      if (existingIdx >= 0) S.workspace.banks[existingIdx] = normalizedBank;
+      else S.workspace.banks.unshift(normalizedBank);
+      S.workspace.questionsByBank[bankId] = savedQuestions;
 
-    const savedQuiz = await FB.saveQuiz({
-      title,
-      subject: D.subject || 'General',
-      mode: D.mode || 'live',
-      status: 'published',
-      durationMinutes: Number(D.durationMinutes) === 0 ? 0 : (Number(D.durationMinutes) || 15),
-      questionDurationSec: Number(D.questionDurationSec) || 25,
-      passingPercent: Number(D.passingPercent) || 50,
-      shuffleQuestions: false,
-      shuffleOptions: false,
-      negativeMarking: Boolean(D.negativeMarking),
-      lockNavigation: false,
-      allowReview: Boolean(D.allowReview),
-      showExplanations: Boolean(D.allowReview),
-      showLeaderboard: Boolean(D.showLeaderboard),
-      partialCreditMode: 'none',
-      pools: []
-    }, savedQuestions, uid, ownerName);
+      const savedQuiz = await FB.saveQuiz({
+        title,
+        subject: D.subject || 'General',
+        mode: D.mode || 'live',
+        status: 'published',
+        durationMinutes: Number(D.durationMinutes) === 0 ? 0 : (Number(D.durationMinutes) || 15),
+        questionDurationSec: Number(D.questionDurationSec) || 25,
+        passingPercent: Number(D.passingPercent) || 50,
+        shuffleQuestions: false,
+        shuffleOptions: false,
+        negativeMarking: Boolean(D.negativeMarking),
+        lockNavigation: false,
+        allowReview: Boolean(D.allowReview),
+        showExplanations: Boolean(D.allowReview),
+        showLeaderboard: Boolean(D.showLeaderboard),
+        partialCreditMode: 'none',
+        pools: []
+      }, savedQuestions, uid, ownerName);
 
-    S.workspace.quizzes.unshift(savedQuiz);
-    S.manualQuizDraft = null;
-    if (Sfx) Sfx.correct(2);
-    navigateTo('quizzes', 'builder');
-    root.showToast(`Published "${title}"! Share PIN: ${savedQuiz.joinCode}`);
+      S.workspace.quizzes.unshift(savedQuiz);
+      S.manualQuizDraft = null;
+      if (Sfx) Sfx.correct(2);
+      hideCreatingBufferPrompt();
+      navigateTo('quizzes', 'builder');
+      await showQuizPublishedConfirmation(savedQuiz);
+    } catch (err) {
+      hideCreatingBufferPrompt();
+      console.error('commitManualQuizPage error:', err);
+      root.showAppPrompt({ title: 'Could Not Publish Quiz', message: err?.message || 'An error occurred while creating your quiz.' });
+    }
   }
 
   function renderQuizzesBuilderList() {
@@ -577,7 +633,7 @@
             <div style="display:flex; gap:6px; flex-wrap:wrap; padding-top:10px; border-top:1px solid var(--border-color);">
               <button class="btn-arcade btn-arcade-emerald btn-sm-arcade" onclick="startLocalOrRemoteQuiz('${E.escapeAttr(q.id)}','practice')">▶ Practice</button>
               <button class="btn-arcade btn-arcade-indigo btn-sm-arcade" onclick="startLocalOrRemoteQuiz('${E.escapeAttr(q.id)}','exam')">📝 Exam</button>
-              <button class="btn-arcade btn-arcade-gold btn-sm-arcade" onclick="launchHostLiveRoom('${E.escapeAttr(q.id)}')">📡 Host Live</button>
+              <button class="btn-arcade btn-arcade-gold btn-sm-arcade" onclick="launchHostLiveRoom('${E.escapeAttr(q.id)}')">${S.liveHosts && S.liveHosts[String(q.joinCode || '').toUpperCase()] ? '📡 Open Lobby' : '📡 Host Live'}</button>
               <button class="btn-arcade btn-arcade-surface btn-sm-arcade" onclick="S.selectedAnalyticsQuizId='${E.escapeAttr(q.id)}'; navigateTo('quizzes','analytics')">📊 Stats</button>
               <button class="btn-arcade btn-arcade-crimson btn-sm-arcade" onclick="handleDeleteQuiz('${E.escapeAttr(q.id)}','${E.escapeAttr(q.joinCode)}')">🗑</button>
             </div>
@@ -608,19 +664,26 @@
     }
 
     const allQuestions = [];
+    const firstBankId = banks[0]?.id || 'all';
     const diffCounts = { easy: 0, medium: 0, hard: 0 };
+    const bankCounts = {};
     banks.forEach(b => {
-      (S.workspace.questionsByBank[b.id] || []).forEach(q => {
+      const qs = S.workspace.questionsByBank[b.id] || [];
+      bankCounts[b.id] = qs.length;
+      qs.forEach(q => {
         const d = ['easy', 'medium', 'hard'].includes(q.difficulty)
           ? q.difficulty
           : (E.classifyQuestionDifficulty ? E.classifyQuestionDifficulty(q).difficulty : 'medium');
-        diffCounts[d] = (diffCounts[d] || 0) + 1;
+        if (b.id === firstBankId) {
+          diffCounts[d] = (diffCounts[d] || 0) + 1;
+        }
         allQuestions.push({ ...q, _normDiff: d, _bankTitle: b.title });
       });
     });
-    const initEasy = Math.min(3, diffCounts.easy);
-    const initMed = Math.min(3, diffCounts.medium);
-    const initHard = Math.min(2, diffCounts.hard);
+    const firstBankQuestions = allQuestions.filter(q => q.bankId === firstBankId);
+    const initEasy = 0;
+    const initMed = 0;
+    const initHard = 0;
 
     root.openCustomModal(`
       <h2 style="font-size:1.35rem; margin-bottom:10px;">⚡ Quiz &amp; Exam Builder</h2>
@@ -681,10 +744,18 @@
           </div>
         </div>
 
-        <div style="padding:12px; border-radius:var(--radius-input); background:var(--surface-subtle); border:2px solid var(--border-soft); margin-bottom:12px;">
+        <div style="margin-bottom:12px;">
+          <label class="field-label" for="qbBankSelect">1. Select Question Bank First</label>
+          <select id="qbBankSelect" class="arcade-select" onchange="onBuilderBankChange()">
+            ${banks.map((b, i) => `<option value="${E.escapeAttr(b.id)}" ${i === 0 ? 'selected' : ''}>${E.escapeHtml(b.title)} (${bankCounts[b.id] || 0} Qs)</option>`).join('')}
+            <option value="all">All Question Banks (${allQuestions.length} Qs)</option>
+          </select>
+        </div>
+
+        <div style="padding:12px; border-radius:var(--radius-input); background:var(--surface-subtle); border:1px solid var(--border-soft); margin-bottom:12px;">
           <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:8px;">
             <strong style="font-size:0.88rem;">⚡ Auto-Select by Difficulty</strong>
-            <span style="font-size:0.76rem; color:var(--text-secondary);">Available: ${diffCounts.easy} Easy · ${diffCounts.medium} Med · ${diffCounts.hard} Hard</span>
+            <span id="qbBankDiffInfo" style="font-size:0.76rem; color:var(--text-secondary);">Available in bank: ${diffCounts.easy} Easy · ${diffCounts.medium} Med · ${diffCounts.hard} Hard</span>
           </div>
           <div style="display:grid; grid-template-columns:repeat(3, 1fr) auto; gap:8px; align-items:end;">
             <div>
@@ -701,29 +772,32 @@
             </div>
             <button type="button" class="btn-party btn-party-gold btn-tier-sm" onclick="autoSelectQuestionsByDifficulty()">⚡ Auto-Select</button>
           </div>
-          <div id="qbAutoStatus" style="font-size:0.78rem; color:var(--text-secondary); margin-top:6px;">Set Easy / Medium / Hard counts and click Auto-Select, or tick questions manually below.</div>
+          <div id="qbAutoStatus" style="font-size:0.78rem; color:var(--text-secondary); margin-top:6px;">Showing questions from the selected bank. Set counts and click Auto-Select, or tick questions below.</div>
         </div>
 
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
-          <label class="field-label" style="margin:0;">Select Questions (${allQuestions.length} available)</label>
+          <label class="field-label" id="qbQuestionsHeading" style="margin:0;">2. Select Questions (${firstBankQuestions.length} in bank)</label>
           <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
-            <button type="button" class="btn-tier-3" style="min-height:32px; padding:4px 10px; font-size:0.78rem;" onclick="selectAllBuilderQuestions(true)">Select All (${allQuestions.length})</button>
-            <button type="button" class="btn-tier-3" style="min-height:32px; padding:4px 10px; font-size:0.78rem;" onclick="selectAllBuilderQuestions(false)">Clear</button>
-            <span id="qbSelectedCount" class="game-pill pill-exam">${Math.min(8, allQuestions.length)} selected</span>
+            <button type="button" id="qbSelectAllBtn" class="btn-tier-3" style="min-height:36px; padding:4px 12px; font-size:0.8rem;" onclick="selectAllBuilderQuestions(true)">Select All (${firstBankQuestions.length})</button>
+            <button type="button" class="btn-tier-3" style="min-height:36px; padding:4px 12px; font-size:0.8rem;" onclick="selectAllBuilderQuestions(false)">Clear</button>
+            <span id="qbSelectedCount" class="game-pill pill-exam">0 selected</span>
           </div>
         </div>
         <div style="display:flex; flex-direction:column; gap:6px; max-height:200px; overflow-y:auto; padding:8px; border-radius:12px; background:var(--bg-inset); border:1px solid var(--border-color); margin-bottom:14px;">
-          ${allQuestions.map((q, idx) => `
-            <label style="display:flex; gap:8px; align-items:flex-start; font-size:0.84rem; cursor:pointer;">
-              <input type="checkbox" class="qb-q-chk" value="${E.escapeAttr(q.id)}" data-bank="${E.escapeAttr(q.bankId)}" data-diff="${E.escapeAttr(q._normDiff)}" ${idx < 8 ? 'checked' : ''} onchange="updateQbSelectedCount()">
+          ${allQuestions.map(q => {
+            const isInFirst = q.bankId === firstBankId;
+            return `
+            <label class="qb-q-row" data-bank="${E.escapeAttr(q.bankId)}" style="display:${isInFirst ? 'flex' : 'none'}; gap:8px; align-items:flex-start; font-size:0.84rem; cursor:pointer;">
+              <input type="checkbox" class="qb-q-chk" value="${E.escapeAttr(q.id)}" data-bank="${E.escapeAttr(q.bankId)}" data-diff="${E.escapeAttr(q._normDiff)}" onchange="updateQbSelectedCount()">
               <span>
                 <span class="game-pill ${q._normDiff === 'easy' ? 'pill-practice' : q._normDiff === 'hard' ? 'pill-live' : 'pill-warn'}" style="font-size:0.65rem; padding:2px 6px; margin-right:4px;">${q._normDiff.toUpperCase()}</span>
                 <strong>[${E.escapeHtml(q._bankTitle)}]</strong> ${E.escapeHtml(q.stemMd.slice(0, 90))}
               </span>
-            </label>`).join('')}
+            </label>`;
+          }).join('')}
         </div>
 
-        <button class="btn-party btn-party-coral" style="width:100%;" onclick="commitSaveQuizFromModal()">🚀 Publish Quiz &amp; Generate PIN</button>
+        <button id="qbPublishBtn" type="button" class="btn-party btn-party-coral" style="width:100%;" onclick="commitSaveQuizFromModal()">🚀 Publish Quiz &amp; Generate PIN</button>
       </div>
     `);
   }
@@ -742,31 +816,96 @@
     }
   }
 
-  function selectAllBuilderQuestions(checked) {
+  function getBuilderActiveBankChks() {
+    const bankId = document.getElementById('qbBankSelect')?.value || 'all';
     const chks = Array.from(document.querySelectorAll('.qb-q-chk'));
+    return bankId === 'all' ? chks : chks.filter(c => c.dataset.bank === bankId);
+  }
+
+  function onBuilderBankChange() {
+    const bankId = document.getElementById('qbBankSelect')?.value || 'all';
+    const rows = Array.from(document.querySelectorAll('.qb-q-row'));
+    const counts = { easy: 0, medium: 0, hard: 0 };
+    let visibleCount = 0;
+
+    rows.forEach(row => {
+      const show = bankId === 'all' || row.dataset.bank === bankId;
+      row.style.display = show ? 'flex' : 'none';
+      if (show) {
+        visibleCount++;
+        const chk = row.querySelector('.qb-q-chk');
+        const d = chk?.dataset?.diff || 'medium';
+        counts[d] = (counts[d] || 0) + 1;
+      }
+    });
+
+    const headingEl = document.getElementById('qbQuestionsHeading');
+    if (headingEl) {
+      headingEl.textContent = bankId === 'all'
+        ? `2. Select Questions (${visibleCount} across all banks)`
+        : `2. Select Questions (${visibleCount} in bank)`;
+    }
+    const selectAllBtn = document.getElementById('qbSelectAllBtn');
+    if (selectAllBtn) selectAllBtn.textContent = `Select All (${visibleCount})`;
+
+    const diffInfo = document.getElementById('qbBankDiffInfo');
+    if (diffInfo) diffInfo.textContent = `Available in bank: ${counts.easy} Easy · ${counts.medium} Med · ${counts.hard} Hard`;
+
+    const easyEl = document.getElementById('qbAutoEasy');
+    const medEl = document.getElementById('qbAutoMed');
+    const hardEl = document.getElementById('qbAutoHard');
+    if (easyEl) { easyEl.max = counts.easy; easyEl.value = Math.min(Number(easyEl.value) || 0, counts.easy); }
+    if (medEl) { medEl.max = counts.medium; medEl.value = Math.min(Number(medEl.value) || 0, counts.medium); }
+    if (hardEl) { hardEl.max = counts.hard; hardEl.value = Math.min(Number(hardEl.value) || 0, counts.hard); }
+
+    const subjEl = document.getElementById('qbSubject');
+    if (subjEl && bankId !== 'all') {
+      const b = (S.workspace.banks || []).find(x => x.id === bankId);
+      if (b && b.subject) subjEl.value = b.subject;
+    }
+
+    const statusEl = document.getElementById('qbAutoStatus');
+    if (statusEl) {
+      statusEl.textContent = bankId === 'all'
+        ? 'Showing questions from all question banks.'
+        : 'Showing questions from the selected bank. Previously ticked questions from other banks stay selected.';
+    }
+    updateQbSelectedCount();
+  }
+
+  function selectAllBuilderQuestions(checked) {
+    const chks = getBuilderActiveBankChks();
     if (!chks.length) return;
     chks.forEach(chk => { chk.checked = Boolean(checked); });
     updateQbSelectedCount();
     const statusEl = document.getElementById('qbAutoStatus');
     if (statusEl) {
       statusEl.textContent = checked
-        ? `Selected all ${chks.length} questions from your question banks.`
-        : 'Cleared question selection.';
+        ? `Selected all ${chks.length} questions from the current bank.`
+        : 'Cleared questions in the current bank.';
     }
     if (Sfx) Sfx.click();
   }
 
   function updateQbSelectedCount() {
-    const count = document.querySelectorAll('.qb-q-chk:checked').length;
+    const bankId = document.getElementById('qbBankSelect')?.value || 'all';
+    const allChecked = Array.from(document.querySelectorAll('.qb-q-chk:checked'));
+    const activeChecked = bankId === 'all'
+      ? allChecked.length
+      : allChecked.filter(c => c.dataset.bank === bankId).length;
     const badge = document.getElementById('qbSelectedCount');
-    if (badge) badge.textContent = `${count} selected`;
+    if (badge) {
+      badge.textContent = (bankId !== 'all' && allChecked.length > activeChecked)
+        ? `${activeChecked} in bank (${allChecked.length} total)`
+        : `${allChecked.length} selected`;
+    }
   }
 
   function autoSelectQuestionsByDifficulty() {
     const easyCount = Math.max(0, parseInt(document.getElementById('qbAutoEasy')?.value, 10) || 0);
     const mediumCount = Math.max(0, parseInt(document.getElementById('qbAutoMed')?.value, 10) || 0);
     const hardCount = Math.max(0, parseInt(document.getElementById('qbAutoHard')?.value, 10) || 0);
-    const chks = Array.from(document.querySelectorAll('.qb-q-chk'));
+    const chks = getBuilderActiveBankChks();
     if (!chks.length) return;
 
     const candidates = chks.map(chk => {
@@ -840,11 +979,24 @@
       pools
     };
 
-    const saved = await FB.saveQuiz(quizInput, prepared, uid, S.profile.displayName);
-    S.workspace.quizzes.unshift(saved);
-    root.forceCloseModal();
-    navigateTo('quizzes', 'builder');
-    root.showToast(`Quiz published! Share PIN: ${saved.joinCode}`);
+    const pubBtn = document.getElementById('qbPublishBtn');
+    if (pubBtn) pubBtn.disabled = true;
+    showCreatingBufferPrompt('Creating Quiz & Generating PIN...', `Publishing "${title}" with ${prepared.length} question(s)...`);
+
+    try {
+      const saved = await FB.saveQuiz(quizInput, prepared, uid, S.profile.displayName);
+      S.workspace.quizzes.unshift(saved);
+      if (Sfx) Sfx.correct(2);
+      hideCreatingBufferPrompt();
+      root.forceCloseModal();
+      navigateTo('quizzes', 'builder');
+      await showQuizPublishedConfirmation(saved);
+    } catch (err) {
+      hideCreatingBufferPrompt();
+      if (pubBtn) pubBtn.disabled = false;
+      console.error('commitSaveQuizFromModal error:', err);
+      root.showAppPrompt({ title: 'Could Not Publish Quiz', message: err?.message || 'An error occurred while creating your quiz.' });
+    }
   }
 
   async function handleDeleteQuiz(quizId, joinCode) {
@@ -896,28 +1048,245 @@
   // ========================================================================
   // 3. Live Quiz Host Console (Firestore Realtime `liveSessions/{code}`)
   // ========================================================================
-  function cleanupHostListeners() {
-    if (liveUnsubHostRoom) { liveUnsubHostRoom(); liveUnsubHostRoom = null; }
-    if (liveUnsubHostPlayers) { liveUnsubHostPlayers(); liveUnsubHostPlayers = null; }
+  const HOST_ROOMS_STORAGE_KEY = 'quizpilot_active_host_rooms_v1';
+  const LIVE_PARTICIPANT_STORAGE_KEY = 'quizpilot_active_live_pin_v1';
+
+  function persistHostedRoomsLocal() {
+    try {
+      const rooms = Object.values(S.liveHosts || {})
+        .filter(r => r && r.session && r.session.status !== 'ended')
+        .map(r => ({
+          code: r.code,
+          quiz: r.quiz,
+          fullQuestions: r.fullQuestions,
+          session: r.session,
+          bots: r.bots || []
+        }));
+      if (!rooms.length) {
+        localStorage.removeItem(HOST_ROOMS_STORAGE_KEY);
+        return;
+      }
+      localStorage.setItem(HOST_ROOMS_STORAGE_KEY, JSON.stringify({
+        activeHostCode: S.activeHostCode || rooms[0].code,
+        rooms
+      }));
+    } catch {}
+  }
+
+  async function restoreHostedRoomsOnBoot() {
+    if (!S.liveHosts) S.liveHosts = {};
+    let savedLocal = null;
+    try {
+      savedLocal = JSON.parse(localStorage.getItem(HOST_ROOMS_STORAGE_KEY) || 'null');
+    } catch {}
+
+    if (savedLocal && Array.isArray(savedLocal.rooms)) {
+      savedLocal.rooms.forEach(r => {
+        if (!r || !r.code || !r.session || r.session.status === 'ended') return;
+        S.liveHosts[r.code] = {
+          code: r.code,
+          quiz: r.quiz,
+          fullQuestions: r.fullQuestions || [],
+          session: r.session,
+          participants: {},
+          bots: r.bots || [],
+          gradedSet: new Set()
+        };
+        if (!r.session._localOnly) attachLiveHostListeners(r.code);
+      });
+      if (savedLocal.activeHostCode && S.liveHosts[savedLocal.activeHostCode]) {
+        syncActiveHostAlias(savedLocal.activeHostCode);
+      }
+    }
+
+    const uid = S.user && !S.user.isAnonymous ? S.user.uid : null;
+    if (uid && FB.loadActiveHostedSessions) {
+      const remoteSessions = await FB.loadActiveHostedSessions(uid);
+      for (const s of remoteSessions) {
+        if (!s || !s.code) continue;
+        if (S.liveHosts[s.code]) {
+          S.liveHosts[s.code].session = s;
+        } else {
+          let loaded = await FB.loadQuizWithKeysForCreator(s.quizId).catch(() => null);
+          if (!loaded) {
+            const localQz = (S.workspace.quizzes || []).find(q => q.id === s.quizId);
+            if (localQz) loaded = { quiz: localQz, fullQuestions: localQz._localKeys || localQz.questions || [] };
+          }
+          if (loaded) {
+            S.liveHosts[s.code] = {
+              code: s.code,
+              quiz: loaded.quiz,
+              fullQuestions: loaded.fullQuestions,
+              session: s,
+              participants: {},
+              bots: [],
+              gradedSet: new Set()
+            };
+          }
+        }
+        attachLiveHostListeners(s.code);
+      }
+    }
+
+    const codes = Object.keys(S.liveHosts);
+    if (codes.length) {
+      if (!S.activeHostCode || !S.liveHosts[S.activeHostCode]) {
+        syncActiveHostAlias(codes[0]);
+      } else {
+        syncActiveHostAlias(S.activeHostCode);
+      }
+      persistHostedRoomsLocal();
+      try {
+        const lastView = JSON.parse(localStorage.getItem('quizpilot_last_view_v1') || 'null');
+        if (lastView && lastView.tab === 'quizzes' && lastView.quizzesSubTab === 'live' && S.appRoleMode === 'creator') {
+          navigateTo('quizzes', 'live');
+        }
+      } catch {}
+    } else if (!S.runner) {
+      // Participant auto-rejoin if their page refreshed while inside an active live lobby/quiz
+      try {
+        const pSaved = JSON.parse(localStorage.getItem(LIVE_PARTICIPANT_STORAGE_KEY) || 'null');
+        if (pSaved && pSaved.code) {
+          const found = await FB.lookupQuizByPin(pSaved.code);
+          if (found && found.liveSession && found.liveSession.status !== 'ended') {
+            startLiveParticipantRunner(found.quiz, found.liveSession, pSaved.code, pSaved.playerName || 'Player');
+          } else if (!found || found.liveSession?.status === 'ended') {
+            localStorage.removeItem(LIVE_PARTICIPANT_STORAGE_KEY);
+          }
+        }
+      } catch {}
+    }
+  }
+
+  function syncActiveHostAlias(code) {
+    if (!S.liveHosts) S.liveHosts = {};
+    S.activeHostCode = code || null;
+    S.liveHost = code ? (S.liveHosts[code] || null) : null;
+  }
+
+  function switchActiveHostRoom(code) {
+    if (!S.liveHosts || !S.liveHosts[code]) return;
+    syncActiveHostAlias(code);
+    persistHostedRoomsLocal();
+    renderLiveHostConsole();
+    if (Sfx) Sfx.click();
+  }
+
+  function closeHostedRoom(code) {
+    const targetCode = code || S.activeHostCode;
+    if (!targetCode) return;
+    // Only explicit admin termination ends the live session in Firestore
+    if (FB.db) {
+      FB.updateLiveSessionHost(targetCode, { status: 'ended' }).catch(() => {});
+    }
+    cleanupHostListeners(targetCode);
+    if (S.liveHosts) delete S.liveHosts[targetCode];
+    const remaining = Object.keys(S.liveHosts || {});
+    syncActiveHostAlias(remaining[0] || null);
+    persistHostedRoomsLocal();
+    renderLiveHostConsole();
+    root.showToast(`Terminated hosted room ${targetCode}.`);
+  }
+
+  function cleanupHostListeners(code = null) {
+    if (code) {
+      const entry = liveHostListeners[code];
+      if (entry) {
+        if (entry.roomUnsub) entry.roomUnsub();
+        if (entry.playersUnsub) entry.playersUnsub();
+        delete liveHostListeners[code];
+      }
+      return;
+    }
+    Object.keys(liveHostListeners).forEach(k => cleanupHostListeners(k));
     clearInterval(hostTimerHandle);
   }
 
-  async function launchHostLiveRoom(quizId) {
-    cleanupHostListeners();
-    const loaded = await FB.loadQuizWithKeysForCreator(quizId);
-    if (!loaded || !loaded.quiz.questions?.length) {
-      return root.showAppPrompt({ title: 'Cannot Host Empty Quiz', message: 'Add questions to this quiz before launching a Live Arena.' });
+  function attachLiveHostListeners(code) {
+    cleanupHostListeners(code);
+    const hostUid = S.user?.uid || FB.auth?.currentUser?.uid || 'local_host';
+    if (FB.db && hostUid !== 'local_host') {
+      const roomUnsub = FB.db.collection('liveSessions').doc(code).onSnapshot(snap => {
+        const room = S.liveHosts?.[code];
+        if (snap.exists && room) {
+          room.session = snap.data();
+          if (S.activeHostCode === code) syncActiveHostAlias(code);
+          renderLiveHostConsole();
+        }
+      });
+      const playersUnsub = FB.db.collection('liveSessions').doc(code).collection('participants').onSnapshot(snap => {
+        const room = S.liveHosts?.[code];
+        if (!room) return;
+        const map = {};
+        snap.docs.forEach(d => { map[d.id] = d.data(); });
+        room.participants = map;
+        hostRecomputeScoresAndLeaderboard(code);
+        renderLiveHostConsole();
+      });
+      liveHostListeners[code] = { roomUnsub, playersUnsub };
     }
-    if (!S.user) await FB.ensureAnonymousGuest('Host');
+  }
+
+  function openLiveHostFullscreenOverlay() {
+    S.liveHostFullscreen = true;
+    document.body.classList.add('scroll-locked');
+    const ov = document.getElementById('runnerOverlay');
+    if (ov) ov.style.display = 'flex';
+    enterTestFullscreen();
+    renderLiveHostConsole();
+  }
+
+  function closeLiveHostFullscreen() {
+    S.liveHostFullscreen = false;
+    const ov = document.getElementById('runnerOverlay');
+    if (ov) {
+      ov.style.display = 'none';
+      ov.innerHTML = '';
+    }
+    document.body.classList.remove('scroll-locked');
+    exitTestFullscreen();
+    renderLiveHostConsole();
+  }
+
+  async function bootHostedSquadLobbyTab(code, quizId) {
+    const upperCode = code ? String(code).toUpperCase() : '';
+    if (upperCode && S.liveHosts?.[upperCode]) {
+      syncActiveHostAlias(upperCode);
+      navigateTo('quizzes', 'live');
+      return;
+    }
+    const targetQuiz = quizId
+      ? await FB.loadQuizWithKeysForCreator(quizId)
+      : null;
+    let loaded = targetQuiz;
+    if (!loaded && upperCode) {
+      const qMatch = (S.workspace.quizzes || []).find(q => String(q.joinCode || '').toUpperCase() === upperCode);
+      if (qMatch) loaded = await FB.loadQuizWithKeysForCreator(qMatch.id);
+    }
+    if (!loaded || !loaded.quiz?.questions?.length) {
+      return root.showAppPrompt({ title: 'Hosted Room Unavailable', message: `Could not load quiz for room ${upperCode}. Make sure you are signed in as the creator.` });
+    }
+
     const hostUid = S.user?.uid || FB.auth?.currentUser?.uid || 'local_host';
     const hostLv = root.getPlayerLevelInfo ? root.getPlayerLevelInfo(S.profile?.xp || 0).level : 1;
     const hostAv = S.profile?.avatarConfig || (Av ? Av.loadLocalAvatarConfig() : null);
-    const session = await FB.createOrResetLiveSession(loaded.quiz, hostUid, S.profile.nickname || S.profile.displayName, 'host', {
-      hostAvatarConfig: hostAv,
-      hostLevel: hostLv
-    });
 
-    S.liveHost = {
+    let session = null;
+    if (FB.db && upperCode) {
+      try {
+        const snap = await FB.db.collection('liveSessions').doc(upperCode).get();
+        if (snap.exists) session = snap.data();
+      } catch {}
+    }
+    if (!session) {
+      session = await FB.createOrResetLiveSession(loaded.quiz, hostUid, S.profile.nickname || S.profile.displayName, 'host', {
+        hostAvatarConfig: hostAv,
+        hostLevel: hostLv
+      });
+    }
+
+    if (!S.liveHosts) S.liveHosts = {};
+    S.liveHosts[session.code] = {
       code: session.code,
       quiz: loaded.quiz,
       fullQuestions: loaded.fullQuestions,
@@ -926,30 +1295,65 @@
       bots: [],
       gradedSet: new Set()
     };
-
-    if (FB.db && hostUid !== 'local_host') {
-      liveUnsubHostRoom = FB.db.collection('liveSessions').doc(session.code).onSnapshot(snap => {
-        if (snap.exists && S.liveHost) {
-          S.liveHost.session = snap.data();
-          renderLiveHostConsole();
-        }
-      });
-      liveUnsubHostPlayers = FB.db.collection('liveSessions').doc(session.code).collection('participants').onSnapshot(snap => {
-        if (!S.liveHost) return;
-        const map = {};
-        snap.docs.forEach(d => { map[d.id] = d.data(); });
-        S.liveHost.participants = map;
-        hostRecomputeScoresAndLeaderboard();
-        renderLiveHostConsole();
-      });
-    }
-
+    syncActiveHostAlias(session.code);
+    attachLiveHostListeners(session.code);
     navigateTo('quizzes', 'live');
-    root.showToast(`Squad Lobby ${session.code} opened!`);
+    root.showToast(`Host Squad Lobby ${session.code} ready!`);
   }
 
-  async function hostRecomputeScoresAndLeaderboard() {
-    const H = S.liveHost;
+  async function launchHostLiveRoom(quizId) {
+    try {
+      let loaded = await FB.loadQuizWithKeysForCreator(quizId);
+      if (!loaded) {
+        const localQz = (S.workspace.quizzes || []).find(q => q.id === quizId);
+        if (localQz) loaded = { quiz: localQz, fullQuestions: localQz._localKeys || localQz.questions || [] };
+      }
+      if (!loaded || !loaded.quiz?.questions?.length) {
+        return root.showAppPrompt({ title: 'Cannot Host Empty Quiz', message: 'Add questions to this quiz before launching a Live Arena.' });
+      }
+      const existingCode = String(loaded.quiz.joinCode || '').toUpperCase();
+      if (existingCode && S.liveHosts?.[existingCode]) {
+        syncActiveHostAlias(existingCode);
+        navigateTo('quizzes', 'live');
+        root.showToast(`Switched to active Squad Lobby ${existingCode}!`);
+        return;
+      }
+
+      if (!S.user) await FB.ensureAnonymousGuest('Host');
+      const hostUid = S.user?.uid || FB.auth?.currentUser?.uid || 'local_host';
+      const hostLv = root.getPlayerLevelInfo ? root.getPlayerLevelInfo(S.profile?.xp || 0).level : 1;
+      const hostAv = S.profile?.avatarConfig || (Av ? Av.loadLocalAvatarConfig() : null);
+      const session = await FB.createOrResetLiveSession(loaded.quiz, hostUid, S.profile.nickname || S.profile.displayName, 'host', {
+        hostAvatarConfig: hostAv,
+        hostLevel: hostLv
+      });
+
+      if (!S.liveHosts) S.liveHosts = {};
+      S.liveHosts[session.code] = {
+        code: session.code,
+        quiz: loaded.quiz,
+        fullQuestions: loaded.fullQuestions,
+        session,
+        participants: {},
+        bots: [],
+        gradedSet: new Set()
+      };
+      syncActiveHostAlias(session.code);
+      if (!session._localOnly) attachLiveHostListeners(session.code);
+      persistHostedRoomsLocal();
+
+      // Open the Host Squad Lobby as a dedicated page within the app
+      S.liveHostFullscreen = false;
+      navigateTo('quizzes', 'live');
+      root.showToast(`Squad Lobby ${session.code} launched! You can launch more quizzes anytime.`);
+    } catch (err) {
+      console.error('launchHostLiveRoom error:', err);
+      root.showAppPrompt({ title: 'Could Not Launch Lobby', message: err?.message || 'Unable to launch the Squad Lobby right now.' });
+    }
+  }
+
+  async function hostRecomputeScoresAndLeaderboard(code = null) {
+    const H = code ? (S.liveHosts?.[code] || S.liveHost) : S.liveHost;
     if (!H) return;
     const qs = H.fullQuestions;
     const allPlayers = [
@@ -1042,6 +1446,7 @@
     });
     if (H.session.status === 'active') simulateBotAnswersForCurrentQ();
     hostRecomputeScoresAndLeaderboard();
+    persistHostedRoomsLocal();
     renderLiveHostConsole();
     if (Sfx) Sfx.join();
   }
@@ -1079,6 +1484,7 @@
     if (action === 'start') {
       H.session.status = 'active';
       H.session.currentQuestionIndex = 0;
+      H.session.matchStartedAtMs = Date.now();
       H.session.questionStartedAtMs = Date.now();
       H.session.currentQuestion = H.quiz.questions[0];
       H.session.revealedAnswerKey = null;
@@ -1115,6 +1521,7 @@
       await FB.updateLiveSessionHost(H.code, {
         status: H.session.status,
         currentQuestionIndex: H.session.currentQuestionIndex,
+        matchStartedAtMs: H.session.matchStartedAtMs || null,
         questionStartedAtMs: H.session.questionStartedAtMs,
         currentQuestion: H.session.currentQuestion,
         revealedAnswerKey: H.session.revealedAnswerKey || null,
@@ -1122,6 +1529,7 @@
         leaderboard: H.session.leaderboard || []
       });
     }
+    persistHostedRoomsLocal();
     renderLiveHostConsole();
   }
 
@@ -1161,16 +1569,25 @@
   }
 
   function renderLiveHostConsole() {
-    const wrap = document.getElementById('quizzesSubContainer');
-    if (!wrap) return;
     const H = S.liveHost;
+    const wrap = document.getElementById('quizzesSubContainer');
+    const ov = document.getElementById('runnerOverlay');
+
     if (!H) {
-      wrap.innerHTML = `
-        <div class="game-card" style="text-align:center; padding:34px 20px;">
-          <h2 style="font-size:1.55rem; margin-bottom:8px;">📡 SQUAD LOBBY HOST CONSOLE</h2>
-          <p style="color:var(--text-sub); margin-bottom:18px;">Pick any quiz in "My Quizzes" and click <strong>📡 Host Live</strong> to open a Squad Ready Room.</p>
-          <button class="btn-aaa btn-aaa-primary" onclick="navigateTo('quizzes','builder')">Choose a Quiz to Host</button>
-        </div>`;
+      if (S.liveHostFullscreen && ov) {
+        ov.style.display = 'none';
+        ov.innerHTML = '';
+        S.liveHostFullscreen = false;
+        document.body.classList.remove('scroll-locked');
+      }
+      if (wrap) {
+        wrap.innerHTML = `
+          <div class="game-card" style="text-align:center; padding:34px 20px;">
+            <h2 style="font-size:1.55rem; margin-bottom:8px;">📡 SQUAD LOBBY HOST CONSOLE</h2>
+            <p style="color:var(--text-sub); margin-bottom:18px;">Pick any quiz in "My Quizzes" and click <strong>📡 Host Live</strong> to open a Squad Ready Room.</p>
+            <button class="btn-aaa btn-aaa-primary" onclick="navigateTo('quizzes','builder')">Choose a Quiz to Host</button>
+          </div>`;
+      }
       return;
     }
 
@@ -1183,20 +1600,38 @@
     ];
     const totalSubmitted = roster.filter(p => p.answers?.[st.currentQuestionIndex]).length;
     const maxCap = Math.min(Number(H.quiz?.maxParticipants) || 8, 2000);
+    const allRooms = Object.values(S.liveHosts || {});
+    const hostedSwitcherHtml = `
+      <div class="game-card" style="padding:14px 18px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          <span class="aaa-kicker">ACTIVE HOSTED QUIZZES (${allRooms.length})</span>
+          ${allRooms.map(r => {
+            const active = r.code === st.code;
+            const pCount = Object.keys(r.participants || {}).length + (r.bots || []).length;
+            return `<button type="button" class="arena-subtab-btn ${active ? 'active' : ''}" onclick="switchActiveHostRoom('${E.escapeAttr(r.code)}')">● ${E.escapeHtml(r.quiz?.title || r.session?.title || r.code)} (${E.escapeHtml(r.code)} · ${pCount})</button>`;
+          }).join('')}
+        </div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button type="button" class="btn-party btn-party-sky btn-tier-sm" onclick="navigateTo('quizzes','builder')">+ Host Another Quiz</button>
+          <button type="button" class="btn-party btn-party-crimson btn-tier-sm" onclick="closeHostedRoom('${E.escapeAttr(st.code)}')">✕ Close Room</button>
+        </div>
+      </div>`;
 
-    wrap.innerHTML = `
+    const bodyHtml = `
+      ${hostedSwitcherHtml}
       <div class="aaa-squad-header">
         <div>
           <span class="aaa-kicker">HOSTING SQUAD ROOM · ${E.escapeHtml(st.status.toUpperCase())}</span>
           <h2 style="font-size:1.85rem; margin-top:4px;">${E.escapeHtml(st.title)}</h2>
           <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px;">
-            <span class="game-pill pill-exam">${st.totalQuestions} ROUNDS · RANKED</span>
+            <span class="game-pill pill-exam">${st.totalQuestions} ROUNDS · ${Number(st.durationMinutes ?? H.quiz?.durationMinutes ?? 15) === 0 ? 'UNLIMITED TIME' : `${Number(st.durationMinutes ?? H.quiz?.durationMinutes ?? 15)} MIN TOTAL`}</span>
             <span class="game-pill pill-warn">${roster.length} / ${maxCap} PLAYERS</span>
           </div>
         </div>
         <div style="display:flex; gap:8px; flex-wrap:wrap;">
           <button class="btn-aaa btn-aaa-ghost btn-sm-aaa" onclick="copyShareLink('${E.escapeAttr(st.code)}')">PIN: ${E.escapeHtml(st.code)} 📋</button>
           <button class="btn-aaa btn-aaa-ghost btn-sm-aaa" onclick="addDemoBotsToHostRoom()">🤖 + Rival Bots</button>
+          ${!S.liveHostFullscreen ? `<button class="btn-aaa btn-aaa-primary btn-sm-aaa" onclick="openLiveHostFullscreenOverlay()">⛶ Fullscreen Lobby</button>` : ''}
           <button class="btn-aaa btn-aaa-gold btn-sm-aaa" onclick="joinQuizByPin('${E.escapeAttr(st.code)}', '${E.escapeAttr(S.profile.nickname || S.profile.displayName || 'Host')}')">👁 Join Squad View</button>
         </div>
       </div>
@@ -1244,7 +1679,7 @@
         </div>
       </div>
 
-      <div class="game-card" style="border-color:${roster.some(p => (p.tabSwitches || 0) > 0) ? 'var(--crimson)' : 'rgba(255,255,255,0.1)'};">
+      <div class="game-card" style="border-color:${roster.some(p => (p.tabSwitches || 0) > 0) ? 'var(--crimson)' : 'var(--border-soft)'};">
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
           <div>
             <h3 style="font-size:1.25rem;">🛡️ LIVE ANTI-CHEAT &amp; INTEGRITY MONITOR</h3>
@@ -1284,6 +1719,25 @@
           }).join('')}</div>`;
         })()}
       </div>`;
+
+    if (S.liveHostFullscreen && ov) {
+      ov.style.display = 'flex';
+      ov.innerHTML = `
+        <div class="runner-hud">
+          <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+            <span class="game-pill pill-live">ADMIN HOST LOBBY</span>
+            <strong style="font-family:var(--font-mono); font-size:0.95rem; letter-spacing:0.08em;">PIN: ${E.escapeHtml(st.code)}</strong>
+          </div>
+          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            ${!isFullscreenActive() ? `<button class="btn-party btn-party-gold btn-tier-sm" onclick="enterTestFullscreen()">⛶ Fullscreen</button>` : ''}
+            <button class="btn-party btn-party-subtle btn-tier-sm" onclick="closeLiveHostFullscreen()">EXIT FULLSCREEN</button>
+          </div>
+        </div>
+        <div class="runner-body">${bodyHtml}</div>`;
+      return;
+    }
+
+    if (wrap) wrap.innerHTML = bodyHtml;
   }
 
   async function kickLivePlayer(uid) {
@@ -1516,6 +1970,8 @@
     if (liveUnsubRunnerGrade) { liveUnsubRunnerGrade(); liveUnsubRunnerGrade = null; }
     clearInterval(runnerTimerHandle);
     clearInterval(countdownHandle);
+    clearTimeout(examAutosaveTimer);
+    examAutosaveTimer = null;
     document.removeEventListener('visibilitychange', onRunnerVisibilityChange);
     document.removeEventListener('fullscreenchange', onRunnerFullscreenChange);
     document.removeEventListener('webkitfullscreenchange', onRunnerFullscreenChange);
@@ -1523,6 +1979,7 @@
     window.removeEventListener('blur', onRunnerWindowBlur);
     document.removeEventListener('copy', onRunnerCopyPaste);
     document.removeEventListener('paste', onRunnerCopyPaste);
+    try { localStorage.removeItem(LIVE_PARTICIPANT_STORAGE_KEY); } catch {}
     exitTestFullscreen();
     setHudRoomPill(null);
     S.runner = null;
@@ -1587,6 +2044,9 @@
       bots: isSimulated ? buildBotCompetitors() : []
     };
 
+    if (!isSimulated) {
+      try { localStorage.setItem(LIVE_PARTICIPANT_STORAGE_KEY, JSON.stringify({ code, playerName })); } catch {}
+    }
     if (!isSimulated && FB.db) {
       await FB.joinLiveSessionAsParticipant(code, playerName, uid, {
         avatarConfig: myAvatar,
@@ -1706,24 +2166,54 @@
 
   function updateLiveRunnerTimerDom() {
     const R = S.runner;
-    if (!R) return;
-    const dur = Math.max(5, Number(R.session.questionDurationSec) || 25);
-    const elapsed = (Date.now() - (R.session.questionStartedAtMs || Date.now())) / 1000;
-    const rem = Math.max(0, Math.ceil(dur - elapsed));
+    if (!R || !R.session) return;
+    const totalMin = Number(R.session.durationMinutes ?? R.quiz?.durationMinutes ?? 15);
     const txt = document.getElementById('liveTimerText');
-    const bar = document.getElementById('liveTimerBar');
-    if (txt) {
-      txt.textContent = `${rem}s`;
-      txt.style.color = rem <= 5 ? 'var(--crimson)' : 'var(--gold)';
+    if (totalMin === 0) {
+      if (txt) {
+        txt.textContent = '∞ Unlimited';
+        txt.style.color = 'var(--mint)';
+      }
+      return;
     }
-    if (bar) {
-      const pct = Math.max(0, Math.min(100, ((dur - elapsed) / dur) * 100));
-      bar.style.width = `${pct}%`;
-      bar.classList.toggle('is-urgent', rem <= 5);
+
+    const durSec = Math.max(10, totalMin * 60);
+    const startMs = R.session.matchStartedAtMs || R.session.questionStartedAtMs || Date.now();
+    const elapsed = (Date.now() - startMs) / 1000;
+    const rem = Math.max(0, Math.ceil(durSec - elapsed));
+    if (txt) {
+      const m = Math.floor(rem / 60);
+      const s = rem % 60;
+      txt.textContent = `⏱ ${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+      txt.style.color = rem <= 30 ? 'var(--wrong)' : 'var(--marigold)';
     }
     if (rem > 0 && rem <= 5 && rem !== lastUrgentTickSec) {
       lastUrgentTickSec = rem;
       if (Sfx) Sfx.tickUrgent();
+    }
+    if (rem <= 0 && !R._matchTimeExpired && R.session.status !== 'ended') {
+      R._matchTimeExpired = true;
+      R.session.status = 'ended';
+      if (R.isSimulated) {
+        R.session.leaderboard = buildSimLeaderboard(R);
+      } else if (!Array.isArray(R.session.leaderboard) || !R.session.leaderboard.length) {
+        const myAv = S.profile?.avatarConfig || (Av ? Av.loadLocalAvatarConfig() : null);
+        R.session.leaderboard = [{
+          uid: R.uid,
+          name: R.playerName,
+          score: R.myGrade?.score || 0,
+          streak: R.myGrade?.streak || 0,
+          bestStreak: R.myGrade?.bestStreak || 0,
+          correctCount: R.myGrade?.correctCount || 0,
+          accuracyPct: Math.round(((R.myGrade?.correctCount || 0) / Math.max(1, R.session.totalQuestions || 1)) * 100),
+          avatarConfig: myAv
+        }];
+      }
+      recordXpAndAttemptAfterLiveMatch(R);
+      if (Sfx) Sfx.podium();
+      if (AI && typeof AI.launchConfetti === 'function') AI.launchConfetti(2800);
+      root.showToast('Total quiz time completed! Showing leaderboard.');
+      renderLiveParticipantOverlay();
     }
   }
 
@@ -1735,8 +2225,10 @@
       st.status = 'active';
       st.currentQuestionIndex = 0;
       st.currentQuestion = R.quiz.questions[0];
+      st.matchStartedAtMs = Date.now();
       st.questionStartedAtMs = Date.now();
       st.revealedAnswerKey = null;
+      R._matchTimeExpired = false;
       lastUrgentTickSec = -1;
     } else if (step === 'next') {
       const next = st.currentQuestionIndex + 1;
@@ -1907,7 +2399,14 @@
       R.session.revealedExplanation = fullQ.explanationMd;
       R.session.leaderboard = buildSimLeaderboard(R);
     } else if (FB.db) {
-      await FB.submitLiveAnswerAsParticipant(R.code, R.uid, qIdx, answerObj, elapsedMs);
+      // Optimistic instant UI lock-in; sync to Firestore without blocking the user
+      R.multiLiveSelection = new Set();
+      renderLiveParticipantOverlay();
+      FB.submitLiveAnswerAsParticipant(R.code, R.uid, qIdx, answerObj, elapsedMs).catch(err => {
+        console.warn('Live answer sync warning:', err);
+        root.showToast('Network slow — retrying answer sync...');
+      });
+      return;
     }
     R.multiLiveSelection = new Set();
     renderLiveParticipantOverlay();
@@ -2128,7 +2627,14 @@
         </div>
         <div style="display:flex; align-items:center; gap:10px;">
           <span class="game-pill pill-neutral" style="font-family:var(--font-mono);">Q ${qNumPad} / ${qTotPad}</span>
-          <strong id="liveTimerText" style="font-family:var(--font-mono); font-size:1.35rem; color:var(--marigold-lip); min-width:44px; text-align:right;">${st.questionDurationSec || 25}s</strong>
+          <strong id="liveTimerText" style="font-family:var(--font-mono); font-size:1.1rem; color:var(--marigold); min-width:74px; text-align:right;">${(() => {
+            const totalMin = Number(st.durationMinutes ?? R.quiz?.durationMinutes ?? 15);
+            if (totalMin === 0) return '∞ Unlimited';
+            const durSec = Math.max(10, totalMin * 60);
+            const startMs = st.matchStartedAtMs || st.questionStartedAtMs || Date.now();
+            const rem = Math.max(0, Math.ceil(durSec - (Date.now() - startMs) / 1000));
+            return `⏱ ${String(Math.floor(rem / 60)).padStart(2, '0')}:${String(rem % 60).padStart(2, '0')}`;
+          })()}</strong>
           ${!isFullscreenActive() ? `<button class="btn-party btn-party-subtle btn-tier-sm" onclick="enterTestFullscreen()" title="Enter Fullscreen Test Mode">FULLSCREEN</button>` : ''}
           <button class="btn-party btn-party-subtle btn-tier-sm" onclick="cleanupRunner()">EXIT</button>
         </div>
@@ -2141,7 +2647,6 @@
               <span class="aaa-prog-seg ${idx < st.currentQuestionIndex ? 'is-done' : idx === st.currentQuestionIndex ? 'is-current' : ''}"></span>
             `).join('')}
           </div>
-          <div class="aaa-shrinking-timer-track"><div id="liveTimerBar" class="aaa-shrinking-timer-fill"></div></div>
 
           ${isRevealed ? `
             <div class="game-card ${!R.myGrade.lastQuestionCorrect && isAnswered ? 'is-wrong-wiggle' : ''}" style="background:${R.myGrade.lastQuestionCorrect ? 'var(--mint-soft)' : 'var(--wrong-soft)'}; border-color:${R.myGrade.lastQuestionCorrect ? 'var(--mint)' : 'var(--wrong)'}; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
@@ -2295,9 +2800,19 @@
   }
 
   function persistExamAutosave() {
+    clearTimeout(examAutosaveTimer);
+    examAutosaveTimer = null;
     const R = S.runner;
     if (!R || R.type !== 'exam' || R.phase !== 'active') return;
-    try { localStorage.setItem(root.CRASH_RECOVERY_KEY, JSON.stringify({ ...R, quizTitle: R.quiz.title })); } catch {}
+    try {
+      const { reviewKeys, gradedResult, ...leanRunner } = R;
+      localStorage.setItem(root.CRASH_RECOVERY_KEY, JSON.stringify({ ...leanRunner, quizTitle: R.quiz.title }));
+    } catch {}
+  }
+
+  function scheduleExamAutosave() {
+    clearTimeout(examAutosaveTimer);
+    examAutosaveTimer = setTimeout(persistExamAutosave, 400);
   }
 
   async function beginActiveExamPhase() {
@@ -2340,7 +2855,33 @@
     const R = S.runner;
     if (!R) return;
     R.answers[qId] = ansObj;
-    persistExamAutosave();
+    if (Sfx) Sfx.click();
+    scheduleExamAutosave();
+
+    const curQ = R.questions?.[R.currentIndex];
+    const grid = document.querySelector('#runnerOverlay .arena-tiles-grid');
+    if (curQ && curQ.id === qId && grid && !R.practiceChecked?.[qId] && (curQ.type === 'single_mcq' || curQ.type === 'multi_mcq' || curQ.type === 'true_false')) {
+      const tiles = grid.querySelectorAll('.arena-tile');
+      tiles.forEach((tile, idx) => {
+        let isSel = false;
+        if (curQ.type === 'single_mcq') {
+          isSel = tile.dataset.optId === ansObj?.optionId;
+        } else if (curQ.type === 'multi_mcq') {
+          isSel = Array.isArray(ansObj?.optionIds) && ansObj.optionIds.includes(tile.dataset.optId);
+          const badge = tile.querySelector('.arena-key-badge');
+          if (badge) badge.textContent = isSel ? '✓' : (KEY_LETTERS[idx] || idx + 1);
+        } else if (curQ.type === 'true_false') {
+          isSel = String(ansObj?.value) === tile.dataset.tfVal;
+        }
+        tile.classList.toggle('selected', isSel);
+      });
+      const pill = document.querySelector(`#runnerOverlay .palette-pill[data-q-idx="${R.currentIndex}"]`);
+      if (pill) pill.classList.toggle('is-answered', Boolean(ansObj));
+      const seg = document.querySelector(`#runnerOverlay .aaa-prog-seg[data-q-idx="${R.currentIndex}"]`);
+      if (seg && !seg.classList.contains('is-current')) seg.classList.toggle('is-done', Boolean(ansObj));
+      return;
+    }
+
     renderExamRunnerOverlay();
   }
 
@@ -2587,7 +3128,7 @@
       <div class="runner-body">
         <div class="aaa-match-progress-segments">
           ${R.questions.map((pq, idx) => `
-            <span class="aaa-prog-seg ${idx === R.currentIndex ? 'is-current' : R.answers[pq.id] ? 'is-done' : ''}"></span>
+            <span class="aaa-prog-seg ${idx === R.currentIndex ? 'is-current' : R.answers[pq.id] ? 'is-done' : ''}" data-q-idx="${idx}"></span>
           `).join('')}
         </div>
 
@@ -2626,7 +3167,7 @@
           ${!R.quiz.lockNavigation ? `
             <div class="palette-grid">
               ${R.questions.map((pq, idx) => `
-                <button class="palette-pill ${R.answers[pq.id] ? 'is-answered' : ''} ${R.flagged[pq.id] ? 'is-flagged' : ''} ${idx === R.currentIndex ? 'is-current' : ''}" onclick="S.runner.currentIndex=${idx}; renderExamRunnerOverlay();">${idx + 1}</button>
+                <button class="palette-pill ${R.answers[pq.id] ? 'is-answered' : ''} ${R.flagged[pq.id] ? 'is-flagged' : ''} ${idx === R.currentIndex ? 'is-current' : ''}" data-q-idx="${idx}" onclick="S.runner.currentIndex=${idx}; renderExamRunnerOverlay();">${idx + 1}</button>
               `).join('')}
             </div>` : ''}
         </div>
@@ -2642,7 +3183,7 @@
           if (o.id === practiceKey.correctOptionId) cls = 'is-correct';
           else if (sel) cls = 'is-wrong';
         }
-        return `<button type="button" class="arena-tile ${cls}" onclick="setExamAnswer('${E.escapeAttr(q.id)}', {type:'single_mcq', optionId:'${E.escapeAttr(o.id)}'})">
+        return `<button type="button" class="arena-tile ${cls}" data-opt-id="${E.escapeAttr(o.id)}" onclick="setExamAnswer('${E.escapeAttr(q.id)}', {type:'single_mcq', optionId:'${E.escapeAttr(o.id)}'})">
           <span class="arena-key-badge">${KEY_LETTERS[idx] || idx + 1}</span>
           <span style="flex:1;">${E.renderMathHtml(o.textMd, true)}</span>
         </button>`;
@@ -2652,7 +3193,7 @@
       const chosen = myAns?.optionIds || [];
       return `<div class="arena-tiles-grid">${(q.options || []).map((o, idx) => {
         const sel = chosen.includes(o.id);
-        return `<button type="button" class="arena-tile ${sel ? 'selected' : ''}" onclick="toggleMultiMcqOption('${E.escapeAttr(q.id)}','${E.escapeAttr(o.id)}')">
+        return `<button type="button" class="arena-tile ${sel ? 'selected' : ''}" data-opt-id="${E.escapeAttr(o.id)}" onclick="toggleMultiMcqOption('${E.escapeAttr(q.id)}','${E.escapeAttr(o.id)}')">
           <span class="arena-key-badge">${sel ? '✓' : (KEY_LETTERS[idx] || idx + 1)}</span>
           <span style="flex:1;">${E.renderMathHtml(o.textMd, true)}</span>
         </button>`;
@@ -2660,8 +3201,8 @@
     }
     if (q.type === 'true_false') {
       return `<div class="arena-tiles-grid">
-        <button type="button" class="arena-tile ${myAns?.value===true?'selected':''}" onclick="setExamAnswer('${E.escapeAttr(q.id)}',{type:'true_false', value:true})"><span class="arena-key-badge">A</span>True</button>
-        <button type="button" class="arena-tile ${myAns?.value===false?'selected':''}" onclick="setExamAnswer('${E.escapeAttr(q.id)}',{type:'true_false', value:false})"><span class="arena-key-badge">B</span>False</button>
+        <button type="button" class="arena-tile ${myAns?.value===true?'selected':''}" data-tf-val="true" onclick="setExamAnswer('${E.escapeAttr(q.id)}',{type:'true_false', value:true})"><span class="arena-key-badge">A</span>True</button>
+        <button type="button" class="arena-tile ${myAns?.value===false?'selected':''}" data-tf-val="false" onclick="setExamAnswer('${E.escapeAttr(q.id)}',{type:'true_false', value:false})"><span class="arena-key-badge">B</span>False</button>
       </div>`;
     }
     if (q.type === 'numeric') {
@@ -2989,6 +3530,7 @@
     autoFillManualFromBanks,
     selectAllFromBanksToManual,
     toggleUnlimitedDurationInput,
+    onBuilderBankChange,
     selectAllBuilderQuestions,
     commitManualQuizPage,
     sendLobbyEmote,
@@ -2998,7 +3540,13 @@
     commitSaveQuizFromModal,
     handleDeleteQuiz,
     copyShareLink,
+    switchActiveHostRoom,
+    closeHostedRoom,
+    restoreHostedRoomsOnBoot,
     renderJoinAndResumeView,
+    bootHostedSquadLobbyTab,
+    openLiveHostFullscreenOverlay,
+    closeLiveHostFullscreen,
     launchHostLiveRoom,
     addDemoBotsToHostRoom,
     hostTransitionRoom,

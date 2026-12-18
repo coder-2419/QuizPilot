@@ -935,7 +935,7 @@
     return { answeredCount: upgraded };
   }
 
-  async function autoAnswerMissingMcqKeysWithAI(drafts = [], rawText = '') {
+  async function autoAnswerMissingMcqKeysWithAI(drafts = [], rawText = '', onProgress = null) {
     const cfg = loadAiConfig();
     if (!cfg || cfg.provider === 'none' || !Array.isArray(drafts) || !drafts.length) {
       return { answeredCount: 0, source: 'local', error: 'No AI provider' };
@@ -944,46 +944,68 @@
     if (!targets.length) return { answeredCount: 0, source: cfg.provider };
 
     let solved = 0;
+    let processed = 0;
     let lastError = '';
     const rawStr = String(rawText || '');
-    for (let i = 0; i < targets.length; i += 8) {
-      const slice = targets.slice(i, i + 8);
+    const rawLines = rawStr.split(/\n+/).filter(line => line.length > 12);
+    const BATCH_SIZE = 15;
+    const CONCURRENCY = 3;
+
+    const batches = [];
+    for (let i = 0; i < targets.length; i += BATCH_SIZE) {
+      batches.push(targets.slice(i, i + BATCH_SIZE));
+    }
+
+    const solveBatch = async slice => {
       const payload = slice.map((d, idx) => ({
         idx,
         question: d.stemMd,
         options: d.options.map(o => ({ id: o.id, text: o.textMd }))
       }));
-      // Pick up to 2500 chars of notes relevant to this specific batch
       const batchTerms = tokenizeMeaningful(slice.map(s => s.stemMd).join(' ')).slice(0, 12);
-      const relevantLines = rawStr
-        .split(/\n+/)
-        .filter(line => line.length > 12 && batchTerms.some(t => line.toLowerCase().includes(t)))
-        .slice(0, 22)
+      const relevantLines = rawLines
+        .filter(line => batchTerms.some(t => line.toLowerCase().includes(t)))
+        .slice(0, 18)
         .join('\n')
-        .slice(0, 2500);
-      try {
-        const res = await callAiProvider(
-          'You are an expert university professor solving multiple-choice exam questions. Verify every fact carefully before choosing. Return ONLY valid JSON: {"answers":[{"idx":0,"correctOptionId":"a"}]}. Use ONLY an option id ("a","b","c","d") from the question.',
-          `${relevantLines ? `Relevant study notes:\n${relevantLines}\n\n` : ''}Solve these MCQs accurately:\n${JSON.stringify(payload)}`,
-          cfg
-        );
-        const list = Array.isArray(res?.answers) ? res.answers : [];
-        list.forEach(item => {
-          const d = slice[item.idx];
-          const cid = String(item.correctOptionId || '').toLowerCase();
-          if (d && d.options.some(o => o.id === cid)) {
-            d.type = 'single_mcq';
-            d.answerKey = { type: 'single_mcq', correctOptionId: cid };
-            d.autoAnswered = true;
-            d.autoAnswerConfidence = 'high';
-            d.autoAnswerSource = res?._provider || (cfg.provider === 'platform' ? 'ai-70b' : cfg.provider);
-            d.warnings = (Array.isArray(d.warnings) ? d.warnings : []).filter(w => w !== 'missing_answer_key');
-            solved++;
-          }
-        });
-      } catch (err) {
-        lastError = err?.message || 'AI proxy error';
+        .slice(0, 2200);
+      const callPromise = callAiProvider(
+        'You are an expert university professor solving multiple-choice exam questions. Verify every fact carefully before choosing. Return ONLY valid JSON: {"answers":[{"idx":0,"correctOptionId":"a"}]}. Use ONLY an option id ("a","b","c","d") from the question.',
+        `${relevantLines ? `Relevant study notes:\n${relevantLines}\n\n` : ''}Solve these MCQs accurately:\n${JSON.stringify(payload)}`,
+        cfg
+      );
+      const timeoutPromise = new Promise((_, reject) => setTimeout(() => reject(new Error('AI batch timed out (25s)')), 25000));
+      const res = await Promise.race([callPromise, timeoutPromise]);
+      const list = Array.isArray(res?.answers) ? res.answers : [];
+      list.forEach(item => {
+        const d = slice[item.idx];
+        const cid = String(item.correctOptionId || '').toLowerCase();
+        if (d && d.options.some(o => o.id === cid)) {
+          d.type = 'single_mcq';
+          d.answerKey = { type: 'single_mcq', correctOptionId: cid };
+          d.autoAnswered = true;
+          d.autoAnswerConfidence = 'high';
+          d.autoAnswerSource = res?._provider || (cfg.provider === 'platform' ? 'ai-70b' : cfg.provider);
+          d.warnings = (Array.isArray(d.warnings) ? d.warnings : []).filter(w => w !== 'missing_answer_key');
+          solved++;
+        }
+      });
+    };
+
+    for (let i = 0; i < batches.length; i += CONCURRENCY) {
+      const wave = batches.slice(i, i + CONCURRENCY);
+      const results = await Promise.allSettled(wave.map(solveBatch));
+      let authAbort = false;
+      results.forEach((r, wi) => {
+        processed += wave[wi].length;
+        if (r.status === 'rejected') {
+          lastError = r.reason?.message || 'AI proxy error';
+          if (/unauthorized|401|forbidden|403|invalid.*key/i.test(lastError)) authAbort = true;
+        }
+      });
+      if (typeof onProgress === 'function') {
+        onProgress({ processed: Math.min(processed, targets.length), total: targets.length, solved });
       }
+      if (authAbort && solved === 0) break;
     }
     return { answeredCount: solved, source: cfg.provider, error: lastError };
   }

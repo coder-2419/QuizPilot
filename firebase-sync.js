@@ -405,7 +405,7 @@
       status: ['draft', 'published', 'closed'].includes(quizInput.status) ? quizInput.status : 'published',
       joinCode,
       visibility: quizInput.visibility === 'public' ? 'public' : 'private',
-      durationMinutes: Math.max(1, Number(quizInput.durationMinutes) || 15),
+      durationMinutes: Number(quizInput.durationMinutes) === 0 ? 0 : Math.max(1, Number(quizInput.durationMinutes) || 15),
       questionDurationSec: Math.max(5, Number(quizInput.questionDurationSec) || 25),
       questionCount: sanitizedQuestions.length,
       totalMarks,
@@ -439,63 +439,89 @@
       return localVersion;
     }
 
-    const batch = db.batch();
-    batch.set(db.collection('quizzes').doc(quizId), quizDoc, { merge: true });
-    batch.set(db.collection('joinCodes').doc(joinCode), {
-      code: joinCode,
-      quizId,
-      ownerUid: uid,
-      title: quizDoc.title,
-      mode: quizDoc.mode,
-      status: quizDoc.status,
-      createdAt: serverTs()
-    });
-    batch.set(db.collection('quizzes').doc(quizId).collection('private').doc('answerKeys'), {
-      ownerUid: uid,
-      keysByQuestionId,
-      explanationsByQuestionId,
-      shortRulesByQuestionId,
-      updatedAt: serverTs()
-    });
+    const stripUndefined = obj => JSON.parse(JSON.stringify(obj, (_k, v) => (v === undefined ? null : v)));
+    const safeQuizDoc = {
+      ...stripUndefined(quizDoc),
+      updatedAt: serverTs(),
+      createdAt: quizInput.createdAt || serverTs()
+    };
 
-    // For self-paced Practice or published quizzes that explicitly permit participant instant review,
-    // allow reading reviewKeys ONLY after participant submission or practice mode.
-    if (quizDoc.mode === 'practice' || quizDoc.allowReview) {
-      batch.set(db.collection('quizzes').doc(quizId).collection('public').doc('reviewKeys'), {
+    try {
+      const batch = db.batch();
+      batch.set(db.collection('quizzes').doc(quizId), safeQuizDoc, { merge: true });
+      batch.set(db.collection('joinCodes').doc(joinCode), {
+        code: joinCode,
+        quizId,
         ownerUid: uid,
-        quizMode: quizDoc.mode,
-        allowReview: quizDoc.allowReview,
-        keysByQuestionId,
-        explanationsByQuestionId: quizDoc.showExplanations ? explanationsByQuestionId : {},
-        shortRulesByQuestionId,
+        title: quizDoc.title,
+        mode: quizDoc.mode,
+        status: quizDoc.status,
+        createdAt: serverTs()
+      });
+      batch.set(db.collection('quizzes').doc(quizId).collection('private').doc('answerKeys'), {
+        ownerUid: uid,
+        keysByQuestionId: stripUndefined(keysByQuestionId),
+        explanationsByQuestionId: stripUndefined(explanationsByQuestionId),
+        shortRulesByQuestionId: stripUndefined(shortRulesByQuestionId),
         updatedAt: serverTs()
       });
-    }
 
-    await batch.commit();
-    return { ...quizDoc, _localKeys: fullQuestionsWithKeys };
+      // For self-paced Practice or published quizzes that explicitly permit participant instant review,
+      // allow reading reviewKeys ONLY after participant submission or practice mode.
+      if (quizDoc.mode === 'practice' || quizDoc.allowReview) {
+        batch.set(db.collection('quizzes').doc(quizId).collection('public').doc('reviewKeys'), {
+          ownerUid: uid,
+          quizMode: quizDoc.mode,
+          allowReview: quizDoc.allowReview,
+          keysByQuestionId: stripUndefined(keysByQuestionId),
+          explanationsByQuestionId: quizDoc.showExplanations ? stripUndefined(explanationsByQuestionId) : {},
+          shortRulesByQuestionId: stripUndefined(shortRulesByQuestionId),
+          updatedAt: serverTs()
+        });
+      }
+
+      await batch.commit();
+      return { ...quizDoc, _localKeys: fullQuestionsWithKeys };
+    } catch (err) {
+      console.warn('saveQuiz Firestore fallback:', err);
+      const cache = readLocalCache();
+      const localVersion = { ...quizDoc, _localKeys: fullQuestionsWithKeys, _localOnly: true };
+      const idx = cache.quizzes.findIndex(q => q.id === quizId);
+      if (idx >= 0) cache.quizzes[idx] = localVersion;
+      else cache.quizzes.unshift(localVersion);
+      writeLocalCache(cache);
+      return localVersion;
+    }
   }
 
   async function loadQuizWithKeysForCreator(quizId) {
-    if (!db || String(quizId).startsWith('demo_')) {
+    const localFallback = () => {
       const qz = readLocalCache().quizzes.find(q => q.id === quizId);
       if (!qz) return null;
       return { quiz: qz, fullQuestions: qz._localKeys || qz.questions };
+    };
+    if (!db || String(quizId).startsWith('demo_')) {
+      return localFallback();
     }
-    const [quizSnap, keySnap] = await Promise.all([
-      db.collection('quizzes').doc(quizId).get(),
-      db.collection('quizzes').doc(quizId).collection('private').doc('answerKeys').get().catch(() => null)
-    ]);
-    if (!quizSnap.exists) return null;
-    const quiz = { id: quizSnap.id, ...quizSnap.data() };
-    const keysData = keySnap?.exists ? keySnap.data() : {};
-    const fullQuestions = (quiz.questions || []).map(q => ({
-      ...q,
-      answerKey: keysData.keysByQuestionId?.[q.id] ?? null,
-      explanationMd: keysData.explanationsByQuestionId?.[q.id] ?? null,
-      shortAnswerRules: keysData.shortRulesByQuestionId?.[q.id] ?? q.shortAnswerRules ?? null
-    }));
-    return { quiz, fullQuestions };
+    try {
+      const [quizSnap, keySnap] = await Promise.all([
+        db.collection('quizzes').doc(quizId).get(),
+        db.collection('quizzes').doc(quizId).collection('private').doc('answerKeys').get().catch(() => null)
+      ]);
+      if (!quizSnap.exists) return localFallback();
+      const quiz = { id: quizSnap.id, ...quizSnap.data() };
+      const keysData = keySnap?.exists ? keySnap.data() : {};
+      const fullQuestions = (quiz.questions || []).map(q => ({
+        ...q,
+        answerKey: keysData.keysByQuestionId?.[q.id] ?? null,
+        explanationMd: keysData.explanationsByQuestionId?.[q.id] ?? null,
+        shortAnswerRules: keysData.shortRulesByQuestionId?.[q.id] ?? q.shortAnswerRules ?? null
+      }));
+      return { quiz, fullQuestions };
+    } catch (err) {
+      console.warn('loadQuizWithKeysForCreator Firestore fallback:', err);
+      return localFallback();
+    }
   }
 
   async function lookupQuizByPin(rawCode) {
@@ -578,6 +604,8 @@
       currentQuestionIndex: 0,
       totalQuestions: (quiz.questions || []).length,
       questionStartedAtMs: Date.now(),
+      matchStartedAtMs: null,
+      durationMinutes: Number(quiz.durationMinutes) === 0 ? 0 : (Number(quiz.durationMinutes) || 15),
       questionDurationSec: Number(quiz.questionDurationSec) || 25,
       pacingMode,
       showLeaderboard: quiz.showLeaderboard !== false,
@@ -590,14 +618,36 @@
       updatedAt: serverTs()
     };
     if (db && hostUid && !hostUid.startsWith('local_') && hostUid !== 'demo') {
-      await db.collection('liveSessions').doc(code).set(payload);
+      try {
+        await db.collection('liveSessions').doc(code).set(payload);
+      } catch (err) {
+        console.warn('createOrResetLiveSession Firestore warning:', err);
+        payload._localOnly = true;
+      }
     }
     return payload;
   }
 
   async function updateLiveSessionHost(code, patch) {
     if (!db || !code) return;
-    await db.collection('liveSessions').doc(code).update({ ...patch, updatedAt: serverTs() });
+    try {
+      await db.collection('liveSessions').doc(code).update({ ...patch, updatedAt: serverTs() });
+    } catch (err) {
+      console.warn('updateLiveSessionHost warning:', err);
+    }
+  }
+
+  async function loadActiveHostedSessions(hostUid) {
+    if (!db || !hostUid || hostUid.startsWith('local_') || hostUid === 'demo') return [];
+    try {
+      const snap = await db.collection('liveSessions').where('hostUid', '==', hostUid).get();
+      return snap.docs
+        .map(d => d.data())
+        .filter(s => ['lobby', 'active', 'paused', 'revealed'].includes(s.status));
+    } catch (err) {
+      console.warn('loadActiveHostedSessions warning:', err);
+      return [];
+    }
   }
 
   async function writeLiveGradeForParticipant(code, participantUid, gradeData) {
@@ -799,6 +849,7 @@
     deleteQuiz,
     createOrResetLiveSession,
     updateLiveSessionHost,
+    loadActiveHostedSessions,
     writeLiveGradeForParticipant,
     joinLiveSessionAsParticipant,
     updateLiveParticipantState,

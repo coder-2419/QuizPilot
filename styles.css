@@ -931,6 +931,16 @@ button, input, select, textarea { font-family: inherit; }
 .app-prompt-overlay.active { display: flex; }
 .app-prompt-card { width: 100%; max-width: 420px; background: var(--surface-card); border: 1px solid var(--border-soft); border-radius: var(--radius-card); padding: 24px; box-shadow: var(--shadow-elevated), var(--inner-rim); }
 .app-prompt-icon { font-size: 1.5rem; margin-bottom: 8px; }
+@keyframes qpSpin { to { transform: rotate(360deg); } }
+.qp-buffer-spinner {
+  width: 42px;
+  height: 42px;
+  margin: 0 auto 14px;
+  border-radius: 50%;
+  border: 3px solid var(--border-soft);
+  border-top-color: var(--coral);
+  animation: qpSpin 0.75s linear infinite;
+}
 
 /* Role-Based UI Visibility & Entry Gate */
 body.role-player-only .creator-only-item { display: none !important; }
