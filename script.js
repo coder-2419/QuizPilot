@@ -408,6 +408,50 @@
     }
   }
 
+  function persistLastView() {
+    try {
+      localStorage.setItem('quizpilot_last_view_v1', JSON.stringify({
+        tab: state.activeTab,
+        banksSubTab: state.banksSubTab,
+        quizzesSubTab: state.quizzesSubTab,
+        aiStudioTab: state.aiStudioTab,
+        lockerTab: state.lockerTab
+      }));
+    } catch {}
+  }
+
+  function restoreLastView() {
+    try {
+      const raw = localStorage.getItem('quizpilot_last_view_v1');
+      if (!raw) return false;
+      const saved = JSON.parse(raw);
+      if (!saved || !saved.tab) return false;
+      const validTabs = ['studio', 'locker', 'leaderboard', 'banks', 'quizzes', 'settings'];
+      let targetTab = validTabs.includes(saved.tab) ? saved.tab : 'studio';
+      if (!isCreatorMode() && (targetTab === 'banks' || targetTab === 'quizzes')) {
+        targetTab = 'studio';
+      }
+      if (saved.banksSubTab) state.banksSubTab = saved.banksSubTab;
+      if (saved.quizzesSubTab) state.quizzesSubTab = saved.quizzesSubTab;
+      if (saved.aiStudioTab) state.aiStudioTab = saved.aiStudioTab;
+      if (saved.lockerTab) state.lockerTab = saved.lockerTab;
+      if (targetTab === 'studio') return false;
+      state.activeTab = targetTab;
+      ALL_SECTIONS.forEach(k => {
+        const sec = document.getElementById(`${k}Section`);
+        if (sec) sec.style.display = k === targetTab ? 'flex' : 'none';
+        const nav = document.getElementById(`nav-${k}`);
+        if (nav) nav.classList.toggle('active', k === targetTab);
+      });
+      const studioMob = document.getElementById('nav-quizzes');
+      if (studioMob) studioMob.classList.toggle('active', targetTab === 'quizzes' || targetTab === 'banks');
+      updateTopNavHighlight();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   function switchTab(tab) {
     if ((tab === 'banks' || tab === 'quizzes') && !isCreatorMode()) {
       chooseEntryIntent('create');
@@ -446,7 +490,7 @@
     const studioMob = document.getElementById('nav-quizzes');
     if (studioMob) studioMob.classList.toggle('active', tab === 'quizzes' || tab === 'banks');
     updateTopNavHighlight();
-    try { localStorage.setItem('quizpilot_last_view_v1', JSON.stringify({ tab: state.activeTab, banksSubTab: state.banksSubTab, quizzesSubTab: state.quizzesSubTab })); } catch {}
+    persistLastView();
     renderCurrentView();
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
@@ -3116,13 +3160,16 @@
           state.workspace = FB.readLocalCache();
         }
         syncRoleUiVisibility();
+        if (!firstAuthResolved && !hostRoomParam && !initialJoinParam) {
+          restoreLastView();
+        }
         updateHud();
         updateTopNavHighlight();
         renderCurrentView();
         if (!firstAuthResolved) {
           firstAuthResolved = true;
           dismissWithMinBeat();
-          maybeOpenGate();
+          if (state.activeTab === 'studio' || initialJoinParam) maybeOpenGate();
           if (typeof root.restoreHostedRoomsOnBoot === 'function') {
             await root.restoreHostedRoomsOnBoot();
           }
@@ -3134,11 +3181,14 @@
       });
     } else {
       syncRoleUiVisibility();
+      if (!hostRoomParam && !initialJoinParam) {
+        restoreLastView();
+      }
       updateHud();
       updateTopNavHighlight();
       renderCurrentView();
       dismissWithMinBeat();
-      maybeOpenGate();
+      if (state.activeTab === 'studio' || initialJoinParam) maybeOpenGate();
       if (typeof root.restoreHostedRoomsOnBoot === 'function') {
         await root.restoreHostedRoomsOnBoot();
       }
