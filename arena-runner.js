@@ -2788,11 +2788,15 @@
 
       <div class="runner-body">
         <div class="arena-centered-wrap">
-          <div class="aaa-match-progress-segments">
-            ${Array.from({ length: st.totalQuestions || 1 }).map((_, idx) => `
-              <span class="aaa-prog-seg ${idx < st.currentQuestionIndex ? 'is-done' : idx === st.currentQuestionIndex ? 'is-current' : ''}"></span>
-            `).join('')}
-          </div>
+          ${totalLiveQ > 40 ? `
+            <div class="progress-track" aria-label="Live quiz progress">
+              <div class="progress-fill" style="width:${Math.round(((displayIdx + 1) / Math.max(1, totalLiveQ)) * 100)}%;"></div>
+            </div>` : `
+            <div class="aaa-match-progress-segments">
+              ${Array.from({ length: totalLiveQ }).map((_, idx) => `
+                <span class="aaa-prog-seg ${idx === displayIdx ? 'is-current' : (R.answersByIdx?.[idx] || idx < st.currentQuestionIndex) ? 'is-done' : ''}"></span>
+              `).join('')}
+            </div>`}
 
           ${isRevealed ? `
             <div class="game-card ${!R.myGrade.lastQuestionCorrect && isAnswered ? 'is-wrong-wiggle' : ''}" style="background:${R.myGrade.lastQuestionCorrect ? 'var(--mint-soft)' : 'var(--wrong-soft)'}; border-color:${R.myGrade.lastQuestionCorrect ? 'var(--mint)' : 'var(--wrong)'}; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
@@ -2854,19 +2858,29 @@
               }).join('')}
             </div>
           `}
-          ${R.questions?.length > 1 && !R.quiz?.lockNavigation ? `
-            <div class="runner-nav-bar">
+          ${R.questions?.length > 1 ? `
+            <div class="runner-nav-bar runner-nav-card">
               <div class="runner-nav-actions">
-                <button type="button" class="btn-arcade btn-arcade-surface" ${displayIdx === 0 ? 'disabled' : ''} onclick="goToLiveQuestion(${displayIdx - 1});">← Prev</button>
+                <button type="button" class="btn-arcade btn-arcade-surface" ${displayIdx === 0 || R.quiz?.lockNavigation ? 'disabled' : ''} onclick="goToLiveQuestion(${displayIdx - 1});">← Prev</button>
                 <button type="button" class="btn-arcade btn-arcade-surface" onclick="skipLiveQuestion();">⏭ Skip</button>
                 <button type="button" class="btn-arcade btn-arcade-indigo" ${displayIdx >= totalLiveQ - 1 ? 'disabled' : ''} onclick="goToLiveQuestion(${displayIdx + 1});">Next →</button>
               </div>
-              <div class="palette-grid" aria-label="Live question navigation">
-                ${R.questions.map((_, idx) => `
-                  <button type="button" class="palette-pill ${R.answersByIdx?.[idx] ? 'is-answered' : ''} ${R.skippedByIdx?.[idx] ? 'is-skipped' : ''} ${idx === displayIdx ? 'is-current' : ''}" data-live-q-idx="${idx}" onclick="goToLiveQuestion(${idx});">${idx + 1}</button>
-                `).join('')}
-              </div>
-            </div>` : ''}
+              ${!R.quiz?.lockNavigation ? `
+                <div class="runner-palette-wrap">
+                  <div class="runner-palette-head">
+                    <span>Questions</span>
+                    <span>${Object.keys(R.answersByIdx || {}).length} / ${totalLiveQ} answered</span>
+                  </div>
+                  <div class="palette-grid" aria-label="Live question navigation">
+                    ${R.questions.map((_, idx) => `
+                      <button type="button" class="palette-pill ${R.answersByIdx?.[idx] ? 'is-answered' : ''} ${R.skippedByIdx?.[idx] ? 'is-skipped' : ''} ${idx === displayIdx ? 'is-current' : ''}" data-live-q-idx="${idx}" onclick="goToLiveQuestion(${idx});">${idx + 1}</button>
+                    `).join('')}
+                  </div>
+                </div>` : `<span class="game-pill pill-neutral">Navigation locked by host</span>`}
+            </div>` : (totalLiveQ > 1 ? `
+            <div class="runner-nav-bar runner-nav-card">
+              <span class="game-pill pill-neutral">Synced to host · Q ${displayIdx + 1} / ${totalLiveQ}</span>
+            </div>` : '')}
         </div>
       </div>`;
     updateLiveRunnerTimerDom();
@@ -3501,7 +3515,7 @@
             ${(R.reviewKeys?.explanationsByQuestionId?.[q.id] || q.explanationMd) ? `<div style="margin-top:6px; color:var(--text-sub);">${E.renderMathHtml(R.reviewKeys?.explanationsByQuestionId?.[q.id] || q.explanationMd)}</div>` : ''}
           </div>` : ''}</div>
 
-        <div class="runner-nav-bar">
+        <div class="runner-nav-bar runner-nav-card">
           <div class="runner-nav-actions">
             <button id="examPrevBtn" class="btn-arcade btn-arcade-surface" ${R.currentIndex===0 || R.quiz.lockNavigation ? 'disabled' : ''} onclick="goToExamQuestion(S.runner.currentIndex - 1);">← Prev</button>
             ${R.mode === 'practice' ? `<button id="examCheckBtn" class="btn-arcade btn-arcade-gold" onclick="checkPracticeInstantAnswer('${E.escapeAttr(q.id)}')">💡 Check Answer</button>` : ''}
@@ -3509,11 +3523,17 @@
             <button id="examNextBtn" class="btn-arcade btn-arcade-indigo" ${R.currentIndex>=R.questions.length-1 ? 'disabled' : ''} onclick="goToExamQuestion(S.runner.currentIndex + 1);">Next →</button>
           </div>
           ${!R.quiz.lockNavigation ? `
-            <div class="palette-grid" aria-label="Question navigation">
-              ${R.questions.map((pq, idx) => `
-                <button class="palette-pill ${R.answers[pq.id] ? 'is-answered' : ''} ${R.skipped?.[pq.id] ? 'is-skipped' : ''} ${R.flagged[pq.id] ? 'is-flagged' : ''} ${idx === R.currentIndex ? 'is-current' : ''}" data-q-idx="${idx}" onclick="goToExamQuestion(${idx});">${idx + 1}</button>
-              `).join('')}
-            </div>` : ''}
+            <div class="runner-palette-wrap">
+              <div class="runner-palette-head">
+                <span>Questions</span>
+                <span>${Object.keys(R.answers || {}).length} / ${R.questions.length} answered</span>
+              </div>
+              <div class="palette-grid" aria-label="Question navigation">
+                ${R.questions.map((pq, idx) => `
+                  <button class="palette-pill ${R.answers[pq.id] ? 'is-answered' : ''} ${R.skipped?.[pq.id] ? 'is-skipped' : ''} ${R.flagged[pq.id] ? 'is-flagged' : ''} ${idx === R.currentIndex ? 'is-current' : ''}" data-q-idx="${idx}" onclick="goToExamQuestion(${idx});">${idx + 1}</button>
+                `).join('')}
+              </div>
+            </div>` : `<span class="game-pill pill-neutral">Navigation locked by host</span>`}
         </div>
       </div>`;
   }
