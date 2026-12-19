@@ -1442,7 +1442,7 @@
 
     openCustomModal(`
       <h2 style="font-size:1.3rem; margin-bottom:12px;">${existing ? `✏️ Edit Question (v${q.version || 1})` : '➕ New Question'}</h2>
-      <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:12px;">
+      <div class="qp-grid-2" style="margin-bottom:12px;">
         <div>
           <label class="field-label">Type</label>
           <select id="qeType" class="arcade-select" onchange="toggleQeFields()">
@@ -1486,7 +1486,7 @@
         <input id="qeAltAnswer" class="arcade-input" value="${E.escapeAttr(formatAnswerKeySummary(q))}" placeholder="e.g. true OR 9.81 ± 0.1 OR answer1 | answer2">
       </div>
 
-      <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:8px; margin-bottom:12px;">
+      <div class="qp-grid-3" style="margin-bottom:12px;">
         <div><label class="field-label">Topic</label><input id="qeTopic" class="arcade-input" value="${E.escapeAttr(q.topic || '')}" placeholder="e.g. Kinematics"></div>
         <div><label class="field-label">Marks</label><input id="qeMarks" type="number" step="0.5" class="arcade-input" value="${q.marks || 1}"></div>
         <div><label class="field-label">Negative</label><input id="qeNeg" type="number" step="0.25" min="0" class="arcade-input" value="${q.negativeMarks || 0}"></div>
@@ -1920,7 +1920,7 @@
       <h2 style="font-size:1.3rem; margin-bottom:12px;">➕ Add Question to Import Queue</h2>
       <label class="field-label">Question Prompt</label>
       <textarea id="addImpStem" class="arcade-textarea" rows="3" style="margin-bottom:10px;" placeholder="Type your MCQ question..."></textarea>
-      <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:10px;">
+      <div class="qp-grid-2" style="margin-bottom:10px;">
         <div>
           <label class="field-label">Difficulty</label>
           <select id="addImpDiff" class="arcade-select">
@@ -2119,7 +2119,7 @@
       <label class="field-label">Question Stem ($LaTeX$ supported)</label>
       <textarea id="draftStem" class="arcade-textarea" rows="3" style="margin-bottom:12px;">${E.escapeHtml(d.stemMd)}</textarea>
       <label class="field-label">Difficulty &amp; Topic</label>
-      <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:12px;">
+      <div class="qp-grid-2" style="margin-bottom:12px;">
         <select id="draftDiff" class="arcade-select">
           <option value="easy" ${d.difficulty==='easy'?'selected':''}>Easy</option>
           <option value="medium" ${d.difficulty==='medium'?'selected':''}>Medium</option>

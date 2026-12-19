@@ -360,7 +360,7 @@
             <div style="display:flex; align-items:flex-end; gap:10px; flex-wrap:wrap;">
               <div>
                 <label class="field-label" for="mqBankSelect">1. Question Bank</label>
-                <select id="mqBankSelect" class="arcade-select" style="min-width:210px;">
+                <select id="mqBankSelect" class="arcade-select" style="width:100%; max-width:280px;">
                   ${(S.workspace.banks || []).map((b, i) => `<option value="${E.escapeAttr(b.id)}" ${i === 0 ? 'selected' : ''}>${E.escapeHtml(b.title)} (${b.questionCount || (S.workspace.questionsByBank[b.id] || []).length} Qs)</option>`).join('')}
                   <option value="all">All Question Banks</option>
                 </select>
@@ -411,7 +411,7 @@
             <textarea id="mqStem_${qi}" rows="2" class="arcade-textarea" placeholder="Type your question here...">${E.escapeHtml(q.stemMd)}</textarea>
 
             ${q.type === 'true_false' ? `
-              <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:12px;">
+              <div class="qp-grid-2" style="margin-top:12px;">
                 ${['True', 'False'].map((tfLabel, ti) => {
                   const isRight = (q.correctIndices || [0]).includes(ti);
                   return `
@@ -692,7 +692,7 @@
       <div style="max-height:72vh; overflow-y:auto; padding-right:4px;">
         <label class="field-label">Quiz Title</label>
         <input id="qbTitle" class="arcade-input" style="margin-bottom:10px;" placeholder="e.g. Midterm Physics Challenge">
-        <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:10px;">
+        <div class="qp-grid-2" style="margin-bottom:10px;">
           <div>
             <label class="field-label">Mode</label>
             <select id="qbMode" class="arcade-select">
@@ -706,7 +706,7 @@
             <input id="qbSubject" class="arcade-input" value="${E.escapeAttr(banks[0]?.subject || 'General')}">
           </div>
         </div>
-        <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:10px;">
+        <div class="qp-grid-2" style="gap:8px; margin-bottom:10px;">
           <div>
             <label class="field-label" for="qbDur">Exam Mins (0 = Unlimited)</label>
             <div style="display:flex; gap:8px; align-items:center;">
@@ -718,7 +718,7 @@
           </div>
           <div><label class="field-label" for="qbPass">Pass %</label><input id="qbPass" type="number" class="arcade-input" value="50" min="0" max="100"></div>
         </div>
-        <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:10px;">
+        <div class="qp-grid-2" style="gap:8px; margin-bottom:10px;">
           <div><label class="field-label">Start Window (Optional)</label><input id="qbStartAt" type="datetime-local" class="arcade-input"></div>
           <div><label class="field-label">End Window (Optional)</label><input id="qbEndAt" type="datetime-local" class="arcade-input"></div>
         </div>
@@ -731,7 +731,7 @@
           <label><input type="checkbox" id="qbShowLb" checked> Show Leaderboard</label>
         </div>
 
-        <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:12px;">
+        <div class="qp-grid-2" style="margin-bottom:12px;">
           <div>
             <label class="field-label">Multi-Select Partial Credit</label>
             <select id="qbPartial" class="arcade-select">
@@ -759,7 +759,7 @@
             <strong style="font-size:0.88rem;">⚡ Auto-Select by Difficulty</strong>
             <span id="qbBankDiffInfo" style="font-size:0.76rem; color:var(--text-secondary);">Available in bank: ${diffCounts.easy} Easy · ${diffCounts.medium} Med · ${diffCounts.hard} Hard</span>
           </div>
-          <div style="display:grid; grid-template-columns:repeat(3, 1fr) auto; gap:8px; align-items:end;">
+          <div class="qp-auto-select-grid">
             <div>
               <label class="field-label" for="qbAutoEasy">Easy</label>
               <input id="qbAutoEasy" type="number" min="0" max="${diffCounts.easy}" class="arcade-input" value="${initEasy}">
@@ -1711,7 +1711,7 @@
               .map(([k, v]) => `${v}× ${k}`).join(' · ') || `${count}× focus_loss`;
             const lastAt = flags.length ? new Date(flags[flags.length - 1].at).toLocaleTimeString() : 'Active';
             return `
-              <div class="aaa-lb-row" style="grid-template-columns:1.3fr 90px 1.6fr 95px 84px;">
+              <div class="aaa-lb-row qp-proctor-row">
                 <div><strong>${E.escapeHtml(p.displayName || 'Player')}</strong><div style="font-size:0.74rem; color:var(--text-sub);">${count} violation(s)</div></div>
                 <span class="game-pill ${sevCls}">${sev}</span>
                 <span class="aaa-lb-col-hide-sm" style="font-size:0.82rem; color:var(--text-sub);">${E.escapeHtml(summary)}</span>
@@ -2031,6 +2031,10 @@
     clearInterval(countdownHandle);
     clearTimeout(examAutosaveTimer);
     examAutosaveTimer = null;
+    if (S.runner?._autoNextTimer) {
+      clearTimeout(S.runner._autoNextTimer);
+      S.runner._autoNextTimer = null;
+    }
     document.removeEventListener('visibilitychange', onRunnerVisibilityChange);
     document.removeEventListener('fullscreenchange', onRunnerFullscreenChange);
     document.removeEventListener('webkitfullscreenchange', onRunnerFullscreenChange);
@@ -2082,7 +2086,7 @@
       hostLevel: myLevel
     });
 
-    setHudRoomPill(code);
+    setHudRoomPill(quiz.joinCode || null);
     S.runner = {
       type: 'live',
       code,
@@ -2095,6 +2099,11 @@
       session: liveSession,
       remotePlayers: {},
       myGrade: { score: 0, streak: 0, bestStreak: 0, rank: 1, correctCount: 0 },
+      questions: Array.isArray(quiz.questions) ? quiz.questions : [],
+      viewIndex: Number(liveSession?.currentQuestionIndex) || 0,
+      answersByIdx: {},
+      skippedByIdx: {},
+      _liveUserNavigated: false,
       localSubmittedIdx: -1,
       selectedChoice: null,
       prevXpBeforeMatch: S.profile?.xp || 0,
@@ -2121,8 +2130,12 @@
         S.runner.session = next;
         if (next.currentQuestionIndex !== prevIdx) {
           S.runner.localSubmittedIdx = -1;
-          S.runner.selectedChoice = null;
           lastUrgentTickSec = -1;
+          if (!S.runner._liveUserNavigated || prevStatus === 'lobby' || next.status === 'revealed') {
+            S.runner.viewIndex = Number(next.currentQuestionIndex) || 0;
+            const savedAtIdx = S.runner.answersByIdx?.[S.runner.viewIndex];
+            S.runner.selectedChoice = savedAtIdx ? savedAtIdx.choice : null;
+          }
         }
         if (prevStatus === 'lobby' && next.status === 'active') {
           triggerLaunchCountdownUi(() => renderLiveParticipantOverlay());
@@ -2393,11 +2406,65 @@
     AI.launchConfetti(2800);
   }
 
+  function getLiveDisplayIndex(R) {
+    const st = R?.session;
+    if (!st) return 0;
+    const total = Math.max(1, (R.questions?.length || st.totalQuestions || 1));
+    if (R.questions?.length && Number.isInteger(R.viewIndex)) {
+      return Math.max(0, Math.min(total - 1, R.viewIndex));
+    }
+    return Math.max(0, Math.min(total - 1, Number(st.currentQuestionIndex) || 0));
+  }
+
+  function getLiveActiveQuestion(R) {
+    const st = R?.session;
+    if (!st) return null;
+    const idx = getLiveDisplayIndex(R);
+    if (R.questions?.length && R.questions[idx]) return R.questions[idx];
+    return st.currentQuestion || null;
+  }
+
+  function goToLiveQuestion(nextIdx) {
+    const R = S.runner;
+    if (!R || R.type !== 'live' || !R.questions?.length) return;
+    if (R._autoNextTimer) {
+      clearTimeout(R._autoNextTimer);
+      R._autoNextTimer = null;
+    }
+    const clamped = Math.max(0, Math.min(R.questions.length - 1, Number(nextIdx) || 0));
+    if (clamped === getLiveDisplayIndex(R)) return;
+    R.viewIndex = clamped;
+    R._liveUserNavigated = true;
+    const saved = R.answersByIdx?.[clamped];
+    R.selectedChoice = saved ? saved.choice : null;
+    R.multiLiveSelection = new Set(saved?.answerObj?.optionIds || []);
+    if (Sfx) Sfx.click();
+    renderLiveParticipantOverlay();
+  }
+
+  function skipLiveQuestion() {
+    const R = S.runner;
+    if (!R || R.type !== 'live' || !R.questions?.length) return;
+    const idx = getLiveDisplayIndex(R);
+    if (!R.skippedByIdx) R.skippedByIdx = {};
+    R.skippedByIdx[idx] = true;
+    if (Sfx) Sfx.click();
+    if (idx < R.questions.length - 1) {
+      goToLiveQuestion(idx + 1);
+    } else {
+      root.showToast('Skipped last question.');
+      renderLiveParticipantOverlay();
+    }
+  }
+
   async function selectLiveTileAnswer(optionIdOrBool, explicitObj = null) {
     const R = S.runner;
-    if (!R || R.session.status !== 'active' || R.localSubmittedIdx === R.session.currentQuestionIndex) return;
-    const q = R.session.currentQuestion;
-    const qIdx = R.session.currentQuestionIndex;
+    if (!R || R.session.status !== 'active') return;
+    const qIdx = getLiveDisplayIndex(R);
+    const hasLocalList = Boolean(R.questions?.length);
+    const q = getLiveActiveQuestion(R);
+    if (!q) return;
+    if (!hasLocalList && R.localSubmittedIdx === qIdx) return;
     const elapsedMs = Date.now() - (R.session.questionStartedAtMs || Date.now());
     let answerObj = explicitObj;
     if (!answerObj) {
@@ -2420,6 +2487,9 @@
 
     R.selectedChoice = optionIdOrBool;
     R.localSubmittedIdx = qIdx;
+    if (!R.answersByIdx) R.answersByIdx = {};
+    R.answersByIdx[qIdx] = { choice: optionIdOrBool, answerObj };
+    if (R.skippedByIdx) delete R.skippedByIdx[qIdx];
     if (Sfx) Sfx.click();
 
     if (R.isSimulated) {
@@ -2466,6 +2536,16 @@
         console.warn('Live answer sync warning:', err);
         root.showToast('Network slow — retrying answer sync...');
       });
+      const totalQ = Math.max(1, R.questions?.length || R.session.totalQuestions || 1);
+      if (hasLocalList && (q.type === 'single_mcq' || q.type === 'true_false') && qIdx < totalQ - 1) {
+        if (R._autoNextTimer) clearTimeout(R._autoNextTimer);
+        R._autoNextTimer = setTimeout(() => {
+          R._autoNextTimer = null;
+          const cur = S.runner;
+          if (!cur || cur.type !== 'live' || cur.session.status !== 'active') return;
+          if (getLiveDisplayIndex(cur) === qIdx) goToLiveQuestion(qIdx + 1);
+        }, 180);
+      }
       return;
     }
     R.multiLiveSelection = new Set();
@@ -2659,9 +2739,15 @@
     }
 
     // 4. Active Match Arena HUD + 2x2 Color-Coded Tactile Tiles
-    const q = st.currentQuestion;
-    const isRevealed = st.status === 'revealed';
-    const isAnswered = R.localSubmittedIdx === st.currentQuestionIndex;
+    const totalLiveQ = Math.max(1, R.questions?.length || st.totalQuestions || 1);
+    const displayIdx = getLiveDisplayIndex(R);
+    const q = getLiveActiveQuestion(R);
+    const isRevealed = st.status === 'revealed' && displayIdx === st.currentQuestionIndex;
+    const savedAtIdx = R.answersByIdx?.[displayIdx];
+    const isAnswered = R.questions?.length
+      ? Boolean(savedAtIdx && R.isSimulated)
+      : (R.localSubmittedIdx === displayIdx);
+    const selectedChoice = savedAtIdx ? savedAtIdx.choice : R.selectedChoice;
     const opts = q?.type === 'true_false'
       ? [{ id: true, textMd: 'True' }, { id: false, textMd: 'False' }]
       : (q?.options || []);
@@ -2670,8 +2756,8 @@
     const liveRank = R.myGrade.rank || ((st.leaderboard || []).findIndex(x => x.uid === R.uid) + 1) || 1;
     const myAv = S.profile?.avatarConfig || (Av ? Av.loadLocalAvatarConfig() : null);
 
-    const qNumPad = String(st.currentQuestionIndex + 1).padStart(2, '0');
-    const qTotPad = String(st.totalQuestions || 1).padStart(2, '0');
+    const qNumPad = String(displayIdx + 1).padStart(2, '0');
+    const qTotPad = String(totalLiveQ).padStart(2, '0');
 
     ov.innerHTML = `
       <div class="runner-hud">
@@ -2752,7 +2838,7 @@
           ` : `
             <div class="arena-tiles-grid">
               ${opts.map((o, idx) => {
-                const selected = R.selectedChoice === o.id;
+                const selected = selectedChoice === o.id;
                 const correctId = st.revealedAnswerKey?.correctOptionId ?? st.revealedAnswerKey?.correctBoolean;
                 let stateCls = '';
                 if (isRevealed) {
@@ -2768,6 +2854,19 @@
               }).join('')}
             </div>
           `}
+          ${R.questions?.length > 1 && !R.quiz?.lockNavigation ? `
+            <div class="runner-nav-bar">
+              <div class="runner-nav-actions">
+                <button type="button" class="btn-arcade btn-arcade-surface" ${displayIdx === 0 ? 'disabled' : ''} onclick="goToLiveQuestion(${displayIdx - 1});">← Prev</button>
+                <button type="button" class="btn-arcade btn-arcade-surface" onclick="skipLiveQuestion();">⏭ Skip</button>
+                <button type="button" class="btn-arcade btn-arcade-indigo" ${displayIdx >= totalLiveQ - 1 ? 'disabled' : ''} onclick="goToLiveQuestion(${displayIdx + 1});">Next →</button>
+              </div>
+              <div class="palette-grid" aria-label="Live question navigation">
+                ${R.questions.map((_, idx) => `
+                  <button type="button" class="palette-pill ${R.answersByIdx?.[idx] ? 'is-answered' : ''} ${R.skippedByIdx?.[idx] ? 'is-skipped' : ''} ${idx === displayIdx ? 'is-current' : ''}" data-live-q-idx="${idx}" onclick="goToLiveQuestion(${idx});">${idx + 1}</button>
+                `).join('')}
+              </div>
+            </div>` : ''}
         </div>
       </div>`;
     updateLiveRunnerTimerDom();
@@ -2801,7 +2900,7 @@
       seed: `${quiz.id}_${user.uid}_${Date.now()}`
     });
 
-    setHudRoomPill(code);
+    setHudRoomPill(quiz.joinCode || null);
     S.runner = {
       type: 'exam',
       mode,
@@ -2911,6 +3010,10 @@
   function persistExamAutosave() {
     clearTimeout(examAutosaveTimer);
     examAutosaveTimer = null;
+    if (S.runner?._autoNextTimer) {
+      clearTimeout(S.runner._autoNextTimer);
+      S.runner._autoNextTimer = null;
+    }
     const R = S.runner;
     if (!R || R.type !== 'exam' || R.phase !== 'active') return;
     try {
@@ -3010,6 +3113,17 @@
       }
       const seg = document.querySelector(`#runnerOverlay .aaa-prog-seg[data-q-idx="${R.currentIndex}"]`);
       if (seg && !seg.classList.contains('is-current')) seg.classList.toggle('is-done', Boolean(ansObj));
+
+      if ((curQ.type === 'single_mcq' || curQ.type === 'true_false') && ansObj && R.mode !== 'practice' && R.currentIndex < R.questions.length - 1) {
+        const expectedIdx = R.currentIndex;
+        if (R._autoNextTimer) clearTimeout(R._autoNextTimer);
+        R._autoNextTimer = setTimeout(() => {
+          R._autoNextTimer = null;
+          const cur = S.runner;
+          if (!cur || cur.type !== 'exam' || cur.phase !== 'active') return;
+          if (cur.currentIndex === expectedIdx) goToExamQuestion(expectedIdx + 1);
+        }, 180);
+      }
       return;
     }
 
@@ -3170,6 +3284,10 @@
   function goToExamQuestion(nextIdx) {
     const R = S.runner;
     if (!R || R.type !== 'exam' || R.phase !== 'active') return;
+    if (R._autoNextTimer) {
+      clearTimeout(R._autoNextTimer);
+      R._autoNextTimer = null;
+    }
     const clamped = Math.max(0, Math.min(R.questions.length - 1, Number(nextIdx) || 0));
     if (clamped === R.currentIndex) return;
     const prevIdx = R.currentIndex;
@@ -3383,15 +3501,15 @@
             ${(R.reviewKeys?.explanationsByQuestionId?.[q.id] || q.explanationMd) ? `<div style="margin-top:6px; color:var(--text-sub);">${E.renderMathHtml(R.reviewKeys?.explanationsByQuestionId?.[q.id] || q.explanationMd)}</div>` : ''}
           </div>` : ''}</div>
 
-        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
-          <div style="display:flex; gap:8px;">
+        <div class="runner-nav-bar">
+          <div class="runner-nav-actions">
             <button id="examPrevBtn" class="btn-arcade btn-arcade-surface" ${R.currentIndex===0 || R.quiz.lockNavigation ? 'disabled' : ''} onclick="goToExamQuestion(S.runner.currentIndex - 1);">← Prev</button>
             ${R.mode === 'practice' ? `<button id="examCheckBtn" class="btn-arcade btn-arcade-gold" onclick="checkPracticeInstantAnswer('${E.escapeAttr(q.id)}')">💡 Check Answer</button>` : ''}
             <button id="examSkipBtn" type="button" class="btn-arcade btn-arcade-surface" onclick="skipExamQuestion();">⏭ Skip</button>
             <button id="examNextBtn" class="btn-arcade btn-arcade-indigo" ${R.currentIndex>=R.questions.length-1 ? 'disabled' : ''} onclick="goToExamQuestion(S.runner.currentIndex + 1);">Next →</button>
           </div>
           ${!R.quiz.lockNavigation ? `
-            <div class="palette-grid">
+            <div class="palette-grid" aria-label="Question navigation">
               ${R.questions.map((pq, idx) => `
                 <button class="palette-pill ${R.answers[pq.id] ? 'is-answered' : ''} ${R.skipped?.[pq.id] ? 'is-skipped' : ''} ${R.flagged[pq.id] ? 'is-flagged' : ''} ${idx === R.currentIndex ? 'is-current' : ''}" data-q-idx="${idx}" onclick="goToExamQuestion(${idx});">${idx + 1}</button>
               `).join('')}
@@ -3789,6 +3907,8 @@
     renderLiveParticipantOverlay,
     selectLiveTileAnswer,
     toggleLiveMultiChoice,
+    goToLiveQuestion,
+    skipLiveQuestion,
     goToExamQuestion,
     skipExamQuestion,
     pauseAndExitExam,
