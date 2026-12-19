@@ -472,7 +472,9 @@
 
   async function showQuizPublishedConfirmation(saved) {
     const durLabel = Number(saved.durationMinutes) === 0 ? 'Unlimited time' : `${saved.durationMinutes} min`;
-    const storageNote = saved._localOnly ? ' (saved locally for instant play)' : '';
+    const storageNote = saved._localOnly
+      ? ` (Saved locally only — friends on other devices cannot join yet${saved._saveError ? `: ${saved._saveError}` : ''})`
+      : '';
     const ok = await root.showAppPrompt({
       kind: 'confirm',
       title: 'Quiz Published & PIN Generated!',
@@ -1851,9 +1853,19 @@
     const playerName = E.sanitizeInput(rawName, 50) || 'Player';
     if (!code) return root.showAppPrompt({ title: 'PIN Required', message: 'Enter the Room PIN shared by your quiz host.' });
 
+    // Enter fullscreen synchronously inside the click gesture for remote live players
+    enterTestFullscreen();
     root.showToast(`Joining ${code}...`);
     const found = await FB.lookupQuizByPin(code);
+    if (found?.error === 'guest_auth_disabled') {
+      exitTestFullscreen();
+      return root.showAppPrompt({
+        title: 'Sign In Required to Join',
+        message: 'Guest anonymous sign-in is disabled on Firebase. Please sign in with Google or Email to join this quiz.'
+      });
+    }
     if (!found || !found.quiz) {
+      exitTestFullscreen();
       return root.showAppPrompt({ title: 'Quiz Not Found', message: `No quiz or squad room matches PIN "${code}". Check the code and try again.` });
     }
 
@@ -2114,6 +2126,7 @@
     const R = S.runner;
     if (!R || R.type !== 'live') return;
     R.myReady = !R.myReady;
+    if (R.myReady) enterTestFullscreen();
     if (Sfx) (R.myReady ? Sfx.readyLockIn() : Sfx.unready());
     if (!R.isSimulated && FB.db) {
       await FB.updateLiveParticipantState(R.code, R.uid, {
@@ -2775,20 +2788,36 @@
     renderExamRunnerOverlay();
   }
 
-  function resumeSavedExam() {
+  function pauseAndExitExam() {
+    const R = S.runner;
+    if (!R || R.type !== 'exam' || R.phase !== 'active') return;
+    R.pausedAtMs = Date.now();
+    persistExamAutosave();
+    cleanupRunner();
+    if (typeof root.renderCurrentView === 'function') root.renderCurrentView();
+    root.showToast('Test paused & saved! Resume anytime from where you left off.');
+  }
+
+  async function resumeSavedExam() {
     let saved = null;
     try { saved = JSON.parse(localStorage.getItem(root.CRASH_RECOVERY_KEY) || 'null'); } catch {}
     if (!saved) return;
+    enterTestFullscreen();
     cleanupRunner();
-    setHudRoomPill(code);
-    S.runner = { ...saved, phase: 'active' };
+    setHudRoomPill(saved.quiz?.joinCode || null);
+    S.runner = { ...saved, phase: 'active', pausedAtMs: null };
     document.body.classList.add('scroll-locked');
     document.getElementById('runnerOverlay').style.display = 'flex';
     document.addEventListener('visibilitychange', onRunnerVisibilityChange);
+    document.addEventListener('fullscreenchange', onRunnerFullscreenChange);
+    document.addEventListener('webkitfullscreenchange', onRunnerFullscreenChange);
     document.addEventListener('keydown', onArenaKeyDown);
     window.addEventListener('blur', onRunnerWindowBlur);
     document.addEventListener('copy', onRunnerCopyPaste);
     document.addEventListener('paste', onRunnerCopyPaste);
+    if (S.runner.mode === 'practice' && !S.runner.reviewKeys && S.runner.quiz) {
+      S.runner.reviewKeys = await FB.fetchReviewKeysForParticipant(S.runner.quiz).catch(() => null);
+    }
     startExamTimerLoop();
     renderExamRunnerOverlay();
   }
@@ -3121,6 +3150,7 @@
           ${!isFullscreenActive() ? `<button class="btn-aaa btn-aaa-gold btn-sm-aaa" onclick="enterTestFullscreen()">⛶ Fullscreen</button>` : ''}
           <button class="btn-arcade btn-arcade-surface btn-sm-arcade" onclick="S.runner.calcOpen=!S.runner.calcOpen; renderExamRunnerOverlay();">🧮 Calc</button>
           <span id="examTimerPill" class="game-pill ${(R.unlimitedTime || Number(R.quiz?.durationMinutes) === 0) ? 'pill-practice' : (R.remainingSec<60?'pill-live':'pill-neutral')}" style="font-size:0.9rem;">${(R.unlimitedTime || Number(R.quiz?.durationMinutes) === 0) ? '∞ Unlimited' : `⏱ ${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`}</span>
+          ${(R.unlimitedTime || Number(R.quiz?.durationMinutes) === 0) ? `<button type="button" class="btn-arcade btn-arcade-surface btn-sm-arcade" onclick="pauseAndExitExam()">⏸ Pause &amp; Exit</button>` : ''}
           <button class="btn-arcade btn-arcade-emerald btn-sm-arcade" onclick="submitActiveExam(false)">✓ Submit</button>
         </div>
       </div>
@@ -3563,6 +3593,7 @@
     renderLiveParticipantOverlay,
     selectLiveTileAnswer,
     toggleLiveMultiChoice,
+    pauseAndExitExam,
     resumeSavedExam,
     beginActiveExamPhase,
     setExamAnswer,

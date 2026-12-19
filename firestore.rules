@@ -547,7 +547,7 @@ service cloud.firestore {
         data.status in ['draft', 'published', 'closed'] &&
         isValidJoinCodeFormat(data.joinCode) &&
         data.visibility in ['public', 'private'] &&
-        data.durationMinutes is number && data.durationMinutes >= 1 && data.durationMinutes <= 1440 &&
+        data.durationMinutes is number && data.durationMinutes >= 0 && data.durationMinutes <= 1440 &&
         data.questionDurationSec is number && data.questionDurationSec >= 5 && data.questionDurationSec <= 3600 &&
         data.questionCount is number && data.questionCount >= 0 && data.questionCount <= 500 &&
         data.totalMarks is number && data.totalMarks >= 0 && data.totalMarks <= 100000 &&
@@ -627,6 +627,7 @@ service cloud.firestore {
         hasOnlyAllowedFields([
           'code', 'quizId', 'hostUid', 'hostName', 'hostAvatarConfig', 'hostLevel',
           'title', 'status', 'currentQuestionIndex', 'totalQuestions', 'questionStartedAtMs',
+          'matchStartedAtMs', 'durationMinutes',
           'questionDurationSec', 'pacingMode', 'showLeaderboard', 'currentQuestion',
           'revealedAnswerKey', 'revealedExplanation', 'questionStats', 'leaderboard',
           'participantCount', 'updatedAt'
@@ -642,6 +643,8 @@ service cloud.firestore {
         data.currentQuestionIndex is int && data.currentQuestionIndex >= 0 && data.currentQuestionIndex <= 500 &&
         data.totalQuestions is int && data.totalQuestions >= 0 && data.totalQuestions <= 500 &&
         data.questionStartedAtMs is number && data.questionStartedAtMs >= 0 &&
+        (!('matchStartedAtMs' in data) || data.matchStartedAtMs == null || (data.matchStartedAtMs is number && data.matchStartedAtMs >= 0)) &&
+        (!('durationMinutes' in data) || (data.durationMinutes is number && data.durationMinutes >= 0 && data.durationMinutes <= 1440)) &&
         data.questionDurationSec is number && data.questionDurationSec >= 5 && data.questionDurationSec <= 3600 &&
         data.pacingMode in ['timed', 'host', 'self'] &&
         data.showLeaderboard is bool &&

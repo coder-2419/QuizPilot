@@ -82,11 +82,16 @@
   async function ensureAnonymousGuest(displayName) {
     if (!auth) return { uid: `local_${Date.now()}`, isAnonymous: true, displayName: displayName || 'Player' };
     if (auth.currentUser) return auth.currentUser;
-    const cred = await auth.signInAnonymously();
-    if (displayName && cred.user) {
-      await cred.user.updateProfile({ displayName }).catch(() => {});
+    try {
+      const cred = await auth.signInAnonymously();
+      if (displayName && cred.user) {
+        await cred.user.updateProfile({ displayName }).catch(() => {});
+      }
+      return cred.user;
+    } catch (err) {
+      console.warn('Anonymous sign-in warning:', err);
+      return { uid: `local_${Date.now()}`, isAnonymous: true, displayName: displayName || 'Player', _anonFailed: true, _authError: err?.message || 'Anonymous sign-in failed' };
     }
-    return cred.user;
   }
 
   async function signInWithGoogle() {
@@ -485,7 +490,7 @@
     } catch (err) {
       console.warn('saveQuiz Firestore fallback:', err);
       const cache = readLocalCache();
-      const localVersion = { ...quizDoc, _localKeys: fullQuestionsWithKeys, _localOnly: true };
+      const localVersion = { ...quizDoc, _localKeys: fullQuestionsWithKeys, _localOnly: true, _saveError: err?.message || 'Firestore write rejected' };
       const idx = cache.quizzes.findIndex(q => q.id === quizId);
       if (idx >= 0) cache.quizzes[idx] = localVersion;
       else cache.quizzes.unshift(localVersion);
@@ -535,10 +540,14 @@
     if (!db) return null;
 
     // 2. Ensure Firebase session (anonymous guest if needed) before Firestore lookup
-    await ensureAnonymousGuest();
+    const guestUser = await ensureAnonymousGuest();
 
     // Check active live room first
-    const liveSnap = await db.collection('liveSessions').doc(code).get().catch(() => null);
+    let permDenied = false;
+    const liveSnap = await db.collection('liveSessions').doc(code).get().catch(e => {
+      if (e?.code === 'permission-denied') permDenied = true;
+      return null;
+    });
     if (liveSnap?.exists) {
       const liveData = liveSnap.data();
       const quizSnap = await db.collection('quizzes').doc(liveData.quizId).get().catch(() => null);
@@ -550,15 +559,21 @@
     }
 
     // Check joinCodes lookup
-    const codeSnap = await db.collection('joinCodes').doc(code).get().catch(() => null);
+    const codeSnap = await db.collection('joinCodes').doc(code).get().catch(e => {
+      if (e?.code === 'permission-denied') permDenied = true;
+      return null;
+    });
     if (codeSnap?.exists) {
       const meta = codeSnap.data();
-      const quizSnap = await db.collection('quizzes').doc(meta.quizId).get();
-      if (quizSnap.exists) {
+      const quizSnap = await db.collection('quizzes').doc(meta.quizId).get().catch(() => null);
+      if (quizSnap?.exists) {
         return { quiz: { id: quizSnap.id, ...quizSnap.data() }, source: 'firestore' };
       }
     }
 
+    if (permDenied && guestUser?._anonFailed) {
+      return { error: 'guest_auth_disabled', authError: guestUser._authError };
+    }
     return localMatch ? { quiz: localMatch, source: 'local' } : null;
   }
 
