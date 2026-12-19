@@ -2023,7 +2023,7 @@
     }
   }
 
-  function cleanupRunner() {
+  function cleanupRunner(opts = {}) {
     if (liveUnsubRunnerRoom) { liveUnsubRunnerRoom(); liveUnsubRunnerRoom = null; }
     if (liveUnsubRunnerPlayers) { liveUnsubRunnerPlayers(); liveUnsubRunnerPlayers = null; }
     if (liveUnsubRunnerGrade) { liveUnsubRunnerGrade(); liveUnsubRunnerGrade = null; }
@@ -2043,7 +2043,7 @@
     document.removeEventListener('copy', onRunnerCopyPaste);
     document.removeEventListener('paste', onRunnerCopyPaste);
     try { localStorage.removeItem(LIVE_PARTICIPANT_STORAGE_KEY); } catch {}
-    exitTestFullscreen();
+    if (!opts.keepFullscreen) exitTestFullscreen();
     setHudRoomPill(null);
     S.runner = null;
     const ov = document.getElementById('runnerOverlay');
@@ -2073,7 +2073,7 @@
   }
 
   async function startLiveParticipantRunner(quiz, initialLiveSession, code, playerName) {
-    cleanupRunner();
+    cleanupRunner({ keepFullscreen: true });
     const user = await FB.ensureAnonymousGuest(playerName);
     const uid = user.uid;
     const myLevel = root.getPlayerLevelInfo ? root.getPlayerLevelInfo(S.profile?.xp || 0).level : 1;
@@ -3048,7 +3048,7 @@
                       <button type="button" class="palette-pill ${R.answersByIdx?.[idx] ? 'is-answered' : ''} ${R.skippedByIdx?.[idx] ? 'is-skipped' : ''} ${idx === displayIdx ? 'is-current' : ''}" data-live-q-idx="${idx}" onclick="goToLiveQuestion(${idx});">${idx + 1}</button>
                     `).join('')}
                   </div>
-                </div>` : `<span class="game-pill pill-neutral">Navigation locked by host</span>`}
+                </div>` : ''}
             </div>` : (totalLiveQ > 1 ? `
             <div class="runner-nav-bar runner-nav-card">
               <span class="game-pill pill-neutral">Synced to host · Q ${displayIdx + 1} / ${totalLiveQ}</span>
@@ -3062,7 +3062,7 @@
   // 5. Scheduled Examination & Self-Paced Practice Runner (Crash Recovery!)
   // ========================================================================
   async function openExamRunner(quiz, mode, playerName) {
-    cleanupRunner();
+    cleanupRunner({ keepFullscreen: true });
     const user = await FB.ensureAnonymousGuest(playerName);
 
     // Check attempt limit and schedule window for Exams
@@ -3168,7 +3168,7 @@
       }
     }
     enterTestFullscreen();
-    cleanupRunner();
+    cleanupRunner({ keepFullscreen: true });
     setHudRoomPill(merged.quiz?.joinCode || null);
     S.runner = { ...merged, phase: 'active', pausedAtMs: null, _baseSaved: true };
     document.body.classList.add('scroll-locked');
@@ -3875,7 +3875,7 @@
                   <button class="palette-pill ${R.answers[pq.id] ? 'is-answered' : ''} ${R.skipped?.[pq.id] ? 'is-skipped' : ''} ${R.flagged[pq.id] ? 'is-flagged' : ''} ${idx === R.currentIndex ? 'is-current' : ''}" data-q-idx="${idx}" onclick="goToExamQuestion(${idx});">${idx + 1}</button>
                 `).join('')}
               </div>
-            </div>` : `<span class="game-pill pill-neutral">Navigation locked by host</span>`}
+            </div>` : ''}
         </div>
       </div>`;
   }
