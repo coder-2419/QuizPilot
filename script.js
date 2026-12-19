@@ -278,20 +278,24 @@
     const card = document.getElementById('entryGateCard');
     if (!ov || !card) return;
     if (state.entryGateStep === 'enter_choice') {
+      const pendingPinHtml = state.pendingJoinCode
+        ? `<div class="game-pill pill-exam" style="margin-bottom:8px;">JOINING PIN: ${E.escapeHtml(state.pendingJoinCode)}</div>`
+        : '';
       card.innerHTML = `
         <span class="aaa-kicker">JOIN A QUIZ</span>
-        <h1 id="entryGateTitle" style="font-size:2rem; margin:8px 0 6px;">How would you like to enter?</h1>
-        <p style="font-size:0.92rem; color:var(--text-secondary);">Sign in to save your XP, streaks &amp; stats, or jump straight in as a Guest.</p>
+        <div style="margin-top:6px;">${pendingPinHtml}</div>
+        <h1 id="entryGateTitle" style="font-size:2rem; margin:6px 0 6px;">Continue as Guest or Sign In?</h1>
+        <p style="font-size:0.92rem; color:var(--text-secondary);"><strong>Tip:</strong> Signing in preserves your quiz progress, scores, XP &amp; avatar across devices.</p>
         <div class="entry-choice-grid">
           <button type="button" class="entry-choice-card" onclick="enterPlayWithSignIn()">
             <span class="entry-choice-emoji">🔐</span>
-            <span class="entry-choice-title">Sign In &amp; Enter</span>
-            <span class="entry-choice-desc">Save your quiz scores, custom avatar &amp; XP across devices.</span>
+            <span class="entry-choice-title">Sign In &amp; Continue</span>
+            <span class="entry-choice-desc">Login preserves your quiz progress, scores, custom avatar &amp; XP across devices.</span>
           </button>
           <button type="button" class="entry-choice-card" onclick="enterAsGuest()">
             <span class="entry-choice-emoji">⚡</span>
             <span class="entry-choice-title">Continue as Guest</span>
-            <span class="entry-choice-desc">Enter immediately with a Room PIN — no account needed.</span>
+            <span class="entry-choice-desc">Enter immediately with a Room PIN — no account needed (progress stays on this browser only).</span>
           </button>
         </div>
         <div style="margin-top:16px;">
@@ -382,6 +386,12 @@
     closeEntryGate();
     syncRoleUiVisibility();
     switchTab('studio');
+    if (state.pendingJoinCode) {
+      const pin = state.pendingJoinCode;
+      state.pendingJoinCode = null;
+      setTimeout(() => openQuickJoinModal(pin), 120);
+      return;
+    }
     showToast('Entered as Guest! Type a Room PIN to join.');
   }
 
@@ -3034,7 +3044,7 @@
     const hostRoomParam = urlParams.get('hostRoom');
     const hostQuizParam = urlParams.get('quizId');
     if (initialJoinParam) {
-      state.entryGateStep = 'done';
+      state.pendingJoinCode = initialJoinParam.toUpperCase();
       state.appRoleMode = 'player';
     }
     if (hostRoomParam) {
@@ -3044,7 +3054,12 @@
 
     const maybeOpenGate = () => {
       if (state.entryGateStep !== 'done' && !isCreatorMode()) {
-        setTimeout(() => openEntryGate('choose'), 320);
+        const startStep = state.pendingJoinCode ? 'enter_choice' : 'choose';
+        setTimeout(() => openEntryGate(startStep), 260);
+      } else if (state.pendingJoinCode && isCreatorMode()) {
+        const pin = state.pendingJoinCode;
+        state.pendingJoinCode = null;
+        setTimeout(() => openQuickJoinModal(pin), 200);
       }
     };
 
@@ -3064,6 +3079,11 @@
             state.pendingEntryIntent = null;
             state.entryGateStep = 'done';
             closeEntryGate();
+            if (state.pendingJoinCode && firstAuthResolved) {
+              const pin = state.pendingJoinCode;
+              state.pendingJoinCode = null;
+              setTimeout(() => openQuickJoinModal(pin), 160);
+            }
             try {
               const cloud = await FB.loadCreatorWorkspace(user.uid);
               state.workspace = {
@@ -3128,9 +3148,11 @@
       }
     }
 
-    // Support direct ?join=QP-4821 invite URLs
-    if (initialJoinParam) {
-      setTimeout(() => openQuickJoinModal(initialJoinParam.toUpperCase()), 250);
+    // Support direct ?join=QP-4821 invite URLs (only auto-open modal after Guest/Login choice resolves)
+    if (initialJoinParam && state.user && !state.user.isAnonymous && state.pendingJoinCode) {
+      const pin = state.pendingJoinCode;
+      state.pendingJoinCode = null;
+      setTimeout(() => openQuickJoinModal(pin), 250);
     }
 
     // Register Service Worker for offline PWA shell

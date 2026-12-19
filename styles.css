@@ -883,6 +883,7 @@ button, input, select, textarea { font-family: inherit; }
   color: var(--text-primary); font-family: var(--font-mono); font-weight: 700; cursor: pointer;
 }
 .palette-pill.is-answered { background: var(--mint); border-color: var(--mint-lip); color: #FFFFFF; }
+.palette-pill.is-skipped { background: var(--coral-soft); border-color: var(--coral); color: var(--coral); }
 .palette-pill.is-flagged { background: var(--marigold); border-color: var(--marigold-lip); color: #111215; }
 .palette-pill.is-current { box-shadow: 0 0 0 2px var(--sky); }
 

@@ -1731,7 +1731,7 @@
             <strong style="font-family:var(--font-mono); font-size:0.95rem; letter-spacing:0.08em;">PIN: ${E.escapeHtml(st.code)}</strong>
           </div>
           <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-            ${!isFullscreenActive() ? `<button class="btn-party btn-party-gold btn-tier-sm" onclick="enterTestFullscreen()">⛶ Fullscreen</button>` : ''}
+            ${(isFullscreenSupported() && !isFullscreenActive()) ? `<button class="btn-party btn-party-gold btn-tier-sm" onclick="enterTestFullscreen()">⛶ Fullscreen</button>` : ''}
             <button class="btn-party btn-party-subtle btn-tier-sm" onclick="closeLiveHostFullscreen()">EXIT FULLSCREEN</button>
           </div>
         </div>
@@ -1855,37 +1855,51 @@
 
     // Enter fullscreen synchronously inside the click gesture for remote live players
     enterTestFullscreen();
-    root.showToast(`Joining ${code}...`);
-    const found = await FB.lookupQuizByPin(code);
-    if (found?.error === 'guest_auth_disabled') {
-      exitTestFullscreen();
-      return root.showAppPrompt({
-        title: 'Sign In Required to Join',
-        message: `Guest anonymous sign-in is disabled on Firebase (${found.authError || 'enable Anonymous in Firebase Console'}). Please sign in with Google or Email to join this quiz.`
-      });
-    }
-    if (found?.error === 'permission_denied' || found?.error === 'quiz_load_failed') {
-      exitTestFullscreen();
-      return root.showAppPrompt({
-        title: 'Could Not Load Quiz',
-        message: `Room "${code}" encountered a database error: ${found.detail || found.error}`
-      });
-    }
-    if (!found || !found.quiz) {
-      exitTestFullscreen();
-      return root.showAppPrompt({ title: 'Quiz Not Found', message: `No quiz or squad room matches PIN "${code}". Check the code and make sure the host published it online.` });
-    }
+    showCreatingBufferPrompt(`Joining ${code}...`, 'Connecting to the quiz room and loading questions. Please wait.');
 
-    if (Sfx) Sfx.join();
-    if (found.liveSession || found.quiz.mode === 'live') {
-      return startLiveParticipantRunner(found.quiz, found.liveSession, code, playerName);
+    try {
+      const found = await FB.lookupQuizByPin(code);
+      if (found?.error === 'guest_auth_disabled') {
+        hideCreatingBufferPrompt();
+        exitTestFullscreen();
+        return root.showAppPrompt({
+          title: 'Sign In Required to Join',
+          message: `Guest anonymous sign-in is disabled on Firebase (${found.authError || 'enable Anonymous in Firebase Console'}). Please sign in with Google or Email to join this quiz.`
+        });
+      }
+      if (found?.error === 'permission_denied' || found?.error === 'quiz_load_failed') {
+        hideCreatingBufferPrompt();
+        exitTestFullscreen();
+        return root.showAppPrompt({
+          title: 'Could Not Load Quiz',
+          message: `Room "${code}" encountered a database error: ${found.detail || found.error}`
+        });
+      }
+      if (!found || !found.quiz) {
+        hideCreatingBufferPrompt();
+        exitTestFullscreen();
+        return root.showAppPrompt({ title: 'Quiz Not Found', message: `No quiz or squad room matches PIN "${code}". Check the code and make sure the host published it online.` });
+      }
+
+      if (Sfx) Sfx.join();
+      if (typeof root.forceCloseModal === 'function') root.forceCloseModal();
+      hideCreatingBufferPrompt();
+      if (found.liveSession || found.quiz.mode === 'live') {
+        return startLiveParticipantRunner(found.quiz, found.liveSession, code, playerName);
+      }
+      return openExamRunner(found.quiz, found.quiz.mode === 'exam' ? 'exam' : 'practice', playerName);
+    } catch (err) {
+      hideCreatingBufferPrompt();
+      exitTestFullscreen();
+      console.error('joinQuizByPin error:', err);
+      return root.showAppPrompt({ title: 'Could Not Join Quiz', message: err?.message || 'An unexpected error occurred while joining.' });
     }
-    return openExamRunner(found.quiz, found.quiz.mode === 'exam' ? 'exam' : 'practice', playerName);
   }
 
   async function startLocalOrRemoteQuiz(quizId, mode) {
     const qz = (S.workspace.quizzes || []).find(q => q.id === quizId);
     if (!qz) return root.showToast('Quiz not found.');
+    enterTestFullscreen();
     const callsign = S.profile.nickname || S.profile.displayName || 'Player';
     if (mode === 'live' || qz.mode === 'live') {
       return startLiveParticipantRunner(qz, null, qz.joinCode, callsign);
@@ -1893,16 +1907,41 @@
     return openExamRunner(qz, mode, callsign);
   }
 
+  function isFullscreenSupported() {
+    const target = document.documentElement;
+    if (!target) return false;
+    const enabled = typeof document.fullscreenEnabled === 'boolean'
+      ? document.fullscreenEnabled
+      : (typeof document.webkitFullscreenEnabled === 'boolean' ? document.webkitFullscreenEnabled : true);
+    return Boolean(enabled && (target.requestFullscreen || target.webkitRequestFullscreen));
+  }
+
   function isFullscreenActive() {
     return Boolean(document.fullscreenElement || document.webkitFullscreenElement);
   }
 
+  function isStandalonePwa() {
+    return Boolean(window.matchMedia?.('(display-mode: standalone), (display-mode: fullscreen)').matches || window.navigator?.standalone);
+  }
+
   function enterTestFullscreen() {
     const target = document.documentElement;
-    if (!target || isFullscreenActive()) return;
+    if (!target || isFullscreenActive() || isStandalonePwa()) return;
+    if (!isFullscreenSupported()) {
+      if (!enterTestFullscreen._iosHintShown && /iPhone|iPad|iPod/i.test(navigator.userAgent || '')) {
+        enterTestFullscreen._iosHintShown = true;
+        root.showToast('On iPhone Safari, tap Share → Add to Home Screen for fullscreen mode.');
+      }
+      return;
+    }
     try {
       if (target.requestFullscreen) {
-        const p = target.requestFullscreen();
+        let p;
+        try {
+          p = target.requestFullscreen({ navigationUI: 'hide' });
+        } catch {
+          p = target.requestFullscreen();
+        }
         if (p && typeof p.catch === 'function') p.catch(() => {});
       } else if (target.webkitRequestFullscreen) {
         target.webkitRequestFullscreen();
@@ -1946,6 +1985,7 @@
   }
 
   function onRunnerFullscreenChange() {
+    if (!isFullscreenSupported()) return;
     const R = S.runner;
     if (!R) return;
     const activeExam = R.type === 'exam' && R.phase === 'active';
@@ -2655,7 +2695,7 @@
             const rem = Math.max(0, Math.ceil(durSec - (Date.now() - startMs) / 1000));
             return `⏱ ${String(Math.floor(rem / 60)).padStart(2, '0')}:${String(rem % 60).padStart(2, '0')}`;
           })()}</strong>
-          ${!isFullscreenActive() ? `<button class="btn-party btn-party-subtle btn-tier-sm" onclick="enterTestFullscreen()" title="Enter Fullscreen Test Mode">FULLSCREEN</button>` : ''}
+          ${(isFullscreenSupported() && !isFullscreenActive()) ? `<button class="btn-party btn-party-subtle btn-tier-sm" onclick="enterTestFullscreen()" title="Enter Fullscreen Test Mode">FULLSCREEN</button>` : ''}
           <button class="btn-party btn-party-subtle btn-tier-sm" onclick="cleanupRunner()">EXIT</button>
         </div>
       </div>
@@ -2805,14 +2845,47 @@
     root.showToast('Test paused & saved! Resume anytime from where you left off.');
   }
 
+  const EXAM_BASE_RECOVERY_KEY = 'quizpilot_active_attempt_base_v2';
+
+  function writeExamRecoveryBase(R) {
+    if (!R || R.type !== 'exam') return;
+    try {
+      localStorage.setItem(EXAM_BASE_RECOVERY_KEY, JSON.stringify({
+        quiz: R.quiz,
+        questions: R.questions,
+        uid: R.uid,
+        playerName: R.playerName
+      }));
+      R._baseSaved = true;
+    } catch {}
+  }
+
+  function clearExamRecoveryKeys() {
+    try {
+      localStorage.removeItem(root.CRASH_RECOVERY_KEY);
+      localStorage.removeItem(EXAM_BASE_RECOVERY_KEY);
+    } catch {}
+  }
+
   async function resumeSavedExam() {
     let saved = null;
     try { saved = JSON.parse(localStorage.getItem(root.CRASH_RECOVERY_KEY) || 'null'); } catch {}
     if (!saved) return;
+    let merged = saved;
+    if (saved._usesBase || !saved.questions) {
+      let base = null;
+      try { base = JSON.parse(localStorage.getItem(EXAM_BASE_RECOVERY_KEY) || 'null'); } catch {}
+      if (base && base.quiz && Array.isArray(base.questions)) {
+        merged = { ...base, ...saved };
+      } else {
+        clearExamRecoveryKeys();
+        return root.showToast('Saved attempt data was unavailable — please start the quiz again.');
+      }
+    }
     enterTestFullscreen();
     cleanupRunner();
-    setHudRoomPill(saved.quiz?.joinCode || null);
-    S.runner = { ...saved, phase: 'active', pausedAtMs: null };
+    setHudRoomPill(merged.quiz?.joinCode || null);
+    S.runner = { ...merged, phase: 'active', pausedAtMs: null, _baseSaved: true };
     document.body.classList.add('scroll-locked');
     document.getElementById('runnerOverlay').style.display = 'flex';
     document.addEventListener('visibilitychange', onRunnerVisibilityChange);
@@ -2841,14 +2914,32 @@
     const R = S.runner;
     if (!R || R.type !== 'exam' || R.phase !== 'active') return;
     try {
-      const { reviewKeys, gradedResult, ...leanRunner } = R;
-      localStorage.setItem(root.CRASH_RECOVERY_KEY, JSON.stringify({ ...leanRunner, quizTitle: R.quiz.title }));
+      if (!R._baseSaved) writeExamRecoveryBase(R);
+      // Save only the tiny dynamic delta (< 1 KB) instead of re-serializing all questions & diagrams!
+      localStorage.setItem(root.CRASH_RECOVERY_KEY, JSON.stringify({
+        type: 'exam',
+        phase: R.phase,
+        mode: R.mode,
+        quizTitle: R.quiz?.title || 'Quiz',
+        quizId: R.quiz?.id || null,
+        currentIndex: R.currentIndex || 0,
+        answers: R.answers || {},
+        skipped: R.skipped || {},
+        flagged: R.flagged || {},
+        tabSwitchCount: R.tabSwitchCount || 0,
+        suspiciousLog: R.suspiciousLog || [],
+        startedAtMs: R.startedAtMs || null,
+        unlimitedTime: Boolean(R.unlimitedTime),
+        remainingSec: R.remainingSec || 0,
+        pausedAtMs: R.pausedAtMs || null,
+        _usesBase: true
+      }));
     } catch {}
   }
 
   function scheduleExamAutosave() {
     clearTimeout(examAutosaveTimer);
-    examAutosaveTimer = setTimeout(persistExamAutosave, 400);
+    examAutosaveTimer = setTimeout(persistExamAutosave, 250);
   }
 
   async function beginActiveExamPhase() {
@@ -2891,6 +2982,7 @@
     const R = S.runner;
     if (!R) return;
     R.answers[qId] = ansObj;
+    if (R.skipped && ansObj) delete R.skipped[qId];
     if (Sfx) Sfx.click();
     scheduleExamAutosave();
 
@@ -2912,13 +3004,38 @@
         tile.classList.toggle('selected', isSel);
       });
       const pill = document.querySelector(`#runnerOverlay .palette-pill[data-q-idx="${R.currentIndex}"]`);
-      if (pill) pill.classList.toggle('is-answered', Boolean(ansObj));
+      if (pill) {
+        pill.classList.remove('is-skipped');
+        pill.classList.toggle('is-answered', Boolean(ansObj));
+      }
       const seg = document.querySelector(`#runnerOverlay .aaa-prog-seg[data-q-idx="${R.currentIndex}"]`);
       if (seg && !seg.classList.contains('is-current')) seg.classList.toggle('is-done', Boolean(ansObj));
       return;
     }
 
     renderExamRunnerOverlay();
+  }
+
+  function skipExamQuestion() {
+    const R = S.runner;
+    if (!R || R.type !== 'exam' || R.phase !== 'active') return;
+    const q = R.questions?.[R.currentIndex];
+    if (!q) return;
+    if (!R.skipped) R.skipped = {};
+    delete R.answers[q.id];
+    R.skipped[q.id] = true;
+    const pill = document.querySelector(`#runnerOverlay .palette-pill[data-q-idx="${R.currentIndex}"]`);
+    if (pill) {
+      pill.classList.remove('is-answered');
+      pill.classList.add('is-skipped');
+    }
+    if (Sfx) Sfx.click();
+    scheduleExamAutosave();
+    if (R.currentIndex < R.questions.length - 1) {
+      goToExamQuestion(R.currentIndex + 1);
+    } else {
+      root.showToast('Skipped last question — click Submit when ready.');
+    }
   }
 
   function toggleFlagQuestion(qId) {
@@ -2952,7 +3069,7 @@
     }
 
     clearInterval(runnerTimerHandle);
-    localStorage.removeItem(root.CRASH_RECOVERY_KEY);
+    clearExamRecoveryKeys();
     if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(() => {});
 
     // Fetch review keys if allowed or creator is testing own quiz
@@ -3047,6 +3164,73 @@
       Sfx.podium();
     }
     root.updateHud();
+    renderExamRunnerOverlay();
+  }
+
+  function goToExamQuestion(nextIdx) {
+    const R = S.runner;
+    if (!R || R.type !== 'exam' || R.phase !== 'active') return;
+    const clamped = Math.max(0, Math.min(R.questions.length - 1, Number(nextIdx) || 0));
+    if (clamped === R.currentIndex) return;
+    const prevIdx = R.currentIndex;
+    R.currentIndex = clamped;
+    scheduleExamAutosave();
+
+    // Fast in-place swap of ONLY the question card, options, and explanation (zero full-page rebuild)
+    const q = R.questions[clamped];
+    const qCard = document.getElementById('examActiveQuestionCard');
+    const optWrap = document.getElementById('examOptionsWrap');
+    const expWrap = document.getElementById('examExplanationWrap');
+    const counterPill = document.getElementById('examQCounterPill');
+    const prevBtn = document.getElementById('examPrevBtn');
+    const nextBtn = document.getElementById('examNextBtn');
+    const checkBtn = document.getElementById('examCheckBtn');
+    const progFill = document.getElementById('examProgressFill');
+
+    if (q && qCard && optWrap && expWrap) {
+      if (counterPill) counterPill.textContent = `Q${clamped + 1} / ${R.questions.length}`;
+      if (prevBtn) prevBtn.disabled = clamped === 0 || Boolean(R.quiz.lockNavigation);
+      if (nextBtn) nextBtn.disabled = clamped >= R.questions.length - 1;
+      if (checkBtn) checkBtn.setAttribute('onclick', `checkPracticeInstantAnswer('${E.escapeAttr(q.id)}')`);
+      if (progFill) progFill.style.width = `${Math.round(((clamped + 1) / Math.max(1, R.questions.length)) * 100)}%`;
+
+      qCard.innerHTML = `
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+          <span class="game-pill pill-neutral">${q.marks || 1} Marks${q.negativeMarks ? ` · -${q.negativeMarks}` : ''}</span>
+          <button class="btn-arcade btn-arcade-surface btn-sm-arcade" onclick="toggleFlagQuestion('${E.escapeAttr(q.id)}')">${R.flagged[q.id] ? '🚩 Flagged' : '🏳 Mark Review'}</button>
+        </div>
+        <div style="font-size:1.18rem; font-weight:700; line-height:1.55;">${E.renderMathHtml(q.stemMd)}</div>
+        ${E.sanitizeImageDataUrl(q.cropDataUrl) ? `<img src="${E.sanitizeImageDataUrl(q.cropDataUrl)}" class="crop-thumb" style="margin-top:12px;" alt="Figure">` : ''}`;
+
+      const myAns = R.answers[q.id];
+      const checkedNow = Boolean(R.practiceChecked[q.id]);
+      const practiceKey = R.reviewKeys?.keysByQuestionId?.[q.id];
+      optWrap.innerHTML = renderExamInputControls(q, myAns, checkedNow, practiceKey);
+
+      expWrap.innerHTML = (checkedNow && practiceKey) ? `
+        <div class="game-card" style="background:var(--bg-elevated);">
+          <strong>Answer Key:</strong> ${E.escapeHtml(root.formatAnswerKeySummary({ answerKey: practiceKey }))}
+          ${(R.reviewKeys?.explanationsByQuestionId?.[q.id] || q.explanationMd) ? `<div style="margin-top:6px; color:var(--text-sub);">${E.renderMathHtml(R.reviewKeys?.explanationsByQuestionId?.[q.id] || q.explanationMd)}</div>` : ''}
+        </div>` : '';
+
+      const oldPill = document.querySelector(`#runnerOverlay .palette-pill[data-q-idx="${prevIdx}"]`);
+      const newPill = document.querySelector(`#runnerOverlay .palette-pill[data-q-idx="${clamped}"]`);
+      if (oldPill) oldPill.classList.remove('is-current');
+      if (newPill) newPill.classList.add('is-current');
+
+      const oldSeg = document.querySelector(`#runnerOverlay .aaa-prog-seg[data-q-idx="${prevIdx}"]`);
+      const newSeg = document.querySelector(`#runnerOverlay .aaa-prog-seg[data-q-idx="${clamped}"]`);
+      if (oldSeg) {
+        oldSeg.classList.remove('is-current');
+        if (R.answers[R.questions[prevIdx]?.id]) oldSeg.classList.add('is-done');
+      }
+      if (newSeg) {
+        newSeg.classList.remove('is-done');
+        newSeg.classList.add('is-current');
+      }
+      return;
+    }
+
     renderExamRunnerOverlay();
   }
 
@@ -3150,11 +3334,11 @@
       <div class="runner-hud">
         <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
           <strong>${E.escapeHtml(R.quiz.title)}</strong>
-          <span class="game-pill pill-exam">Q${R.currentIndex + 1} / ${R.questions.length}</span>
+          <span id="examQCounterPill" class="game-pill pill-exam">Q${R.currentIndex + 1} / ${R.questions.length}</span>
           ${R.tabSwitchCount > 0 ? `<span class="game-pill pill-warn">Tab Switches: ${R.tabSwitchCount}</span>` : ''}
         </div>
         <div style="display:flex; align-items:center; gap:8px;">
-          ${!isFullscreenActive() ? `<button class="btn-aaa btn-aaa-gold btn-sm-aaa" onclick="enterTestFullscreen()">⛶ Fullscreen</button>` : ''}
+          ${(isFullscreenSupported() && !isFullscreenActive()) ? `<button class="btn-aaa btn-aaa-gold btn-sm-aaa" onclick="enterTestFullscreen()">⛶ Fullscreen</button>` : ''}
           <button class="btn-arcade btn-arcade-surface btn-sm-arcade" onclick="S.runner.calcOpen=!S.runner.calcOpen; renderExamRunnerOverlay();">🧮 Calc</button>
           <span id="examTimerPill" class="game-pill ${(R.unlimitedTime || Number(R.quiz?.durationMinutes) === 0) ? 'pill-practice' : (R.remainingSec<60?'pill-live':'pill-neutral')}" style="font-size:0.9rem;">${(R.unlimitedTime || Number(R.quiz?.durationMinutes) === 0) ? '∞ Unlimited' : `⏱ ${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`}</span>
           ${(R.unlimitedTime || Number(R.quiz?.durationMinutes) === 0) ? `<button type="button" class="btn-arcade btn-arcade-surface btn-sm-arcade" onclick="pauseAndExitExam()">⏸ Pause &amp; Exit</button>` : ''}
@@ -3163,11 +3347,15 @@
       </div>
 
       <div class="runner-body">
-        <div class="aaa-match-progress-segments">
-          ${R.questions.map((pq, idx) => `
-            <span class="aaa-prog-seg ${idx === R.currentIndex ? 'is-current' : R.answers[pq.id] ? 'is-done' : ''}" data-q-idx="${idx}"></span>
-          `).join('')}
-        </div>
+        ${R.questions.length > 40 ? `
+          <div class="progress-track" aria-label="Quiz progress">
+            <div id="examProgressFill" class="progress-fill" style="width:${Math.round(((R.currentIndex + 1) / Math.max(1, R.questions.length)) * 100)}%;"></div>
+          </div>` : `
+          <div class="aaa-match-progress-segments">
+            ${R.questions.map((pq, idx) => `
+              <span class="aaa-prog-seg ${idx === R.currentIndex ? 'is-current' : R.answers[pq.id] ? 'is-done' : ''}" data-q-idx="${idx}"></span>
+            `).join('')}
+          </div>`}
 
         ${R.calcOpen ? `
           <div class="game-card" style="padding:14px;">
@@ -3178,7 +3366,7 @@
             </div>
           </div>` : ''}
 
-        <div class="game-card" style="padding:26px;">
+        <div id="examActiveQuestionCard" class="game-card" style="padding:26px;">
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
             <span class="game-pill pill-neutral">${q.marks || 1} Marks${q.negativeMarks ? ` · -${q.negativeMarks}` : ''}</span>
             <button class="btn-arcade btn-arcade-surface btn-sm-arcade" onclick="toggleFlagQuestion('${E.escapeAttr(q.id)}')">${R.flagged[q.id] ? '🚩 Flagged' : '🏳 Mark Review'}</button>
@@ -3187,24 +3375,25 @@
           ${E.sanitizeImageDataUrl(q.cropDataUrl) ? `<img src="${E.sanitizeImageDataUrl(q.cropDataUrl)}" class="crop-thumb" style="margin-top:12px;" alt="Figure">` : ''}
         </div>
 
-        ${renderExamInputControls(q, myAns, checkedNow, practiceKey)}
+        <div id="examOptionsWrap">${renderExamInputControls(q, myAns, checkedNow, practiceKey)}</div>
 
-        ${checkedNow && practiceKey ? `
+        <div id="examExplanationWrap">${checkedNow && practiceKey ? `
           <div class="game-card" style="background:var(--bg-elevated);">
             <strong>Answer Key:</strong> ${E.escapeHtml(root.formatAnswerKeySummary({ answerKey: practiceKey }))}
             ${(R.reviewKeys?.explanationsByQuestionId?.[q.id] || q.explanationMd) ? `<div style="margin-top:6px; color:var(--text-sub);">${E.renderMathHtml(R.reviewKeys?.explanationsByQuestionId?.[q.id] || q.explanationMd)}</div>` : ''}
-          </div>` : ''}
+          </div>` : ''}</div>
 
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
           <div style="display:flex; gap:8px;">
-            <button class="btn-arcade btn-arcade-surface" ${R.currentIndex===0 || R.quiz.lockNavigation ? 'disabled' : ''} onclick="S.runner.currentIndex--; renderExamRunnerOverlay();">← Prev</button>
-            ${R.mode === 'practice' ? `<button class="btn-arcade btn-arcade-gold" onclick="checkPracticeInstantAnswer('${E.escapeAttr(q.id)}')">💡 Check Answer</button>` : ''}
-            <button class="btn-arcade btn-arcade-indigo" ${R.currentIndex>=R.questions.length-1 ? 'disabled' : ''} onclick="S.runner.currentIndex++; renderExamRunnerOverlay();">Next →</button>
+            <button id="examPrevBtn" class="btn-arcade btn-arcade-surface" ${R.currentIndex===0 || R.quiz.lockNavigation ? 'disabled' : ''} onclick="goToExamQuestion(S.runner.currentIndex - 1);">← Prev</button>
+            ${R.mode === 'practice' ? `<button id="examCheckBtn" class="btn-arcade btn-arcade-gold" onclick="checkPracticeInstantAnswer('${E.escapeAttr(q.id)}')">💡 Check Answer</button>` : ''}
+            <button id="examSkipBtn" type="button" class="btn-arcade btn-arcade-surface" onclick="skipExamQuestion();">⏭ Skip</button>
+            <button id="examNextBtn" class="btn-arcade btn-arcade-indigo" ${R.currentIndex>=R.questions.length-1 ? 'disabled' : ''} onclick="goToExamQuestion(S.runner.currentIndex + 1);">Next →</button>
           </div>
           ${!R.quiz.lockNavigation ? `
             <div class="palette-grid">
               ${R.questions.map((pq, idx) => `
-                <button class="palette-pill ${R.answers[pq.id] ? 'is-answered' : ''} ${R.flagged[pq.id] ? 'is-flagged' : ''} ${idx === R.currentIndex ? 'is-current' : ''}" data-q-idx="${idx}" onclick="S.runner.currentIndex=${idx}; renderExamRunnerOverlay();">${idx + 1}</button>
+                <button class="palette-pill ${R.answers[pq.id] ? 'is-answered' : ''} ${R.skipped?.[pq.id] ? 'is-skipped' : ''} ${R.flagged[pq.id] ? 'is-flagged' : ''} ${idx === R.currentIndex ? 'is-current' : ''}" data-q-idx="${idx}" onclick="goToExamQuestion(${idx});">${idx + 1}</button>
               `).join('')}
             </div>` : ''}
         </div>
@@ -3600,6 +3789,8 @@
     renderLiveParticipantOverlay,
     selectLiveTileAnswer,
     toggleLiveMultiChoice,
+    goToExamQuestion,
+    skipExamQuestion,
     pauseAndExitExam,
     resumeSavedExam,
     beginActiveExamPhase,
