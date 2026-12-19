@@ -2644,9 +2644,141 @@
             ${canPlayAgain ? `<button class="btn-party btn-party-subtle" onclick="advanceSimulatedLiveDemo('lobby')">RETURN TO LOBBY</button>` : ''}
             <button class="btn-party btn-party-sky" onclick="cleanupRunner(); switchTab('locker');">WARDROBE LOCKER</button>
           </div>
-          <button class="btn-party btn-party-coral" onclick="${canPlayAgain ? `advanceSimulatedLiveDemo('lobby')` : `cleanupRunner(); switchTab('studio');`}">${canPlayAgain ? '🎮 PLAY AGAIN' : '🏠 HOME'}</button>
+          <div style="display:flex; gap:10px; flex-wrap:wrap;">
+            <button type="button" class="btn-party btn-party-subtle" onclick="cleanupRunner(); switchTab('studio');">🏠 HOME</button>
+            <button type="button" class="btn-party btn-party-coral" onclick="openAttemptSummaryBoard()">Continue →</button>
+          </div>
         </div>
       </div>`;
+  }
+
+  function renderAttemptSummaryBoardHtml(R) {
+    const isLive = R.type === 'live';
+    const title = isLive ? (R.session?.title || R.quiz?.title || 'Live Quiz') : (R.quiz?.title || 'Quiz');
+    const a = isLive ? null : R.gradedResult;
+    const isPending = Boolean(a && a.status === 'submitted_pending_grade');
+    const totalQ = isLive ? Math.max(1, R.questions?.length || R.session?.totalQuestions || 1) : (R.questions?.length || 1);
+    const answeredCount = isLive ? Object.keys(R.answersByIdx || {}).length : Object.keys(R.answers || {}).length;
+    const correctCount = isLive ? (R.myGrade?.correctCount || 0) : (a?.correctCount || 0);
+    const incorrectCount = isLive ? Math.max(0, answeredCount - correctCount) : (a?.incorrectCount || 0);
+    const unansweredCount = isLive ? Math.max(0, totalQ - answeredCount) : (a?.unansweredCount ?? Math.max(0, totalQ - answeredCount));
+    const accuracyPct = isLive ? Math.round((answeredCount / totalQ) * 100) : (a?.accuracyPct ?? 0);
+    const scoreText = isLive
+      ? `${R.myGrade?.score || 0} PTS`
+      : isPending
+        ? 'Pending Grading'
+        : `${a?.score ?? 0} / ${a?.maxScore ?? totalQ} Marks`;
+    const durSec = isLive ? null : (a?.durationSec || Math.max(1, Math.round((Date.now() - (R.startedAtMs || Date.now())) / 1000)));
+    const timeText = durSec != null ? `${Math.floor(durSec / 60)}m ${durSec % 60}s` : 'Live';
+    const earnedXp = R.lastXpAwarded || 40;
+    const statusLabel = isPending ? 'SUBMITTED' : (!isLive && a?.passed ? 'PASSED' : 'COMPLETED');
+    const statusCls = isPending ? 'pill-warn' : (!isLive && a?.passed ? 'pill-practice' : 'pill-exam');
+
+    return `
+      <div class="runner-hud">
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          <strong>Attempt Summary</strong>
+          <span class="game-pill ${statusCls}">${statusLabel}</span>
+        </div>
+        <button type="button" class="btn-arcade btn-arcade-surface btn-sm-arcade" onclick="closeAttemptSummaryBoard()">← Leaderboard</button>
+      </div>
+      <div class="runner-body">
+        <div class="arena-centered-wrap">
+          <div class="game-card submit-review-card">
+            <span class="aaa-kicker">QUIZ ATTEMPT SUMMARY BOARD</span>
+            <h2 style="font-size:1.5rem; margin:6px 0 2px;">${E.escapeHtml(title)}</h2>
+            <p style="font-size:0.9rem; color:var(--text-secondary);">Score: <strong>${E.escapeHtml(scoreText)}</strong> · Accuracy: <strong>${accuracyPct}%</strong> · Time: <strong>${timeText}</strong> · <strong>+${earnedXp} XP</strong></p>
+
+            <div class="submit-review-stats">
+              <div class="submit-stat-tile">
+                <span class="submit-stat-num">${totalQ}</span>
+                <span class="submit-stat-label">Questions</span>
+              </div>
+              <div class="submit-stat-tile is-answered">
+                <span class="submit-stat-num">${isLive ? answeredCount : correctCount}</span>
+                <span class="submit-stat-label">${isLive ? 'Answered' : 'Correct'}</span>
+              </div>
+              <div class="submit-stat-tile is-skipped">
+                <span class="submit-stat-num">${isLive ? Math.max(0, totalQ - answeredCount) : incorrectCount}</span>
+                <span class="submit-stat-label">${isLive ? 'Remaining' : 'Incorrect'}</span>
+              </div>
+              <div class="submit-stat-tile is-unanswered">
+                <span class="submit-stat-num">${unansweredCount}</span>
+                <span class="submit-stat-label">Unanswered</span>
+              </div>
+            </div>
+
+            <div class="submit-review-actions">
+              <button type="button" class="btn-arcade btn-arcade-surface" onclick="closeAttemptSummaryBoard()">← Back to Leaderboard</button>
+              <button type="button" class="btn-arcade btn-arcade-surface" onclick="cleanupRunner(); switchTab('studio');">🏠 Home</button>
+              <button type="button" class="btn-party btn-party-coral" onclick="reattemptCurrentQuiz()">🔄 Reattempt Quiz</button>
+            </div>
+          </div>
+
+          ${(!isLive && !isPending && R.quiz?.allowReview !== false && (R.questions || []).length) ? `
+            <div class="game-card">
+              <h3 style="font-size:1.15rem; margin-bottom:12px;">Answer Breakdown &amp; Explanations</h3>
+              <div style="display:flex; flex-direction:column; gap:10px;">
+                ${R.questions.map((q, i) => {
+                  const resItem = (a?.results || []).find(r => r.questionId === q.id);
+                  const exp = R.reviewKeys?.explanationsByQuestionId?.[q.id] || q.explanationMd;
+                  return `
+                    <div style="padding:12px 14px; border-radius:14px; background:var(--surface-subtle); border-left:4px solid ${resItem?.isCorrect ? 'var(--mint)' : resItem?.isUnanswered ? 'var(--marigold)' : 'var(--wrong)'};">
+                      <div style="font-weight:700; margin-bottom:4px;">Q${i + 1}. ${E.renderMathHtml(q.stemMd)}</div>
+                      <div style="font-size:0.84rem; color:${resItem?.isCorrect ? 'var(--mint-lip)' : 'var(--wrong)'}; font-weight:700;">
+                        ${resItem?.isCorrect ? `✓ Correct (+${resItem.effectiveMarks})` : resItem?.isUnanswered ? '— Unanswered (0)' : `✕ Incorrect (${resItem?.effectiveMarks ?? 0})`}
+                      </div>
+                      ${exp && R.quiz?.showExplanations !== false ? `<div style="font-size:0.84rem; color:var(--text-secondary); margin-top:4px;">💡 ${E.renderMathHtml(exp)}</div>` : ''}
+                    </div>`;
+                }).join('')}
+              </div>
+            </div>` : ''}
+        </div>
+      </div>`;
+  }
+
+  function openAttemptSummaryBoard() {
+    const R = S.runner;
+    if (!R) return;
+    R.showAttemptSummary = true;
+    if (Sfx) Sfx.click();
+    if (R.type === 'live') renderLiveParticipantOverlay();
+    else renderExamRunnerOverlay();
+  }
+
+  function closeAttemptSummaryBoard() {
+    const R = S.runner;
+    if (!R) return;
+    R.showAttemptSummary = false;
+    if (R.type === 'live') renderLiveParticipantOverlay();
+    else renderExamRunnerOverlay();
+  }
+
+  async function reattemptCurrentQuiz() {
+    const R = S.runner;
+    if (!R) return;
+    const quiz = R.quiz;
+    const mode = R.mode || (quiz?.mode === 'exam' ? 'exam' : 'practice');
+    const playerName = R.playerName || S.profile?.nickname || S.profile?.displayName || 'Player';
+    const code = R.code || quiz?.joinCode;
+    const isSimulated = Boolean(R.isSimulated);
+    const liveSession = R.session;
+    if (R.type === 'live' && isSimulated) {
+      R.showAttemptSummary = false;
+      R.liveFinished = false;
+      R.answersByIdx = {};
+      R.skippedByIdx = {};
+      R.viewIndex = 0;
+      advanceSimulatedLiveDemo('lobby');
+      return;
+    }
+    if (R.type === 'live') {
+      if (!quiz) return cleanupRunner();
+      return startLiveParticipantRunner(quiz, liveSession, code, playerName);
+    }
+    if (!quiz) return cleanupRunner();
+    clearExamRecoveryKeys();
+    return openExamRunner(quiz, mode, playerName);
   }
 
   function renderLiveParticipantOverlay() {
@@ -2723,17 +2855,56 @@
       return;
     }
 
-    // 3. Post-Quiz Victory Podium & Full Leaderboard
-    if (st.status === 'ended') {
-      const lb = st.leaderboard || [];
+    // 3. Post-Quiz Victory Podium & Full Leaderboard (or Attempt Summary Board)
+    if (st.status === 'ended' || R.liveFinished) {
+      if (R.showAttemptSummary) {
+        ov.innerHTML = renderAttemptSummaryBoardHtml(R);
+        return;
+      }
+      const lb = (st.leaderboard && st.leaderboard.length)
+        ? st.leaderboard
+        : Object.values(R.remotePlayers || {}).map(p => ({
+            uid: p.uid || '',
+            name: p.displayName || 'Player',
+            avatarConfig: p.avatarConfig || null,
+            score: Number(p.score) || 0,
+            accuracyPct: Number(p.accuracyPct) || 0,
+            bestStreak: Number(p.bestStreak) || 0
+          })).sort((a, b) => b.score - a.score);
+      const fallbackLb = lb.length ? lb : [{
+        uid: R.uid,
+        name: R.playerName,
+        avatarConfig: S.profile?.avatarConfig || (Av ? Av.loadLocalAvatarConfig() : null),
+        score: R.myGrade.score || 0,
+        accuracyPct: Math.round(((Object.keys(R.answersByIdx || {}).length) / Math.max(1, R.questions?.length || st.totalQuestions || 1)) * 100),
+        bestStreak: R.myGrade.bestStreak || 0
+      }];
       ov.innerHTML = renderVictoryPodiumAndLeaderboardHtml({
         title: st.title,
-        leaderboard: lb,
+        leaderboard: fallbackLb,
         selfUid: R.uid,
-        mySummary: `${R.myGrade.score || 0} PTS · ${R.myGrade.correctCount || 0}/${st.totalQuestions} CORRECT`,
+        mySummary: `${R.myGrade.score || 0} PTS · ${Object.keys(R.answersByIdx || {}).length}/${R.questions?.length || st.totalQuestions || 1} ANSWERED`,
         earnedXp: R.lastXpAwarded || 60,
         prevXp: R.prevXpBeforeMatch || 0,
         canPlayAgain: R.isSimulated
+      });
+      return;
+    }
+
+    // 3b. Pre-Submission Review & Confirmation Screen (Live)
+    if (R.liveReviewOpen) {
+      const liveQs = R.questions?.length ? R.questions : Array.from({ length: Math.max(1, st.totalQuestions || 1) }, (_, i) => ({ id: String(i) }));
+      const items = liveQs.map((lq, idx) => ({
+        idx,
+        answered: Boolean(R.answersByIdx?.[idx]),
+        skipped: Boolean(R.skippedByIdx?.[idx]),
+        flagged: false
+      }));
+      ov.innerHTML = renderSubmitReviewScreenHtml({
+        title: st.title || R.quiz?.title || 'Live Quiz',
+        items,
+        filter: R.submitReviewFilter || 'all',
+        onConfirmCall: 'confirmLiveSubmitToLeaderboard()'
       });
       return;
     }
@@ -2782,6 +2953,7 @@
             return `⏱ ${String(Math.floor(rem / 60)).padStart(2, '0')}:${String(rem % 60).padStart(2, '0')}`;
           })()}</strong>
           ${(isFullscreenSupported() && !isFullscreenActive()) ? `<button class="btn-party btn-party-subtle btn-tier-sm" onclick="enterTestFullscreen()" title="Enter Fullscreen Test Mode">FULLSCREEN</button>` : ''}
+          ${R.questions?.length ? `<button type="button" class="btn-arcade btn-arcade-emerald btn-sm-arcade" onclick="openSubmitReview('all')">✓ Submit</button>` : ''}
           <button class="btn-party btn-party-subtle btn-tier-sm" onclick="cleanupRunner()">EXIT</button>
         </div>
       </div>
@@ -3188,12 +3360,162 @@
     renderExamRunnerOverlay();
   }
 
+  function renderSubmitReviewScreenHtml({ title, items, filter = 'all', onConfirmCall }) {
+    const total = items.length;
+    const answeredCount = items.filter(x => x.answered).length;
+    const skippedCount = items.filter(x => !x.answered && x.skipped).length;
+    const unansweredCount = items.filter(x => !x.answered && !x.skipped).length;
+    const flaggedCount = items.filter(x => x.flagged).length;
+    const pendingTotal = skippedCount + unansweredCount;
+
+    const filtered = items.filter(x => {
+      if (filter === 'pending') return !x.answered;
+      if (filter === 'flagged') return x.flagged;
+      if (filter === 'answered') return x.answered;
+      return true;
+    });
+
+    return `
+      <div class="runner-hud">
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          <strong>Review &amp; Submit</strong>
+          <span class="game-pill pill-exam">${E.escapeHtml(title)}</span>
+        </div>
+        <button type="button" class="btn-arcade btn-arcade-surface btn-sm-arcade" onclick="closeSubmitReview()">← Back to Quiz</button>
+      </div>
+      <div class="runner-body">
+        <div class="arena-centered-wrap">
+          <div class="game-card submit-review-card">
+            <span class="aaa-kicker">CONFIRM SUBMISSION</span>
+            <h2 style="font-size:1.45rem; margin:8px 0 4px;">Check Your Answers Before Submitting</h2>
+            <p style="font-size:0.88rem; color:var(--text-secondary);">Tap any question number below to jump back and change your answer. Once confirmed, you will move to the leaderboard.</p>
+
+            <div class="submit-review-stats">
+              <div class="submit-stat-tile">
+                <span class="submit-stat-num">${total}</span>
+                <span class="submit-stat-label">Total</span>
+              </div>
+              <div class="submit-stat-tile is-answered">
+                <span class="submit-stat-num">${answeredCount}</span>
+                <span class="submit-stat-label">Answered</span>
+              </div>
+              <div class="submit-stat-tile is-skipped">
+                <span class="submit-stat-num">${skippedCount}</span>
+                <span class="submit-stat-label">Skipped</span>
+              </div>
+              <div class="submit-stat-tile is-unanswered">
+                <span class="submit-stat-num">${unansweredCount}</span>
+                <span class="submit-stat-label">Unanswered</span>
+              </div>
+            </div>
+
+            ${pendingTotal > 0
+              ? `<div class="submit-warning-banner">⚠ You still have <strong>${pendingTotal}</strong> unanswered or skipped question${pendingTotal === 1 ? '' : 's'}.</div>`
+              : `<div class="submit-ready-banner">✓ All ${total} questions have been answered! You're ready to submit.</div>`}
+
+            <div class="submit-filter-row" role="tablist" aria-label="Filter questions">
+              <button type="button" class="arena-subtab-btn ${filter === 'all' ? 'active' : ''}" onclick="setSubmitReviewFilter('all')">All (${total})</button>
+              <button type="button" class="arena-subtab-btn ${filter === 'pending' ? 'active' : ''}" onclick="setSubmitReviewFilter('pending')">Unanswered (${pendingTotal})</button>
+              ${flaggedCount > 0 ? `<button type="button" class="arena-subtab-btn ${filter === 'flagged' ? 'active' : ''}" onclick="setSubmitReviewFilter('flagged')">Flagged (${flaggedCount})</button>` : ''}
+              <button type="button" class="arena-subtab-btn ${filter === 'answered' ? 'active' : ''}" onclick="setSubmitReviewFilter('answered')">Answered (${answeredCount})</button>
+            </div>
+
+            <div class="submit-review-grid">
+              ${filtered.length ? filtered.map(it => `
+                <button type="button" class="palette-pill ${it.answered ? 'is-answered' : ''} ${!it.answered && it.skipped ? 'is-skipped' : ''} ${it.flagged ? 'is-flagged' : ''}" onclick="jumpFromSubmitReview(${it.idx})">${it.idx + 1}</button>
+              `).join('') : `<p style="font-size:0.86rem; color:var(--text-secondary); padding:8px 0;">No questions in this filter.</p>`}
+            </div>
+
+            <div class="submit-review-actions">
+              <button type="button" class="btn-arcade btn-arcade-surface" onclick="closeSubmitReview()">← Modify Answers</button>
+              <button type="button" class="btn-arcade btn-arcade-emerald" onclick="${onConfirmCall}">✓ Confirm &amp; View Leaderboard</button>
+            </div>
+          </div>
+        </div>
+      </div>`;
+  }
+
+  function openSubmitReview(filter = 'all') {
+    const R = S.runner;
+    if (!R) return;
+    if (R._autoNextTimer) {
+      clearTimeout(R._autoNextTimer);
+      R._autoNextTimer = null;
+    }
+    R.submitReviewFilter = filter || 'all';
+    if (Sfx) Sfx.click();
+    if (R.type === 'live') {
+      R.liveReviewOpen = true;
+      renderLiveParticipantOverlay();
+      return;
+    }
+    if (R.phase === 'results') return;
+    R.phase = 'review_submit';
+    renderExamRunnerOverlay();
+  }
+
+  function setSubmitReviewFilter(filter) {
+    const R = S.runner;
+    if (!R) return;
+    R.submitReviewFilter = filter || 'all';
+    if (R.type === 'live') renderLiveParticipantOverlay();
+    else renderExamRunnerOverlay();
+  }
+
+  function closeSubmitReview() {
+    const R = S.runner;
+    if (!R) return;
+    if (R.type === 'live') {
+      R.liveReviewOpen = false;
+      renderLiveParticipantOverlay();
+      return;
+    }
+    if (R.phase === 'review_submit') {
+      R.phase = 'active';
+      renderExamRunnerOverlay();
+    }
+  }
+
+  function jumpFromSubmitReview(idx) {
+    const R = S.runner;
+    if (!R) return;
+    if (R.type === 'live') {
+      R.liveReviewOpen = false;
+      goToLiveQuestion(idx);
+      renderLiveParticipantOverlay();
+      return;
+    }
+    R.phase = 'active';
+    R.currentIndex = Math.max(0, Math.min((R.questions?.length || 1) - 1, Number(idx) || 0));
+    scheduleExamAutosave();
+    renderExamRunnerOverlay();
+  }
+
+  function confirmLiveSubmitToLeaderboard() {
+    const R = S.runner;
+    if (!R || R.type !== 'live') return;
+    R.liveReviewOpen = false;
+    if (R.isSimulated) {
+      R.session.status = 'ended';
+      R.session.leaderboard = buildSimLeaderboard(R);
+    } else {
+      R.liveFinished = true;
+    }
+    if (!R._liveXpRecorded) {
+      R._liveXpRecorded = true;
+      recordXpAndAttemptAfterLiveMatch(R);
+    }
+    if (Sfx) Sfx.podium();
+    if (AI && typeof AI.launchConfetti === 'function') AI.launchConfetti(1800);
+    renderLiveParticipantOverlay();
+  }
+
   async function submitActiveExam(autoTimeout = false) {
     const R = S.runner;
     if (!R || R.phase === 'results') return;
     if (!autoTimeout) {
-      const ok = await root.showAppPrompt({ kind: 'confirm', title: 'Submit Assessment?', message: `You answered ${Object.keys(R.answers).length} of ${R.questions.length} questions.`, confirmText: 'Submit Final Answers' });
-      if (!ok) return;
+      openSubmitReview('all');
+      return;
     }
 
     clearInterval(runnerTimerHandle);
@@ -3397,7 +3719,27 @@
       return;
     }
 
+    if (R.phase === 'review_submit') {
+      const items = (R.questions || []).map((q, idx) => ({
+        idx,
+        answered: Boolean(R.answers?.[q.id]),
+        skipped: Boolean(R.skipped?.[q.id]),
+        flagged: Boolean(R.flagged?.[q.id])
+      }));
+      ov.innerHTML = renderSubmitReviewScreenHtml({
+        title: R.quiz?.title || 'Assessment',
+        items,
+        filter: R.submitReviewFilter || 'all',
+        onConfirmCall: 'submitActiveExam(true)'
+      });
+      return;
+    }
+
     if (R.phase === 'results') {
+      if (R.showAttemptSummary) {
+        ov.innerHTML = renderAttemptSummaryBoardHtml(R);
+        return;
+      }
       const a = R.gradedResult;
       const isPending = a.status === 'submitted_pending_grade';
       const myAv = S.profile?.avatarConfig || (Av ? Av.loadLocalAvatarConfig() : null);
@@ -3474,7 +3816,7 @@
           <button class="btn-arcade btn-arcade-surface btn-sm-arcade" onclick="S.runner.calcOpen=!S.runner.calcOpen; renderExamRunnerOverlay();">🧮 Calc</button>
           <span id="examTimerPill" class="game-pill ${(R.unlimitedTime || Number(R.quiz?.durationMinutes) === 0) ? 'pill-practice' : (R.remainingSec<60?'pill-live':'pill-neutral')}" style="font-size:0.9rem;">${(R.unlimitedTime || Number(R.quiz?.durationMinutes) === 0) ? '∞ Unlimited' : `⏱ ${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`}</span>
           ${(R.unlimitedTime || Number(R.quiz?.durationMinutes) === 0) ? `<button type="button" class="btn-arcade btn-arcade-surface btn-sm-arcade" onclick="pauseAndExitExam()">⏸ Pause &amp; Exit</button>` : ''}
-          <button class="btn-arcade btn-arcade-emerald btn-sm-arcade" onclick="submitActiveExam(false)">✓ Submit</button>
+          <button class="btn-arcade btn-arcade-emerald btn-sm-arcade" onclick="openSubmitReview('all')">✓ Submit</button>
         </div>
       </div>
 
@@ -3929,6 +4271,14 @@
     toggleLiveMultiChoice,
     goToLiveQuestion,
     skipLiveQuestion,
+    openSubmitReview,
+    setSubmitReviewFilter,
+    closeSubmitReview,
+    jumpFromSubmitReview,
+    confirmLiveSubmitToLeaderboard,
+    openAttemptSummaryBoard,
+    closeAttemptSummaryBoard,
+    reattemptCurrentQuiz,
     goToExamQuestion,
     skipExamQuestion,
     pauseAndExitExam,
