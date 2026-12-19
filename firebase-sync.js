@@ -544,35 +544,53 @@
 
     // Check active live room first
     let permDenied = false;
+    let lastErr = '';
     const liveSnap = await db.collection('liveSessions').doc(code).get().catch(e => {
       if (e?.code === 'permission-denied') permDenied = true;
+      lastErr = e?.message || e?.code || '';
       return null;
     });
     if (liveSnap?.exists) {
       const liveData = liveSnap.data();
-      const quizSnap = await db.collection('quizzes').doc(liveData.quizId).get().catch(() => null);
-      return {
-        liveSession: { id: liveSnap.id, ...liveData },
-        quiz: quizSnap?.exists ? { id: quizSnap.id, ...quizSnap.data() } : null,
-        source: 'firestore'
-      };
+      const quizSnap = await db.collection('quizzes').doc(liveData.quizId).get().catch(e => {
+        if (e?.code === 'permission-denied') permDenied = true;
+        lastErr = e?.message || e?.code || '';
+        return null;
+      });
+      if (quizSnap?.exists) {
+        return {
+          liveSession: { id: liveSnap.id, ...liveData },
+          quiz: { id: quizSnap.id, ...quizSnap.data() },
+          source: 'firestore'
+        };
+      }
+      return { error: 'quiz_load_failed', detail: lastErr || `Quiz ${liveData.quizId} could not be loaded.` };
     }
 
     // Check joinCodes lookup
     const codeSnap = await db.collection('joinCodes').doc(code).get().catch(e => {
       if (e?.code === 'permission-denied') permDenied = true;
+      lastErr = e?.message || e?.code || '';
       return null;
     });
     if (codeSnap?.exists) {
       const meta = codeSnap.data();
-      const quizSnap = await db.collection('quizzes').doc(meta.quizId).get().catch(() => null);
+      const quizSnap = await db.collection('quizzes').doc(meta.quizId).get().catch(e => {
+        if (e?.code === 'permission-denied') permDenied = true;
+        lastErr = e?.message || e?.code || '';
+        return null;
+      });
       if (quizSnap?.exists) {
         return { quiz: { id: quizSnap.id, ...quizSnap.data() }, source: 'firestore' };
       }
+      return { error: 'quiz_load_failed', detail: lastErr || `Quiz ${meta.quizId} could not be loaded.` };
     }
 
     if (permDenied && guestUser?._anonFailed) {
       return { error: 'guest_auth_disabled', authError: guestUser._authError };
+    }
+    if (permDenied) {
+      return { error: 'permission_denied', detail: lastErr };
     }
     return localMatch ? { quiz: localMatch, source: 'local' } : null;
   }

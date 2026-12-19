@@ -1861,12 +1861,19 @@
       exitTestFullscreen();
       return root.showAppPrompt({
         title: 'Sign In Required to Join',
-        message: 'Guest anonymous sign-in is disabled on Firebase. Please sign in with Google or Email to join this quiz.'
+        message: `Guest anonymous sign-in is disabled on Firebase (${found.authError || 'enable Anonymous in Firebase Console'}). Please sign in with Google or Email to join this quiz.`
+      });
+    }
+    if (found?.error === 'permission_denied' || found?.error === 'quiz_load_failed') {
+      exitTestFullscreen();
+      return root.showAppPrompt({
+        title: 'Could Not Load Quiz',
+        message: `Room "${code}" encountered a database error: ${found.detail || found.error}`
       });
     }
     if (!found || !found.quiz) {
       exitTestFullscreen();
-      return root.showAppPrompt({ title: 'Quiz Not Found', message: `No quiz or squad room matches PIN "${code}". Check the code and try again.` });
+      return root.showAppPrompt({ title: 'Quiz Not Found', message: `No quiz or squad room matches PIN "${code}". Check the code and make sure the host published it online.` });
     }
 
     if (Sfx) Sfx.join();
