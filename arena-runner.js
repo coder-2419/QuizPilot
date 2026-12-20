@@ -2103,6 +2103,8 @@
       viewIndex: Number(liveSession?.currentQuestionIndex) || 0,
       answersByIdx: {},
       skippedByIdx: {},
+      liveFeedbackByIdx: {},
+      reviewKeys: null,
       _liveUserNavigated: false,
       localSubmittedIdx: -1,
       selectedChoice: null,
@@ -2115,6 +2117,7 @@
     if (!isSimulated) {
       try { localStorage.setItem(LIVE_PARTICIPANT_STORAGE_KEY, JSON.stringify({ code, playerName })); } catch {}
     }
+    ensureRunnerReviewKeys(S.runner);
     if (!isSimulated && FB.db) {
       await FB.joinLiveSessionAsParticipant(code, playerName, uid, {
         avatarConfig: myAvatar,
@@ -2424,6 +2427,94 @@
     return st.currentQuestion || null;
   }
 
+  function getAnswerKeyForQuestion(R, q, idx) {
+    if (!R || !q) return null;
+    if (R.reviewKeys?.keysByQuestionId && R.reviewKeys.keysByQuestionId[q.id]) {
+      return R.reviewKeys.keysByQuestionId[q.id];
+    }
+    if (Number.isInteger(idx) && R.quiz?._localKeys?.[idx]?.answerKey) {
+      return R.quiz._localKeys[idx].answerKey;
+    }
+    if (Array.isArray(R.quiz?._localKeys)) {
+      const hit = R.quiz._localKeys.find(x => x.id === q.id);
+      if (hit?.answerKey) return hit.answerKey;
+    }
+    if (q.answerKey) return q.answerKey;
+    return null;
+  }
+
+  async function ensureRunnerReviewKeys(R) {
+    if (!R || !R.quiz) return null;
+    if (R.reviewKeys?.keysByQuestionId) return R.reviewKeys;
+    if (R._reviewKeysPromise) return R._reviewKeysPromise;
+    const isOwner = Boolean(S.user && S.user.uid && S.user.uid === R.quiz.ownerUid);
+    const canRead = R.mode === 'practice' || R.quiz.allowReview !== false || Boolean(R.quiz._localKeys) || isOwner;
+    if (!canRead) return null;
+    R._reviewKeysPromise = (async () => {
+      try {
+        let keyData = await FB.fetchReviewKeysForParticipant(R.quiz).catch(() => null);
+        if (!keyData && isOwner && FB.loadQuizWithKeysForCreator) {
+          const full = await FB.loadQuizWithKeysForCreator(R.quiz.id).catch(() => null);
+          if (full?.fullQuestions?.length) {
+            const keysByQuestionId = {};
+            const explanationsByQuestionId = {};
+            const shortRulesByQuestionId = {};
+            full.fullQuestions.forEach(fq => {
+              keysByQuestionId[fq.id] = fq.answerKey;
+              explanationsByQuestionId[fq.id] = fq.explanationMd;
+              if (fq.shortAnswerRules) shortRulesByQuestionId[fq.id] = fq.shortAnswerRules;
+            });
+            keyData = { keysByQuestionId, explanationsByQuestionId, shortRulesByQuestionId };
+          }
+        }
+        if (keyData && S.runner === R) R.reviewKeys = keyData;
+        return keyData;
+      } finally {
+        if (S.runner === R) R._reviewKeysPromise = null;
+      }
+    })();
+    return R._reviewKeysPromise;
+  }
+
+  function applyInstantTileGlowClasses(grid, q, ansObj, answerKey) {
+    if (!grid || !q || !answerKey) return;
+    const tiles = grid.querySelectorAll('.arena-tile');
+    tiles.forEach((tile, idx) => {
+      tile.classList.remove('selected', 'is-correct', 'is-wrong', 'is-dimmed');
+      const badge = tile.querySelector('.arena-key-badge');
+      if (q.type === 'single_mcq') {
+        const optId = tile.dataset.optId;
+        const isCorrectOpt = optId === answerKey.correctOptionId;
+        const isChosen = optId === ansObj?.optionId;
+        if (isCorrectOpt) {
+          tile.classList.add('is-correct');
+          if (badge) badge.textContent = '✓';
+        } else if (isChosen) {
+          tile.classList.add('is-wrong');
+          if (badge) badge.textContent = '✕';
+        } else {
+          tile.classList.add('is-dimmed');
+          if (badge) badge.textContent = KEY_LETTERS[idx] || String(idx + 1);
+        }
+      } else if (q.type === 'true_false') {
+        const tfVal = tile.dataset.tfVal;
+        const isCorrectOpt = tfVal === String(answerKey.correctBoolean);
+        const isChosen = tfVal === String(ansObj?.value);
+        if (isCorrectOpt) {
+          tile.classList.add('is-correct');
+          if (badge) badge.textContent = '✓';
+        } else if (isChosen) {
+          tile.classList.add('is-wrong');
+          if (badge) badge.textContent = '✕';
+        } else {
+          tile.classList.add('is-dimmed');
+          if (badge) badge.textContent = KEY_LETTERS[idx] || String(idx + 1);
+        }
+      }
+      tile.disabled = true;
+    });
+  }
+
   function goToLiveQuestion(nextIdx) {
     const R = S.runner;
     if (!R || R.type !== 'live' || !R.questions?.length) return;
@@ -2485,12 +2576,33 @@
       } else return;
     }
 
+    if (R.isSimulated) {
+      // handled below
+    } else if (hasLocalList && R.liveFeedbackByIdx?.[qIdx] && (q.type === 'single_mcq' || q.type === 'true_false')) {
+      return;
+    }
     R.selectedChoice = optionIdOrBool;
     R.localSubmittedIdx = qIdx;
     if (!R.answersByIdx) R.answersByIdx = {};
     R.answersByIdx[qIdx] = { choice: optionIdOrBool, answerObj };
     if (R.skippedByIdx) delete R.skippedByIdx[qIdx];
-    if (Sfx) Sfx.click();
+
+    if (!R.isSimulated && (q.type === 'single_mcq' || q.type === 'true_false')) {
+      const instantKey = getAnswerKeyForQuestion(R, q, qIdx);
+      if (instantKey) {
+        const gLocal = E.gradeQuestion({ ...q, answerKey: instantKey }, answerObj);
+        if (!R.liveFeedbackByIdx) R.liveFeedbackByIdx = {};
+        R.liveFeedbackByIdx[qIdx] = { answerKey: instantKey, isCorrect: Boolean(gLocal.isCorrect) };
+        if (Sfx) {
+          if (gLocal.isCorrect) Sfx.correct(1);
+          else Sfx.wrong();
+        }
+      } else if (Sfx) {
+        Sfx.click();
+      }
+    } else if (Sfx) {
+      Sfx.click();
+    }
 
     if (R.isSimulated) {
       const fullQ = (R.quiz._localKeys || [])[qIdx] || q;
@@ -2538,13 +2650,14 @@
       });
       const totalQ = Math.max(1, R.questions?.length || R.session.totalQuestions || 1);
       if (hasLocalList && (q.type === 'single_mcq' || q.type === 'true_false') && qIdx < totalQ - 1) {
+        const delayMs = R.liveFeedbackByIdx?.[qIdx] ? 950 : 180;
         if (R._autoNextTimer) clearTimeout(R._autoNextTimer);
         R._autoNextTimer = setTimeout(() => {
           R._autoNextTimer = null;
           const cur = S.runner;
           if (!cur || cur.type !== 'live' || cur.session.status !== 'active') return;
           if (getLiveDisplayIndex(cur) === qIdx) goToLiveQuestion(qIdx + 1);
-        }, 180);
+        }, delayMs);
       }
       return;
     }
@@ -2652,17 +2765,102 @@
       </div>`;
   }
 
+  function buildAttemptReviewItems(R) {
+    const isLive = R.type === 'live';
+    const qs = isLive ? (R.questions || []) : (R.questions || []);
+    const a = isLive ? null : R.gradedResult;
+    const isPending = Boolean(!isLive && a && a.status === 'submitted_pending_grade');
+    const items = [];
+    let hasKeys = false;
+    let correctCount = 0;
+    let incorrectCount = 0;
+    let unansweredCount = 0;
+
+    qs.forEach((q, idx) => {
+      const userAnswerObj = isLive ? (R.answersByIdx?.[idx]?.answerObj || null) : (R.answers?.[q.id] || null);
+      const answerKey = getAnswerKeyForQuestion(R, q, idx);
+      const exp = R.reviewKeys?.explanationsByQuestionId?.[q.id] || R.quiz?._localKeys?.[idx]?.explanationMd || q.explanationMd || '';
+      const resItem = (!isLive && a?.results) ? a.results.find(r => r.questionId === q.id) : null;
+      let status = 'unanswered';
+      let effectiveMarks = resItem?.effectiveMarks ?? 0;
+
+      if (resItem) {
+        hasKeys = true;
+        if (resItem.isCorrect) { status = 'correct'; correctCount++; }
+        else if (resItem.isUnanswered) { status = 'unanswered'; unansweredCount++; }
+        else { status = 'incorrect'; incorrectCount++; }
+      } else if (answerKey && !isPending) {
+        hasKeys = true;
+        if (!userAnswerObj) {
+          status = 'unanswered';
+          unansweredCount++;
+        } else {
+          const g = E.gradeQuestion({ ...q, answerKey }, userAnswerObj);
+          effectiveMarks = g.awardedMarks ?? 0;
+          if (g.isCorrect) { status = 'correct'; correctCount++; }
+          else { status = 'incorrect'; incorrectCount++; }
+        }
+      } else if (!userAnswerObj) {
+        status = 'unanswered';
+        unansweredCount++;
+      } else {
+        status = 'answered';
+      }
+
+      items.push({
+        idx,
+        question: q,
+        status,
+        userAnswerObj,
+        answerKey,
+        explanationMd: exp,
+        effectiveMarks
+      });
+    });
+
+    if (!isLive && a && a.status === 'graded' && qs.length === 0) {
+      hasKeys = true;
+      correctCount = a.correctCount || 0;
+      incorrectCount = a.incorrectCount || 0;
+      unansweredCount = a.unansweredCount || 0;
+    }
+
+    const totalQ = isLive
+      ? Math.max(1, qs.length || R.session?.totalQuestions || 1)
+      : Math.max(1, qs.length || 1);
+
+    return { hasKeys, isPending, totalQ, correctCount, incorrectCount, unansweredCount, items };
+  }
+
+  function formatReadableAnswer(q, answerObj) {
+    if (!answerObj) return 'No answer';
+    if (q.type === 'true_false') return answerObj.value ? 'True' : 'False';
+    if (q.type === 'single_mcq') {
+      const opt = (q.options || []).find(o => o.id === answerObj.optionId);
+      return opt ? opt.textMd : String(answerObj.optionId || '');
+    }
+    if (q.type === 'multi_mcq') {
+      const ids = Array.isArray(answerObj.optionIds) ? answerObj.optionIds : [];
+      return ids.map(id => (q.options || []).find(o => o.id === id)?.textMd || id).join(', ') || 'No answer';
+    }
+    if (q.type === 'numeric') return Number.isFinite(answerObj.value) ? String(answerObj.value) : 'No answer';
+    return String(answerObj.text || 'No answer');
+  }
+
   function renderAttemptSummaryBoardHtml(R) {
     const isLive = R.type === 'live';
     const title = isLive ? (R.session?.title || R.quiz?.title || 'Live Quiz') : (R.quiz?.title || 'Quiz');
     const a = isLive ? null : R.gradedResult;
-    const isPending = Boolean(a && a.status === 'submitted_pending_grade');
-    const totalQ = isLive ? Math.max(1, R.questions?.length || R.session?.totalQuestions || 1) : (R.questions?.length || 1);
+    const review = buildAttemptReviewItems(R);
+    const isPending = review.isPending;
+    const totalQ = review.totalQ;
     const answeredCount = isLive ? Object.keys(R.answersByIdx || {}).length : Object.keys(R.answers || {}).length;
-    const correctCount = isLive ? (R.myGrade?.correctCount || 0) : (a?.correctCount || 0);
-    const incorrectCount = isLive ? Math.max(0, answeredCount - correctCount) : (a?.incorrectCount || 0);
-    const unansweredCount = isLive ? Math.max(0, totalQ - answeredCount) : (a?.unansweredCount ?? Math.max(0, totalQ - answeredCount));
-    const accuracyPct = isLive ? Math.round((answeredCount / totalQ) * 100) : (a?.accuracyPct ?? 0);
+    const correctCount = review.hasKeys ? review.correctCount : (isLive ? (R.myGrade?.correctCount || 0) : (a?.correctCount || 0));
+    const incorrectCount = review.hasKeys ? review.incorrectCount : (isLive ? Math.max(0, answeredCount - correctCount) : (a?.incorrectCount || 0));
+    const unansweredCount = review.hasKeys ? review.unansweredCount : (isLive ? Math.max(0, totalQ - answeredCount) : (a?.unansweredCount ?? Math.max(0, totalQ - answeredCount)));
+    const accuracyPct = review.hasKeys
+      ? Math.round((correctCount / Math.max(1, totalQ)) * 100)
+      : (isLive ? Math.round((answeredCount / Math.max(1, totalQ)) * 100) : (a?.accuracyPct ?? 0));
     const scoreText = isLive
       ? `${R.myGrade?.score || 0} PTS`
       : isPending
@@ -2676,7 +2874,7 @@
 
     return `
       <div class="runner-hud">
-        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; min-width:0;">
           <strong>Attempt Summary</strong>
           <span class="game-pill ${statusCls}">${statusLabel}</span>
         </div>
@@ -2695,12 +2893,12 @@
                 <span class="submit-stat-label">Questions</span>
               </div>
               <div class="submit-stat-tile is-answered">
-                <span class="submit-stat-num">${isLive ? answeredCount : correctCount}</span>
-                <span class="submit-stat-label">${isLive ? 'Answered' : 'Correct'}</span>
+                <span class="submit-stat-num">${review.hasKeys || !isLive ? correctCount : answeredCount}</span>
+                <span class="submit-stat-label">${review.hasKeys || !isLive ? 'Correct' : 'Answered'}</span>
               </div>
-              <div class="submit-stat-tile is-skipped">
-                <span class="submit-stat-num">${isLive ? Math.max(0, totalQ - answeredCount) : incorrectCount}</span>
-                <span class="submit-stat-label">${isLive ? 'Remaining' : 'Incorrect'}</span>
+              <div class="submit-stat-tile is-incorrect">
+                <span class="submit-stat-num">${review.hasKeys || !isLive ? incorrectCount : Math.max(0, totalQ - answeredCount)}</span>
+                <span class="submit-stat-label">${review.hasKeys || !isLive ? 'Incorrect' : 'Remaining'}</span>
               </div>
               <div class="submit-stat-tile is-unanswered">
                 <span class="submit-stat-num">${unansweredCount}</span>
@@ -2709,30 +2907,152 @@
             </div>
 
             <div class="submit-review-actions">
-              <button type="button" class="btn-arcade btn-arcade-surface" onclick="closeAttemptSummaryBoard()">← Back to Leaderboard</button>
+              <div class="summary-secondary-actions">
+                <button type="button" class="btn-arcade btn-arcade-surface" onclick="closeAttemptSummaryBoard()">← Leaderboard</button>
+                <button type="button" class="btn-arcade btn-arcade-surface" onclick="cleanupRunner(); switchTab('studio');">🏠 Home</button>
+                <button type="button" class="btn-arcade btn-arcade-surface" onclick="reattemptCurrentQuiz()">🔄 Reattempt</button>
+              </div>
+              <button type="button" class="btn-party btn-party-coral" onclick="openAnswerReviewBoard()">Continue →</button>
+            </div>
+          </div>
+        </div>
+      </div>`;
+  }
+
+  function renderAnswerReviewBoardHtml(R) {
+    const isLive = R.type === 'live';
+    const title = isLive ? (R.session?.title || R.quiz?.title || 'Live Quiz') : (R.quiz?.title || 'Quiz');
+    const review = buildAttemptReviewItems(R);
+    const activeFilter = R.answerReviewFilter || 'all';
+    const allowShowKeys = review.hasKeys && !review.isPending && (isLive || R.quiz?.allowReview !== false);
+    const filtered = review.items.filter(item => {
+      if (activeFilter === 'all') return true;
+      return item.status === activeFilter;
+    });
+    const filterIconSvg = `<svg class="review-filter-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>`;
+
+    return `
+      <div class="runner-hud">
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; min-width:0;">
+          <strong>Question Review</strong>
+          ${allowShowKeys
+            ? `<span class="game-pill pill-practice">${review.correctCount} / ${review.totalQ} Correct</span>`
+            : `<span class="game-pill pill-neutral">${review.items.length} Questions</span>`}
+        </div>
+        <button type="button" class="btn-arcade btn-arcade-surface btn-sm-arcade" onclick="closeAnswerReviewBoard()">← Summary</button>
+      </div>
+      <div class="runner-body">
+        <div class="arena-centered-wrap">
+          <div class="game-card review-header-card">
+            <div style="min-width:0;">
+              <span class="aaa-kicker">ANSWER REVIEW</span>
+              <h2 style="font-size:1.35rem; margin:4px 0 0;">${E.escapeHtml(title)}</h2>
+              ${!allowShowKeys ? `<p style="font-size:0.84rem; color:var(--text-secondary); margin-top:4px;">Answer keys are hidden by the host for this quiz.</p>` : ''}
+            </div>
+            <div class="review-filter-bar" role="group" aria-label="Filter questions">
+              <span class="review-filter-label">${filterIconSvg}<span>Filter</span></span>
+              <button type="button" class="review-filter-chip ${activeFilter === 'all' ? 'is-active' : ''}" onclick="setAnswerReviewFilter('all')">All (${review.items.length})</button>
+              ${allowShowKeys ? `
+                <button type="button" class="review-filter-chip is-correct-chip ${activeFilter === 'correct' ? 'is-active' : ''}" onclick="setAnswerReviewFilter('correct')">✓ Correct (${review.correctCount})</button>
+                <button type="button" class="review-filter-chip is-incorrect-chip ${activeFilter === 'incorrect' ? 'is-active' : ''}" onclick="setAnswerReviewFilter('incorrect')">✕ Incorrect (${review.incorrectCount})</button>
+              ` : `
+                <button type="button" class="review-filter-chip ${activeFilter === 'answered' ? 'is-active' : ''}" onclick="setAnswerReviewFilter('answered')">Answered (${review.items.filter(x => x.status === 'answered').length})</button>
+              `}
+              ${(review.unansweredCount > 0 || activeFilter === 'unanswered') ? `
+                <button type="button" class="review-filter-chip ${activeFilter === 'unanswered' ? 'is-active' : ''}" onclick="setAnswerReviewFilter('unanswered')">— Unanswered (${review.unansweredCount})</button>
+              ` : ''}
+            </div>
+          </div>
+
+          ${filtered.length === 0 ? `
+            <div class="game-card" style="text-align:center; padding:28px 18px;">
+              <p style="font-weight:600; margin-bottom:12px;">No ${E.escapeHtml(activeFilter)} questions found.</p>
+              <button type="button" class="btn-arcade btn-arcade-surface" onclick="setAnswerReviewFilter('all')">Show All Questions</button>
+            </div>
+          ` : `
+            <div class="review-questions-list">
+              ${filtered.map(item => {
+                const q = item.question;
+                const statusClass = allowShowKeys
+                  ? (item.status === 'correct' ? 'is-correct' : item.status === 'incorrect' ? 'is-incorrect' : 'is-unanswered')
+                  : (item.status === 'answered' ? 'is-neutral' : 'is-unanswered');
+                const badgeText = allowShowKeys
+                  ? (item.status === 'correct'
+                    ? `✓ Correct${!isLive ? ` (+${item.effectiveMarks})` : ''}`
+                    : item.status === 'unanswered'
+                      ? '— Unanswered'
+                      : `✕ Incorrect${!isLive ? ` (${item.effectiveMarks})` : ''}`)
+                  : (item.status === 'answered' ? 'Answered' : 'Unanswered');
+                const opts = q.type === 'true_false'
+                  ? [{ id: true, textMd: 'True' }, { id: false, textMd: 'False' }]
+                  : (q.options || []);
+                const showOptionsGrid = (q.type === 'single_mcq' || q.type === 'multi_mcq' || q.type === 'true_false') && opts.length > 0;
+                return `
+                  <article class="game-card review-q-card ${statusClass}">
+                    <div class="review-q-head">
+                      <span class="review-q-num">Q${item.idx + 1}</span>
+                      <span class="review-q-status ${statusClass}">${badgeText}</span>
+                    </div>
+                    <div class="review-q-stem">${E.renderMathHtml(q.stemMd)}</div>
+                    ${E.sanitizeImageDataUrl(q.cropDataUrl) ? `<img src="${E.sanitizeImageDataUrl(q.cropDataUrl)}" class="crop-thumb" alt="Question visual">` : ''}
+
+                    ${showOptionsGrid ? `
+                      <div class="review-options-grid">
+                        ${opts.map((o, oi) => {
+                          let isChosen = false;
+                          let isCorrectOpt = false;
+                          if (q.type === 'single_mcq') {
+                            isChosen = item.userAnswerObj?.optionId === o.id;
+                            isCorrectOpt = Boolean(allowShowKeys && item.answerKey?.correctOptionId === o.id);
+                          } else if (q.type === 'true_false') {
+                            isChosen = item.userAnswerObj?.value === o.id;
+                            isCorrectOpt = Boolean(allowShowKeys && item.answerKey?.correctBoolean === o.id);
+                          } else if (q.type === 'multi_mcq') {
+                            isChosen = Array.isArray(item.userAnswerObj?.optionIds) && item.userAnswerObj.optionIds.includes(o.id);
+                            isCorrectOpt = Boolean(allowShowKeys && Array.isArray(item.answerKey?.correctOptionIds) && item.answerKey.correctOptionIds.includes(o.id));
+                          }
+                          let optCls = '';
+                          let tag = '';
+                          if (allowShowKeys) {
+                            if (isCorrectOpt) { optCls = 'is-correct'; tag = isChosen ? '✓ Your answer' : '✓ Correct'; }
+                            else if (isChosen) { optCls = 'is-wrong'; tag = '✕ Your answer'; }
+                          } else if (isChosen) {
+                            optCls = 'is-chosen'; tag = 'Your answer';
+                          }
+                          return `
+                            <div class="review-opt ${optCls}">
+                              <span class="review-opt-letter">${isCorrectOpt && allowShowKeys ? '✓' : (isChosen && allowShowKeys && !isCorrectOpt ? '✕' : (KEY_LETTERS[oi] || oi + 1))}</span>
+                              <span class="review-opt-text">${E.renderMathHtml(o.textMd, true)}</span>
+                              ${tag ? `<span class="review-opt-tag">${tag}</span>` : ''}
+                            </div>`;
+                        }).join('')}
+                      </div>
+                    ` : `
+                      <div class="review-text-answers">
+                        <div class="review-text-row ${allowShowKeys ? (item.status === 'correct' ? 'is-correct' : item.status === 'incorrect' ? 'is-wrong' : '') : ''}">
+                          <strong>Your answer:</strong> ${E.escapeHtml(formatReadableAnswer(q, item.userAnswerObj))}
+                        </div>
+                        ${allowShowKeys && item.answerKey ? `
+                          <div class="review-text-row is-correct">
+                            <strong>Correct answer:</strong> ${E.escapeHtml(root.formatAnswerKeySummary({ answerKey: item.answerKey }))}
+                          </div>` : ''}
+                      </div>
+                    `}
+
+                    ${allowShowKeys && item.explanationMd && R.quiz?.showExplanations !== false ? `
+                      <div class="review-explanation">💡 ${E.renderMathHtml(item.explanationMd)}</div>` : ''}
+                  </article>`;
+              }).join('')}
+            </div>
+          `}
+
+          <div class="game-card review-footer-card">
+            <button type="button" class="btn-arcade btn-arcade-surface" onclick="closeAnswerReviewBoard()">← Summary</button>
+            <div class="summary-secondary-actions">
               <button type="button" class="btn-arcade btn-arcade-surface" onclick="cleanupRunner(); switchTab('studio');">🏠 Home</button>
               <button type="button" class="btn-party btn-party-coral" onclick="reattemptCurrentQuiz()">🔄 Reattempt Quiz</button>
             </div>
           </div>
-
-          ${(!isLive && !isPending && R.quiz?.allowReview !== false && (R.questions || []).length) ? `
-            <div class="game-card">
-              <h3 style="font-size:1.15rem; margin-bottom:12px;">Answer Breakdown &amp; Explanations</h3>
-              <div style="display:flex; flex-direction:column; gap:10px;">
-                ${R.questions.map((q, i) => {
-                  const resItem = (a?.results || []).find(r => r.questionId === q.id);
-                  const exp = R.reviewKeys?.explanationsByQuestionId?.[q.id] || q.explanationMd;
-                  return `
-                    <div style="padding:12px 14px; border-radius:14px; background:var(--surface-subtle); border-left:4px solid ${resItem?.isCorrect ? 'var(--mint)' : resItem?.isUnanswered ? 'var(--marigold)' : 'var(--wrong)'};">
-                      <div style="font-weight:700; margin-bottom:4px;">Q${i + 1}. ${E.renderMathHtml(q.stemMd)}</div>
-                      <div style="font-size:0.84rem; color:${resItem?.isCorrect ? 'var(--mint-lip)' : 'var(--wrong)'}; font-weight:700;">
-                        ${resItem?.isCorrect ? `✓ Correct (+${resItem.effectiveMarks})` : resItem?.isUnanswered ? '— Unanswered (0)' : `✕ Incorrect (${resItem?.effectiveMarks ?? 0})`}
-                      </div>
-                      ${exp && R.quiz?.showExplanations !== false ? `<div style="font-size:0.84rem; color:var(--text-secondary); margin-top:4px;">💡 ${E.renderMathHtml(exp)}</div>` : ''}
-                    </div>`;
-                }).join('')}
-              </div>
-            </div>` : ''}
         </div>
       </div>`;
   }
@@ -2741,6 +3061,7 @@
     const R = S.runner;
     if (!R) return;
     R.showAttemptSummary = true;
+    R.showAnswerReview = false;
     if (Sfx) Sfx.click();
     if (R.type === 'live') renderLiveParticipantOverlay();
     else renderExamRunnerOverlay();
@@ -2750,6 +3071,37 @@
     const R = S.runner;
     if (!R) return;
     R.showAttemptSummary = false;
+    R.showAnswerReview = false;
+    if (R.type === 'live') renderLiveParticipantOverlay();
+    else renderExamRunnerOverlay();
+  }
+
+  function openAnswerReviewBoard() {
+    const R = S.runner;
+    if (!R) return;
+    R.showAttemptSummary = true;
+    R.showAnswerReview = true;
+    if (!R.answerReviewFilter) R.answerReviewFilter = 'all';
+    if (Sfx) Sfx.click();
+    if (R.type === 'live') renderLiveParticipantOverlay();
+    else renderExamRunnerOverlay();
+  }
+
+  function closeAnswerReviewBoard() {
+    const R = S.runner;
+    if (!R) return;
+    R.showAnswerReview = false;
+    R.showAttemptSummary = true;
+    if (Sfx) Sfx.click();
+    if (R.type === 'live') renderLiveParticipantOverlay();
+    else renderExamRunnerOverlay();
+  }
+
+  function setAnswerReviewFilter(filter) {
+    const R = S.runner;
+    if (!R) return;
+    R.answerReviewFilter = filter || 'all';
+    if (Sfx) Sfx.click();
     if (R.type === 'live') renderLiveParticipantOverlay();
     else renderExamRunnerOverlay();
   }
@@ -2855,8 +3207,12 @@
       return;
     }
 
-    // 3. Post-Quiz Victory Podium & Full Leaderboard (or Attempt Summary Board)
+    // 3. Post-Quiz Victory Podium & Full Leaderboard (or Attempt Summary / Answer Review Board)
     if (st.status === 'ended' || R.liveFinished) {
+      if (R.showAnswerReview) {
+        ov.innerHTML = renderAnswerReviewBoardHtml(R);
+        return;
+      }
       if (R.showAttemptSummary) {
         ov.innerHTML = renderAttemptSummaryBoardHtml(R);
         return;
@@ -2913,10 +3269,12 @@
     const totalLiveQ = Math.max(1, R.questions?.length || st.totalQuestions || 1);
     const displayIdx = getLiveDisplayIndex(R);
     const q = getLiveActiveQuestion(R);
-    const isRevealed = st.status === 'revealed' && displayIdx === st.currentQuestionIndex;
+    const localFb = (!R.isSimulated && R.liveFeedbackByIdx?.[displayIdx]) ? R.liveFeedbackByIdx[displayIdx] : null;
+    const isRevealed = (st.status === 'revealed' && displayIdx === st.currentQuestionIndex) || Boolean(localFb);
+    const revealKey = localFb ? localFb.answerKey : st.revealedAnswerKey;
     const savedAtIdx = R.answersByIdx?.[displayIdx];
     const isAnswered = R.questions?.length
-      ? Boolean(savedAtIdx && R.isSimulated)
+      ? Boolean(savedAtIdx && (R.isSimulated || localFb))
       : (R.localSubmittedIdx === displayIdx);
     const selectedChoice = savedAtIdx ? savedAtIdx.choice : R.selectedChoice;
     const opts = q?.type === 'true_false'
@@ -2970,7 +3328,7 @@
               `).join('')}
             </div>`}
 
-          ${isRevealed ? `
+          ${(st.status === 'revealed' && displayIdx === st.currentQuestionIndex) ? `
             <div class="game-card ${!R.myGrade.lastQuestionCorrect && isAnswered ? 'is-wrong-wiggle' : ''}" style="background:${R.myGrade.lastQuestionCorrect ? 'var(--mint-soft)' : 'var(--wrong-soft)'}; border-color:${R.myGrade.lastQuestionCorrect ? 'var(--mint)' : 'var(--wrong)'}; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
               <div>
                 <strong style="font-size:1.1rem;">${R.myGrade.lastQuestionCorrect ? `🎉 NICE! +${R.myGrade.lastPointsDelta || 1000} PTS` : isAnswered ? '😬 CLOSE ONE! WRONG CHOICE' : '⏱ TIME UP!'}</strong>
@@ -2988,16 +3346,18 @@
           ${q?.type === 'multi_mcq' ? `
             <div class="arena-tiles-grid">
               ${opts.map((o, idx) => {
-                const sel = Boolean(R.multiLiveSelection?.has(o.id));
-                const corrIds = st.revealedAnswerKey?.correctOptionIds || [];
+                const savedMulti = Array.isArray(savedAtIdx?.answerObj?.optionIds) ? savedAtIdx.answerObj.optionIds : [];
+                const sel = isRevealed && savedMulti.length ? savedMulti.includes(o.id) : Boolean(R.multiLiveSelection?.has(o.id));
+                const corrIds = revealKey?.correctOptionIds || [];
                 let stateCls = sel ? 'selected' : '';
-                if (isRevealed) {
-                  if (corrIds.includes(o.id)) stateCls = 'is-correct';
-                  else if (sel) stateCls = 'is-wrong';
+                let badgeLabel = sel ? '✓' : (KEY_LETTERS[idx] || idx + 1);
+                if (isRevealed && revealKey) {
+                  if (corrIds.includes(o.id)) { stateCls = 'is-correct'; badgeLabel = '✓'; }
+                  else if (sel) { stateCls = 'is-wrong'; badgeLabel = '✕'; }
                   else stateCls = 'is-dimmed';
                 }
                 return `<button type="button" class="arena-tile ${stateCls}" ${isRevealed || isAnswered ? 'disabled' : ''} onclick="toggleLiveMultiChoice('${E.escapeAttr(o.id)}')">
-                  <span class="arena-key-badge">${sel ? 'OK' : (KEY_LETTERS[idx] || idx + 1)}</span>
+                  <span class="arena-key-badge">${badgeLabel}</span>
                   <span style="flex:1;">${E.renderMathHtml(o.textMd, true)}</span>
                 </button>`;
               }).join('')}
@@ -3015,16 +3375,17 @@
             <div class="arena-tiles-grid">
               ${opts.map((o, idx) => {
                 const selected = selectedChoice === o.id;
-                const correctId = st.revealedAnswerKey?.correctOptionId ?? st.revealedAnswerKey?.correctBoolean;
+                const correctId = revealKey?.correctOptionId ?? revealKey?.correctBoolean;
                 let stateCls = '';
-                if (isRevealed) {
-                  if (o.id === correctId) stateCls = 'is-correct';
-                  else if (selected) stateCls = 'is-wrong';
+                let badgeLabel = KEY_LETTERS[idx] || idx + 1;
+                if (isRevealed && revealKey) {
+                  if (o.id === correctId) { stateCls = 'is-correct'; badgeLabel = '✓'; }
+                  else if (selected) { stateCls = 'is-wrong'; badgeLabel = '✕'; }
                   else stateCls = 'is-dimmed';
                 } else if (selected) stateCls = 'selected';
                 return `
                   <button type="button" class="arena-tile ${stateCls}" ${isRevealed || isAnswered ? 'disabled' : ''} onclick="selectLiveTileAnswer(${typeof o.id === 'boolean' ? o.id : `'${E.escapeAttr(o.id)}'`})">
-                    <span class="arena-key-badge">${KEY_LETTERS[idx] || idx + 1}</span>
+                    <span class="arena-key-badge">${badgeLabel}</span>
                     <span style="flex:1;">${E.renderMathHtml(o.textMd, true)}</span>
                   </button>`;
               }).join('')}
@@ -3105,10 +3466,12 @@
       unlimitedTime: Number(quiz.durationMinutes) === 0,
       remainingSec: Number(quiz.durationMinutes) === 0 ? 0 : (Number(quiz.durationMinutes) || 15) * 60,
       practiceChecked: {},
+      instantChecked: {},
       reviewKeys: null,
       gradedResult: null,
       calcOpen: false
     };
+    ensureRunnerReviewKeys(S.runner);
 
     document.body.classList.add('scroll-locked');
     document.getElementById('runnerOverlay').style.display = 'flex';
@@ -3123,6 +3486,10 @@
   function pauseAndExitExam() {
     const R = S.runner;
     if (!R || R.type !== 'exam' || R.phase !== 'active') return;
+    if (R._autoNextTimer) {
+      clearTimeout(R._autoNextTimer);
+      R._autoNextTimer = null;
+    }
     R.pausedAtMs = Date.now();
     persistExamAutosave();
     cleanupRunner();
@@ -3180,8 +3547,14 @@
     window.addEventListener('blur', onRunnerWindowBlur);
     document.addEventListener('copy', onRunnerCopyPaste);
     document.addEventListener('paste', onRunnerCopyPaste);
-    if (S.runner.mode === 'practice' && !S.runner.reviewKeys && S.runner.quiz) {
-      S.runner.reviewKeys = await FB.fetchReviewKeysForParticipant(S.runner.quiz).catch(() => null);
+    if (!S.runner.instantChecked) S.runner.instantChecked = {};
+    if (!S.runner.practiceChecked) S.runner.practiceChecked = {};
+    if (!S.runner.reviewKeys && S.runner.quiz) {
+      if (S.runner.mode === 'practice') {
+        S.runner.reviewKeys = await ensureRunnerReviewKeys(S.runner);
+      } else {
+        ensureRunnerReviewKeys(S.runner);
+      }
     }
     startExamTimerLoop();
     renderExamRunnerOverlay();
@@ -3196,10 +3569,6 @@
   function persistExamAutosave() {
     clearTimeout(examAutosaveTimer);
     examAutosaveTimer = null;
-    if (S.runner?._autoNextTimer) {
-      clearTimeout(S.runner._autoNextTimer);
-      S.runner._autoNextTimer = null;
-    }
     const R = S.runner;
     if (!R || R.type !== 'exam' || R.phase !== 'active') return;
     try {
@@ -3215,6 +3584,8 @@
         answers: R.answers || {},
         skipped: R.skipped || {},
         flagged: R.flagged || {},
+        instantChecked: R.instantChecked || {},
+        practiceChecked: R.practiceChecked || {},
         tabSwitchCount: R.tabSwitchCount || 0,
         suspiciousLog: R.suspiciousLog || [],
         startedAtMs: R.startedAtMs || null,
@@ -3239,7 +3610,9 @@
     R.phase = 'active';
     R.startedAtMs = Date.now();
     if (R.mode === 'practice') {
-      R.reviewKeys = await FB.fetchReviewKeysForParticipant(R.quiz);
+      R.reviewKeys = await ensureRunnerReviewKeys(R);
+    } else if (!R.reviewKeys) {
+      ensureRunnerReviewKeys(R);
     }
     document.addEventListener('fullscreenchange', onRunnerFullscreenChange);
     document.addEventListener('webkitfullscreenchange', onRunnerFullscreenChange);
@@ -3270,28 +3643,62 @@
   function setExamAnswer(qId, ansObj) {
     const R = S.runner;
     if (!R) return;
+    const curQ = R.questions?.[R.currentIndex];
+    const alreadyRevealed = Boolean(R.practiceChecked?.[qId] || R.instantChecked?.[qId]);
+    if (alreadyRevealed && curQ && (curQ.type === 'single_mcq' || curQ.type === 'true_false')) return;
+
     R.answers[qId] = ansObj;
     if (R.skipped && ansObj) delete R.skipped[qId];
-    if (Sfx) Sfx.click();
     scheduleExamAutosave();
 
-    const curQ = R.questions?.[R.currentIndex];
     const grid = document.querySelector('#runnerOverlay .arena-tiles-grid');
-    if (curQ && curQ.id === qId && grid && !R.practiceChecked?.[qId] && (curQ.type === 'single_mcq' || curQ.type === 'multi_mcq' || curQ.type === 'true_false')) {
-      const tiles = grid.querySelectorAll('.arena-tile');
-      tiles.forEach((tile, idx) => {
-        let isSel = false;
-        if (curQ.type === 'single_mcq') {
-          isSel = tile.dataset.optId === ansObj?.optionId;
-        } else if (curQ.type === 'multi_mcq') {
-          isSel = Array.isArray(ansObj?.optionIds) && ansObj.optionIds.includes(tile.dataset.optId);
-          const badge = tile.querySelector('.arena-key-badge');
-          if (badge) badge.textContent = isSel ? '✓' : (KEY_LETTERS[idx] || idx + 1);
-        } else if (curQ.type === 'true_false') {
-          isSel = String(ansObj?.value) === tile.dataset.tfVal;
+    const instantKey = (curQ && (curQ.type === 'single_mcq' || curQ.type === 'true_false'))
+      ? getAnswerKeyForQuestion(R, curQ, R.currentIndex)
+      : null;
+
+    if (curQ && curQ.id === qId && grid && !alreadyRevealed && (curQ.type === 'single_mcq' || curQ.type === 'multi_mcq' || curQ.type === 'true_false')) {
+      if (instantKey && ansObj && (curQ.type === 'single_mcq' || curQ.type === 'true_false')) {
+        if (!R.instantChecked) R.instantChecked = {};
+        R.instantChecked[qId] = true;
+        if (R.mode === 'practice') {
+          if (!R.practiceChecked) R.practiceChecked = {};
+          R.practiceChecked[qId] = true;
         }
-        tile.classList.toggle('selected', isSel);
-      });
+        const g = E.gradeQuestion({ ...curQ, answerKey: instantKey }, ansObj);
+        if (Sfx) {
+          if (g.isCorrect) Sfx.correct(1);
+          else Sfx.wrong();
+        }
+        applyInstantTileGlowClasses(grid, curQ, ansObj, instantKey);
+        if (R.mode === 'practice') {
+          const expWrap = document.getElementById('examExplanationWrap');
+          const expText = R.reviewKeys?.explanationsByQuestionId?.[curQ.id] || curQ.explanationMd;
+          if (expWrap) {
+            expWrap.innerHTML = `
+              <div class="game-card" style="background:var(--bg-elevated);">
+                <strong>Answer Key:</strong> ${E.escapeHtml(root.formatAnswerKeySummary({ answerKey: instantKey }))}
+                ${expText ? `<div style="margin-top:6px; color:var(--text-sub);">${E.renderMathHtml(expText)}</div>` : ''}
+              </div>`;
+          }
+        }
+        scheduleExamAutosave();
+      } else {
+        if (Sfx) Sfx.click();
+        const tiles = grid.querySelectorAll('.arena-tile');
+        tiles.forEach((tile, idx) => {
+          let isSel = false;
+          if (curQ.type === 'single_mcq') {
+            isSel = tile.dataset.optId === ansObj?.optionId;
+          } else if (curQ.type === 'multi_mcq') {
+            isSel = Array.isArray(ansObj?.optionIds) && ansObj.optionIds.includes(tile.dataset.optId);
+            const badge = tile.querySelector('.arena-key-badge');
+            if (badge) badge.textContent = isSel ? '✓' : (KEY_LETTERS[idx] || idx + 1);
+          } else if (curQ.type === 'true_false') {
+            isSel = String(ansObj?.value) === tile.dataset.tfVal;
+          }
+          tile.classList.toggle('selected', isSel);
+        });
+      }
       const pill = document.querySelector(`#runnerOverlay .palette-pill[data-q-idx="${R.currentIndex}"]`);
       if (pill) {
         pill.classList.remove('is-skipped');
@@ -3302,17 +3709,19 @@
 
       if ((curQ.type === 'single_mcq' || curQ.type === 'true_false') && ansObj && R.mode !== 'practice' && R.currentIndex < R.questions.length - 1) {
         const expectedIdx = R.currentIndex;
+        const delayMs = instantKey ? 950 : 180;
         if (R._autoNextTimer) clearTimeout(R._autoNextTimer);
         R._autoNextTimer = setTimeout(() => {
           R._autoNextTimer = null;
           const cur = S.runner;
           if (!cur || cur.type !== 'exam' || cur.phase !== 'active') return;
           if (cur.currentIndex === expectedIdx) goToExamQuestion(expectedIdx + 1);
-        }, 180);
+        }, delayMs);
       }
       return;
     }
 
+    if (Sfx) Sfx.click();
     renderExamRunnerOverlay();
   }
 
@@ -3348,14 +3757,17 @@
 
   function checkPracticeInstantAnswer(qId) {
     const R = S.runner;
-    if (!R || !R.reviewKeys) return;
+    if (!R) return;
+    const qIdx = (R.questions || []).findIndex(x => x.id === qId);
+    const q = qIdx >= 0 ? R.questions[qIdx] : null;
+    const key = getAnswerKeyForQuestion(R, q, qIdx);
+    if (!key) return;
+    if (!R.practiceChecked) R.practiceChecked = {};
     R.practiceChecked[qId] = true;
-    const q = R.questions.find(x => x.id === qId);
-    const key = R.reviewKeys.keysByQuestionId?.[qId];
-    if (q && key) {
-      const g = E.gradeQuestion({ ...q, answerKey: key }, R.answers[qId]);
-      if (g.isCorrect) AI.gameSounds.correct();
-      else AI.gameSounds.wrong();
+    const g = E.gradeQuestion({ ...q, answerKey: key }, R.answers[qId]);
+    if (Sfx) {
+      if (g.isCorrect) Sfx.correct(1);
+      else Sfx.wrong();
     }
     renderExamRunnerOverlay();
   }
@@ -3657,11 +4069,12 @@
         ${E.sanitizeImageDataUrl(q.cropDataUrl) ? `<img src="${E.sanitizeImageDataUrl(q.cropDataUrl)}" class="crop-thumb" style="margin-top:12px;" alt="Figure">` : ''}`;
 
       const myAns = R.answers[q.id];
-      const checkedNow = Boolean(R.practiceChecked[q.id]);
-      const practiceKey = R.reviewKeys?.keysByQuestionId?.[q.id];
+      const checkedNow = Boolean(R.practiceChecked?.[q.id] || R.instantChecked?.[q.id]);
+      const showExp = Boolean(R.practiceChecked?.[q.id] && R.mode === 'practice');
+      const practiceKey = getAnswerKeyForQuestion(R, q, clamped);
       optWrap.innerHTML = renderExamInputControls(q, myAns, checkedNow, practiceKey);
 
-      expWrap.innerHTML = (checkedNow && practiceKey) ? `
+      expWrap.innerHTML = (showExp && practiceKey) ? `
         <div class="game-card" style="background:var(--bg-elevated);">
           <strong>Answer Key:</strong> ${E.escapeHtml(root.formatAnswerKeySummary({ answerKey: practiceKey }))}
           ${(R.reviewKeys?.explanationsByQuestionId?.[q.id] || q.explanationMd) ? `<div style="margin-top:6px; color:var(--text-sub);">${E.renderMathHtml(R.reviewKeys?.explanationsByQuestionId?.[q.id] || q.explanationMd)}</div>` : ''}
@@ -3736,6 +4149,10 @@
     }
 
     if (R.phase === 'results') {
+      if (R.showAnswerReview) {
+        ov.innerHTML = renderAnswerReviewBoardHtml(R);
+        return;
+      }
       if (R.showAttemptSummary) {
         ov.innerHTML = renderAttemptSummaryBoardHtml(R);
         return;
@@ -3763,36 +4180,15 @@
       };
       const lb = isPending ? [myRow] : [myRow, ...rivalBots].sort((x, y) => y.score - x.score);
 
-      ov.innerHTML = `
-        ${renderVictoryPodiumAndLeaderboardHtml({
-          title: R.quiz.title,
-          leaderboard: lb,
-          selfUid: R.uid,
-          mySummary: isPending ? 'SUBMITTED · AWAITING CREATOR GRADING' : `${a.score} / ${a.maxScore} MARKS (${a.accuracyPct}%)`,
-          earnedXp,
-          prevXp,
-          canPlayAgain: false
-        })}
-        ${!isPending && R.quiz.allowReview !== false ? `
-          <div class="runner-body" style="padding-top:0;">
-            <div class="game-card">
-              <h3 style="font-size:1.3rem; margin-bottom:12px;">ANSWER BREAKDOWN &amp; EXPLANATIONS</h3>
-              <div style="display:flex; flex-direction:column; gap:12px;">
-                ${R.questions.map((q, i) => {
-                  const resItem = (a.results || []).find(r => r.questionId === q.id);
-                  const exp = R.reviewKeys?.explanationsByQuestionId?.[q.id] || q.explanationMd;
-                  return `
-                    <div style="padding:14px; border-radius:14px; background:var(--bg-inset); border-left:4px solid ${resItem?.isCorrect ? 'var(--emerald)' : resItem?.isUnanswered ? 'var(--gold)' : 'var(--crimson)'};">
-                      <div style="font-weight:700; margin-bottom:6px;">Q${i+1}. ${E.renderMathHtml(q.stemMd)}</div>
-                      <div style="font-size:0.84rem; color:${resItem?.isCorrect?'var(--emerald)':'var(--crimson)'}; font-weight:700;">
-                        ${resItem?.isCorrect ? `✓ Correct (+${resItem.effectiveMarks})` : resItem?.isUnanswered ? '— Unanswered (0)' : `✕ Incorrect (${resItem?.effectiveMarks ?? 0})`}
-                      </div>
-                      ${exp && R.quiz.showExplanations !== false ? `<div style="font-size:0.84rem; color:var(--text-sub); margin-top:6px;">💡 ${E.renderMathHtml(exp)}</div>` : ''}
-                    </div>`;
-                }).join('')}
-              </div>
-            </div>
-          </div>` : ''}`;
+      ov.innerHTML = renderVictoryPodiumAndLeaderboardHtml({
+        title: R.quiz.title,
+        leaderboard: lb,
+        selfUid: R.uid,
+        mySummary: isPending ? 'SUBMITTED · AWAITING CREATOR GRADING' : `${a.score} / ${a.maxScore} MARKS (${a.accuracyPct}%)`,
+        earnedXp,
+        prevXp,
+        canPlayAgain: false
+      });
       return;
     }
 
@@ -3801,8 +4197,9 @@
     const m = Math.floor(R.remainingSec / 60);
     const s = R.remainingSec % 60;
     const myAns = R.answers[q.id];
-    const checkedNow = Boolean(R.practiceChecked[q.id]);
-    const practiceKey = R.reviewKeys?.keysByQuestionId?.[q.id];
+    const checkedNow = Boolean(R.practiceChecked?.[q.id] || R.instantChecked?.[q.id]);
+    const showExp = Boolean(R.practiceChecked?.[q.id] && R.mode === 'practice');
+    const practiceKey = getAnswerKeyForQuestion(R, q, R.currentIndex);
 
     ov.innerHTML = `
       <div class="runner-hud">
@@ -3851,7 +4248,7 @@
 
         <div id="examOptionsWrap">${renderExamInputControls(q, myAns, checkedNow, practiceKey)}</div>
 
-        <div id="examExplanationWrap">${checkedNow && practiceKey ? `
+        <div id="examExplanationWrap">${showExp && practiceKey ? `
           <div class="game-card" style="background:var(--bg-elevated);">
             <strong>Answer Key:</strong> ${E.escapeHtml(root.formatAnswerKeySummary({ answerKey: practiceKey }))}
             ${(R.reviewKeys?.explanationsByQuestionId?.[q.id] || q.explanationMd) ? `<div style="margin-top:6px; color:var(--text-sub);">${E.renderMathHtml(R.reviewKeys?.explanationsByQuestionId?.[q.id] || q.explanationMd)}</div>` : ''}
@@ -3881,35 +4278,56 @@
   }
 
   function renderExamInputControls(q, myAns, checkedNow, practiceKey) {
+    const isRevealed = Boolean(checkedNow && practiceKey);
     if (q.type === 'single_mcq') {
       return `<div class="arena-tiles-grid">${(q.options || []).map((o, idx) => {
         const sel = myAns?.optionId === o.id;
         let cls = sel ? 'selected' : '';
-        if (checkedNow && practiceKey) {
-          if (o.id === practiceKey.correctOptionId) cls = 'is-correct';
-          else if (sel) cls = 'is-wrong';
+        let badge = KEY_LETTERS[idx] || idx + 1;
+        if (isRevealed) {
+          if (o.id === practiceKey.correctOptionId) { cls = 'is-correct'; badge = '✓'; }
+          else if (sel) { cls = 'is-wrong'; badge = '✕'; }
+          else cls = 'is-dimmed';
         }
-        return `<button type="button" class="arena-tile ${cls}" data-opt-id="${E.escapeAttr(o.id)}" onclick="setExamAnswer('${E.escapeAttr(q.id)}', {type:'single_mcq', optionId:'${E.escapeAttr(o.id)}'})">
-          <span class="arena-key-badge">${KEY_LETTERS[idx] || idx + 1}</span>
+        return `<button type="button" class="arena-tile ${cls}" data-opt-id="${E.escapeAttr(o.id)}" ${isRevealed ? 'disabled' : ''} onclick="setExamAnswer('${E.escapeAttr(q.id)}', {type:'single_mcq', optionId:'${E.escapeAttr(o.id)}'})">
+          <span class="arena-key-badge">${badge}</span>
           <span style="flex:1;">${E.renderMathHtml(o.textMd, true)}</span>
         </button>`;
       }).join('')}</div>`;
     }
     if (q.type === 'multi_mcq') {
       const chosen = myAns?.optionIds || [];
+      const corrIds = isRevealed && Array.isArray(practiceKey.correctOptionIds) ? practiceKey.correctOptionIds : [];
       return `<div class="arena-tiles-grid">${(q.options || []).map((o, idx) => {
         const sel = chosen.includes(o.id);
-        return `<button type="button" class="arena-tile ${sel ? 'selected' : ''}" data-opt-id="${E.escapeAttr(o.id)}" onclick="toggleMultiMcqOption('${E.escapeAttr(q.id)}','${E.escapeAttr(o.id)}')">
-          <span class="arena-key-badge">${sel ? '✓' : (KEY_LETTERS[idx] || idx + 1)}</span>
+        let cls = sel ? 'selected' : '';
+        let badge = sel ? '✓' : (KEY_LETTERS[idx] || idx + 1);
+        if (isRevealed) {
+          if (corrIds.includes(o.id)) { cls = 'is-correct'; badge = '✓'; }
+          else if (sel) { cls = 'is-wrong'; badge = '✕'; }
+          else cls = 'is-dimmed';
+        }
+        return `<button type="button" class="arena-tile ${cls}" data-opt-id="${E.escapeAttr(o.id)}" ${isRevealed ? 'disabled' : ''} onclick="toggleMultiMcqOption('${E.escapeAttr(q.id)}','${E.escapeAttr(o.id)}')">
+          <span class="arena-key-badge">${badge}</span>
           <span style="flex:1;">${E.renderMathHtml(o.textMd, true)}</span>
         </button>`;
       }).join('')}</div>`;
     }
     if (q.type === 'true_false') {
-      return `<div class="arena-tiles-grid">
-        <button type="button" class="arena-tile ${myAns?.value===true?'selected':''}" data-tf-val="true" onclick="setExamAnswer('${E.escapeAttr(q.id)}',{type:'true_false', value:true})"><span class="arena-key-badge">A</span>True</button>
-        <button type="button" class="arena-tile ${myAns?.value===false?'selected':''}" data-tf-val="false" onclick="setExamAnswer('${E.escapeAttr(q.id)}',{type:'true_false', value:false})"><span class="arena-key-badge">B</span>False</button>
-      </div>`;
+      return `<div class="arena-tiles-grid">${[
+        { val: true, label: 'True', key: 'A' },
+        { val: false, label: 'False', key: 'B' }
+      ].map(item => {
+        const sel = myAns?.value === item.val;
+        let cls = sel ? 'selected' : '';
+        let badge = item.key;
+        if (isRevealed) {
+          if (practiceKey.correctBoolean === item.val) { cls = 'is-correct'; badge = '✓'; }
+          else if (sel) { cls = 'is-wrong'; badge = '✕'; }
+          else cls = 'is-dimmed';
+        }
+        return `<button type="button" class="arena-tile ${cls}" data-tf-val="${item.val}" ${isRevealed ? 'disabled' : ''} onclick="setExamAnswer('${E.escapeAttr(q.id)}',{type:'true_false', value:${item.val}})"><span class="arena-key-badge">${badge}</span><span style="flex:1;">${item.label}</span></button>`;
+      }).join('')}</div>`;
     }
     if (q.type === 'numeric') {
       const val = Number.isFinite(myAns?.value) ? myAns.value : '';
@@ -4278,6 +4696,9 @@
     confirmLiveSubmitToLeaderboard,
     openAttemptSummaryBoard,
     closeAttemptSummaryBoard,
+    openAnswerReviewBoard,
+    closeAnswerReviewBoard,
+    setAnswerReviewFilter,
     reattemptCurrentQuiz,
     goToExamQuestion,
     skipExamQuestion,
