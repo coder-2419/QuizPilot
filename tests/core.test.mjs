@@ -744,3 +744,130 @@ test('joinQuizByPin and startLocalOrRemoteQuiz require a non-default nickname be
     intervals.forEach(id => clearInterval(id));
   }
 });
+
+test('anti-cheat logs screenshot shortcuts, print attempts, and backgrounding with deduplication', () => {
+  const els = new Map();
+  const makeEl = (id = '') => {
+    const classes = new Set();
+    return {
+      id,
+      innerHTML: '',
+      textContent: '',
+      value: '',
+      style: {},
+      dataset: {},
+      className: '',
+      parentNode: null,
+      classList: {
+        add: (...cs) => cs.forEach(c => classes.add(c)),
+        remove: (...cs) => cs.forEach(c => classes.delete(c)),
+        toggle: (c, force) => {
+          if (force === undefined) { if (classes.has(c)) classes.delete(c); else classes.add(c); }
+          else if (force) classes.add(c);
+          else classes.delete(c);
+        },
+        contains: c => classes.has(c)
+      },
+      setAttribute: () => {},
+      getAttribute: () => '',
+      addEventListener: () => {},
+      appendChild(child) { child.parentNode = this; if (child.id) els.set(child.id, child); },
+      removeChild(child) { child.parentNode = null; if (child.id) els.delete(child.id); },
+      remove: () => {},
+      querySelector: () => null,
+      querySelectorAll: () => []
+    };
+  };
+  const getEl = id => {
+    if (!els.has(id)) els.set(id, makeEl(id));
+    return els.get(id);
+  };
+  const noop = () => {};
+  const timers = [];
+  const intervals = [];
+  const sandbox = {
+    console,
+    setTimeout: (fn, ms) => { const id = setTimeout(fn, ms); timers.push(id); return id; },
+    clearTimeout,
+    setInterval: (fn, ms) => { const id = setInterval(fn, ms); intervals.push(id); return id; },
+    clearInterval,
+    URLSearchParams, Date, Math, JSON, Array, Object, String, Number, Boolean, Set, Map, Promise, RegExp, Error,
+    window: null,
+    document: {
+      visibilityState: 'visible',
+      body: { classList: { toggle: noop, add: noop, remove: noop, contains: () => false }, appendChild: noop },
+      documentElement: { style: { setProperty: noop }, setAttribute: noop, getAttribute: () => '' },
+      getElementById: id => els.get(id) || (id === 'runnerOverlay' ? getEl(id) : null),
+      querySelectorAll: () => [],
+      addEventListener: noop,
+      removeEventListener: noop,
+      createElement: () => makeEl()
+    },
+    navigator: {},
+    localStorage: { getItem: () => null, setItem: noop, removeItem: noop },
+    sessionStorage: { getItem: () => null, setItem: noop, removeItem: noop }
+  };
+  sandbox.window = sandbox;
+  sandbox.window.addEventListener = noop;
+  sandbox.window.removeEventListener = noop;
+  sandbox.window.location = { origin: 'http://localhost:8080', pathname: '/', search: '' };
+  sandbox.window.scrollTo = noop;
+  sandbox.globalThis = sandbox;
+  vm.createContext(sandbox);
+
+  try {
+    for (const f of ['soundEngine.js', 'avatarEngine.js', 'parser.js', 'ai-studio.js', 'firebase-sync.js', 'script.js', 'arena-runner.js']) {
+      const code = fs.readFileSync(new URL(`../${f}`, import.meta.url), 'utf8');
+      vm.runInContext(code, sandbox, { filename: f });
+    }
+
+    sandbox.QPState.runner = {
+      type: 'exam',
+      phase: 'active',
+      currentIndex: 2,
+      tabSwitchCount: 0,
+      suspiciousLog: [],
+      quiz: { id: 'q1', title: 'Test' },
+      questions: [{ id: 'x1' }, { id: 'x2' }, { id: 'x3' }]
+    };
+
+    // 1. PrintScreen on keyup
+    sandbox.onRunnerKeyUp({ key: 'PrintScreen', code: 'PrintScreen', keyCode: 44 });
+    assert.equal(sandbox.QPState.runner.tabSwitchCount, 1);
+    assert.equal(sandbox.QPState.runner.suspiciousLog[0].type, 'screenshot_attempt');
+    assert.equal(sandbox.QPState.runner.suspiciousLog[0].qIndex, 2);
+    assert.equal(getEl('runnerOverlay').classList.contains('is-privacy-shielded'), true);
+
+    // Dedup rapid duplicate PrintScreen
+    sandbox.onRunnerKeyUp({ key: 'PrintScreen', code: 'PrintScreen', keyCode: 44 });
+    assert.equal(sandbox.QPState.runner.tabSwitchCount, 1);
+
+    // 2. Win/Cmd + Shift + S on keydown (after clearing dedup timestamp)
+    sandbox.QPState.runner._lastScreenshotLogMs = 0;
+    let prevented = false;
+    sandbox.onArenaKeyDown({ key: 'S', metaKey: true, shiftKey: true, preventDefault() { prevented = true; } });
+    assert.equal(prevented, true);
+    assert.equal(sandbox.QPState.runner.tabSwitchCount, 2);
+    assert.equal(sandbox.QPState.runner.suspiciousLog[1].type, 'screenshot_attempt');
+
+    // 3. Backgrounding (visibilitychange hidden + rapid pagehide deduplicated)
+    sandbox.document.visibilityState = 'hidden';
+    sandbox.onRunnerVisibilityChange();
+    sandbox.onRunnerPageHide();
+    assert.equal(sandbox.QPState.runner.tabSwitchCount, 3);
+    assert.equal(sandbox.QPState.runner.suspiciousLog[2].type, 'app_backgrounded');
+
+    // 4. Print dialog attempt
+    sandbox.onRunnerBeforePrint();
+    assert.equal(sandbox.QPState.runner.tabSwitchCount, 4);
+    assert.equal(sandbox.QPState.runner.suspiciousLog[3].type, 'print_or_pdf_attempt');
+
+    // 5. Returning to visible dismisses privacy shield
+    sandbox.document.visibilityState = 'visible';
+    sandbox.onRunnerVisibilityChange();
+    assert.equal(getEl('runnerOverlay').classList.contains('is-privacy-shielded'), false);
+  } finally {
+    timers.forEach(id => clearTimeout(id));
+    intervals.forEach(id => clearInterval(id));
+  }
+});

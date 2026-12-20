@@ -1685,7 +1685,7 @@
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
           <div>
             <h3 style="font-size:1.25rem;">🛡️ LIVE ANTI-CHEAT &amp; INTEGRITY MONITOR</h3>
-            <p style="font-size:0.84rem; color:var(--text-sub);">Real-time tab switches, window blurs, fullscreen exits, copy/paste, and DevTools attempts during this live test.</p>
+            <p style="font-size:0.84rem; color:var(--text-sub);">Real-time background/tab switches, window blurs, screenshot &amp; print shortcuts, fullscreen exits, copy/paste, right-click, and DevTools attempts during this live test.</p>
           </div>
           <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
             <span class="game-pill ${roster.some(p => (p.tabSwitches || 0) >= 3) ? 'pill-live' : roster.some(p => (p.tabSwitches || 0) > 0) ? 'pill-warn' : 'pill-practice'}">
@@ -1809,14 +1809,80 @@
     setTimeout(() => el.remove(), 1450);
   }
 
+  function isScreenshotShortcutEvent(e) {
+    const rawKey = String(e?.key || '');
+    const key = rawKey.toUpperCase();
+    const code = String(e?.code || '');
+    if (rawKey === 'PrintScreen' || code === 'PrintScreen' || e?.keyCode === 44) return true;
+    // Windows Snipping Tool (Win + Shift + S) / macOS Screenshot (Cmd + Shift + 3/4/5) / Linux combos
+    if (e?.metaKey && e?.shiftKey && ['S', '3', '4', '5'].includes(key)) return true;
+    if (e?.ctrlKey && e?.shiftKey && ['3', '4', '5', 'S'].includes(key) && e?.metaKey) return true;
+    if (e?.altKey && (rawKey === 'PrintScreen' || code === 'PrintScreen')) return true;
+    if (e?.ctrlKey && e?.shiftKey && (rawKey === 'PrintScreen' || code === 'PrintScreen')) return true;
+    return false;
+  }
+
+  function showPrivacyShield(reason = 'background') {
+    const R = S.runner;
+    const activeExam = R && R.type === 'exam' && R.phase === 'active';
+    const activeLive = R && R.type === 'live' && R.session?.status === 'active';
+    if (!activeExam && !activeLive) return;
+    const ov = document.getElementById('runnerOverlay');
+    if (!ov) return;
+    ov.classList.add('is-privacy-shielded');
+    let shield = document.getElementById('runnerPrivacyShield');
+    if (!shield) {
+      shield = document.createElement('div');
+      shield.id = 'runnerPrivacyShield';
+      shield.className = 'runner-privacy-shield';
+      shield.setAttribute('role', 'alertdialog');
+      shield.setAttribute('aria-live', 'assertive');
+      ov.appendChild(shield);
+    }
+    const isShot = reason === 'screenshot';
+    shield.innerHTML = `
+      <div class="runner-privacy-card">
+        <div class="runner-privacy-icon" aria-hidden="true">${isShot ? '📸' : '🛡️'}</div>
+        <h3>${isShot ? 'Screenshot Attempt Logged' : 'Quiz Hidden in Background'}</h3>
+        <p>${isShot
+          ? 'A screenshot or screen-capture shortcut was detected and logged for host review.'
+          : 'You left the quiz window or sent the browser to the background. This activity has been logged.'}</p>
+        <button type="button" class="btn-party btn-party-coral" onclick="hidePrivacyShield()">Tap to Return to Quiz</button>
+      </div>`;
+  }
+
+  function hidePrivacyShield() {
+    const ov = document.getElementById('runnerOverlay');
+    if (ov) ov.classList.remove('is-privacy-shielded');
+    const shield = document.getElementById('runnerPrivacyShield');
+    if (shield && shield.parentNode) shield.parentNode.removeChild(shield);
+    if (S.runner && S.runner._shieldAutoTimer) {
+      clearTimeout(S.runner._shieldAutoTimer);
+      S.runner._shieldAutoTimer = null;
+    }
+  }
+
   function onArenaKeyDown(e) {
     const R = S.runner;
     if (!R) return;
     const isActiveTest = (R.type === 'exam' && R.phase === 'active') || (R.type === 'live' && R.session?.status === 'active');
-    if (isActiveTest && (e.key === 'F12' || ((e.ctrlKey || e.metaKey) && e.shiftKey && ['I', 'J', 'C'].includes(String(e.key || '').toUpperCase())))) {
-      e.preventDefault();
-      recordIntegrityViolation('devtools_shortcut');
-      return;
+    if (isActiveTest) {
+      if (isScreenshotShortcutEvent(e)) {
+        if (typeof e.preventDefault === 'function') e.preventDefault();
+        recordIntegrityViolation('screenshot_attempt');
+        showPrivacyShield('screenshot');
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && String(e.key || '').toUpperCase() === 'P') {
+        if (typeof e.preventDefault === 'function') e.preventDefault();
+        recordIntegrityViolation('print_or_pdf_attempt');
+        return;
+      }
+      if (e.key === 'F12' || ((e.ctrlKey || e.metaKey) && e.shiftKey && ['I', 'J', 'C'].includes(String(e.key || '').toUpperCase()))) {
+        if (typeof e.preventDefault === 'function') e.preventDefault();
+        recordIntegrityViolation('devtools_shortcut');
+        return;
+      }
     }
     if (e.target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) return;
 
@@ -2036,6 +2102,61 @@
     } catch {}
   }
 
+  function onRunnerKeyUp(e) {
+    const R = S.runner;
+    if (!R) return;
+    const isActiveTest = (R.type === 'exam' && R.phase === 'active') || (R.type === 'live' && R.session?.status === 'active');
+    if (isActiveTest && isScreenshotShortcutEvent(e)) {
+      recordIntegrityViolation('screenshot_attempt');
+      showPrivacyShield('screenshot');
+    }
+  }
+
+  function onRunnerBeforePrint() {
+    recordIntegrityViolation('print_or_pdf_attempt');
+  }
+
+  function onRunnerContextMenu(e) {
+    const R = S.runner;
+    if (!R) return;
+    const isActiveTest = (R.type === 'exam' && R.phase === 'active') || (R.type === 'live' && R.session?.status === 'active');
+    if (!isActiveTest) return;
+    if (e?.target && ['INPUT', 'TEXTAREA'].includes(e.target.tagName)) return;
+    if (typeof e?.preventDefault === 'function') e.preventDefault();
+    recordIntegrityViolation('context_menu_attempt');
+  }
+
+  function attachRunnerIntegrityListeners() {
+    detachRunnerIntegrityListeners();
+    document.addEventListener('visibilitychange', onRunnerVisibilityChange);
+    document.addEventListener('fullscreenchange', onRunnerFullscreenChange);
+    document.addEventListener('webkitfullscreenchange', onRunnerFullscreenChange);
+    document.addEventListener('keydown', onArenaKeyDown);
+    document.addEventListener('keyup', onRunnerKeyUp);
+    document.addEventListener('copy', onRunnerCopyPaste);
+    document.addEventListener('paste', onRunnerCopyPaste);
+    document.addEventListener('contextmenu', onRunnerContextMenu);
+    window.addEventListener('blur', onRunnerWindowBlur);
+    window.addEventListener('focus', onRunnerWindowFocus);
+    window.addEventListener('pagehide', onRunnerPageHide);
+    window.addEventListener('beforeprint', onRunnerBeforePrint);
+  }
+
+  function detachRunnerIntegrityListeners() {
+    document.removeEventListener('visibilitychange', onRunnerVisibilityChange);
+    document.removeEventListener('fullscreenchange', onRunnerFullscreenChange);
+    document.removeEventListener('webkitfullscreenchange', onRunnerFullscreenChange);
+    document.removeEventListener('keydown', onArenaKeyDown);
+    document.removeEventListener('keyup', onRunnerKeyUp);
+    document.removeEventListener('copy', onRunnerCopyPaste);
+    document.removeEventListener('paste', onRunnerCopyPaste);
+    document.removeEventListener('contextmenu', onRunnerContextMenu);
+    window.removeEventListener('blur', onRunnerWindowBlur);
+    window.removeEventListener('focus', onRunnerWindowFocus);
+    window.removeEventListener('pagehide', onRunnerPageHide);
+    window.removeEventListener('beforeprint', onRunnerBeforePrint);
+  }
+
   function recordIntegrityViolation(eventType) {
     const R = S.runner;
     if (!R) return;
@@ -2044,13 +2165,29 @@
     if (!activeExam && !activeLive) return;
 
     const now = Date.now();
-    if ((eventType === 'tab_hidden' || eventType === 'window_blur') && now - (R._lastFocusLossMs || 0) < 1500) {
+    const isFocusEvent = eventType === 'tab_hidden' || eventType === 'app_backgrounded' || eventType === 'window_blur';
+    if (isFocusEvent && now - (R._lastFocusLossMs || 0) < 1500) {
       return;
     }
-    if (eventType === 'tab_hidden' || eventType === 'window_blur') R._lastFocusLossMs = now;
+    if (isFocusEvent) {
+      R._lastFocusLossMs = now;
+      R._backgroundedAtMs = R._backgroundedAtMs || now;
+    }
+    if (eventType === 'screenshot_attempt') {
+      if (now - (R._lastScreenshotLogMs || 0) < 1200) return;
+      R._lastScreenshotLogMs = now;
+    }
+    if (eventType === 'print_or_pdf_attempt') {
+      if (now - (R._lastPrintLogMs || 0) < 1500) return;
+      R._lastPrintLogMs = now;
+    }
+    if (eventType === 'context_menu_attempt') {
+      if (now - (R._lastCtxLogMs || 0) < 2000) return;
+      R._lastCtxLogMs = now;
+    }
 
     R.tabSwitchCount = (R.tabSwitchCount || 0) + 1;
-    const qIndex = R.type === 'live' ? (R.session?.currentQuestionIndex || 0) : (R.currentIndex || 0);
+    const qIndex = R.type === 'live' ? getLiveDisplayIndex(R) : (R.currentIndex || 0);
     const flagObj = { type: eventType, at: new Date().toISOString(), qIndex };
     if (!Array.isArray(R.suspiciousLog)) R.suspiciousLog = [];
     R.suspiciousLog.push(flagObj);
@@ -2058,7 +2195,20 @@
     if (activeLive && FB.db && !R.isSimulated) {
       FB.reportLiveProctorEvent(R.code, R.uid, flagObj, R.tabSwitchCount).catch(() => {});
     }
-    root.showToast(`Integrity notice: ${eventType.replace(/_/g, ' ')} logged (${R.tabSwitchCount}).`);
+    const labelMap = {
+      app_backgrounded: 'App moved to background',
+      tab_hidden: 'Tab switched / backgrounded',
+      window_blur: 'Left quiz window',
+      screenshot_attempt: 'Screenshot attempt detected',
+      print_or_pdf_attempt: 'Print / PDF attempt detected',
+      context_menu_attempt: 'Right-click / long-press blocked',
+      devtools_shortcut: 'DevTools shortcut detected',
+      fullscreen_exit: 'Exited fullscreen',
+      copy_attempt: 'Copy attempt detected',
+      paste_attempt: 'Paste attempt detected'
+    };
+    const label = labelMap[eventType] || eventType.replace(/_/g, ' ');
+    root.showToast(`Integrity notice: ${label} (${R.tabSwitchCount}).`);
   }
 
   function onRunnerFullscreenChange() {
@@ -2076,7 +2226,36 @@
   }
 
   function onRunnerWindowBlur() {
+    const R = S.runner;
+    if (!R) return;
+    const activeExam = R.type === 'exam' && R.phase === 'active';
+    const activeLive = R.type === 'live' && R.session?.status === 'active';
+    if (!activeExam && !activeLive) return;
     recordIntegrityViolation('window_blur');
+    showPrivacyShield('background');
+  }
+
+  function onRunnerWindowFocus() {
+    const R = S.runner;
+    if (!R) return;
+    if (R._backgroundedAtMs) {
+      const awaySec = Math.round((Date.now() - R._backgroundedAtMs) / 1000);
+      R._backgroundedAtMs = null;
+      if (awaySec >= 2) {
+        root.showToast(`Returned after ${awaySec}s away — activity logged.`);
+      }
+    }
+    hidePrivacyShield();
+  }
+
+  function onRunnerPageHide() {
+    const R = S.runner;
+    if (!R) return;
+    const activeExam = R.type === 'exam' && R.phase === 'active';
+    const activeLive = R.type === 'live' && R.session?.status === 'active';
+    if (!activeExam && !activeLive) return;
+    recordIntegrityViolation('app_backgrounded');
+    showPrivacyShield('background');
   }
 
   function onRunnerCopyPaste(e) {
@@ -2112,13 +2291,12 @@
       clearTimeout(S.runner._autoNextTimer);
       S.runner._autoNextTimer = null;
     }
-    document.removeEventListener('visibilitychange', onRunnerVisibilityChange);
-    document.removeEventListener('fullscreenchange', onRunnerFullscreenChange);
-    document.removeEventListener('webkitfullscreenchange', onRunnerFullscreenChange);
-    document.removeEventListener('keydown', onArenaKeyDown);
-    window.removeEventListener('blur', onRunnerWindowBlur);
-    document.removeEventListener('copy', onRunnerCopyPaste);
-    document.removeEventListener('paste', onRunnerCopyPaste);
+    if (S.runner?._shieldAutoTimer) {
+      clearTimeout(S.runner._shieldAutoTimer);
+      S.runner._shieldAutoTimer = null;
+    }
+    hidePrivacyShield();
+    detachRunnerIntegrityListeners();
     try { localStorage.removeItem(LIVE_PARTICIPANT_STORAGE_KEY); } catch {}
     if (!opts.keepFullscreen) exitTestFullscreen();
     setHudRoomPill(null);
@@ -2246,13 +2424,7 @@
     document.body.classList.add('scroll-locked');
     const ov = document.getElementById('runnerOverlay');
     ov.style.display = 'flex';
-    document.addEventListener('keydown', onArenaKeyDown);
-    document.addEventListener('visibilitychange', onRunnerVisibilityChange);
-    document.addEventListener('fullscreenchange', onRunnerFullscreenChange);
-    document.addEventListener('webkitfullscreenchange', onRunnerFullscreenChange);
-    window.addEventListener('blur', onRunnerWindowBlur);
-    document.addEventListener('copy', onRunnerCopyPaste);
-    document.addEventListener('paste', onRunnerCopyPaste);
+    attachRunnerIntegrityListeners();
     clearInterval(runnerTimerHandle);
     runnerTimerHandle = setInterval(() => {
       if (S.runner?.type === 'live' && S.runner.session.status === 'active' && S.runner.countdownValue === null) {
@@ -2592,6 +2764,17 @@
     });
   }
 
+  function scrollCurrentPalettePillIntoView(selector) {
+    setTimeout(() => {
+      try {
+        const pill = document.querySelector(selector);
+        if (pill && typeof pill.scrollIntoView === 'function') {
+          pill.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' });
+        }
+      } catch {}
+    }, 20);
+  }
+
   function goToLiveQuestion(nextIdx) {
     const R = S.runner;
     if (!R || R.type !== 'live' || !R.questions?.length) return;
@@ -2608,6 +2791,7 @@
     R.multiLiveSelection = new Set(saved?.answerObj?.optionIds || []);
     if (Sfx) Sfx.click();
     renderLiveParticipantOverlay();
+    scrollCurrentPalettePillIntoView(`#runnerOverlay .palette-pill[data-live-q-idx="${clamped}"]`);
   }
 
   function skipLiveQuestion() {
@@ -3374,20 +3558,26 @@
     const qTotPad = String(totalLiveQ).padStart(2, '0');
 
     ov.innerHTML = `
-      <div class="runner-hud">
-        <div class="aaa-live-player-strip">
-          <div class="aaa-live-player-mini">${Av ? Av.renderAvatarHtml(myAv, { mode: 'portrait', animate: false }) : ''}</div>
-          <div>
-            <strong style="font-family:var(--font-display); font-size:0.95rem;">#${liveRank} ${E.escapeHtml(R.playerName)}</strong>
-            <div style="font-family:var(--font-mono); font-size:0.75rem; color:var(--marigold-lip); font-weight:700; display:flex; gap:6px; align-items:center;">
-              <span>${R.myGrade.score || 0} PTS</span>
-              ${streak >= 2 ? `<span class="game-pill pill-warn" style="padding:2px 8px; font-size:0.68rem;">${comboMult} COMBO 🔥</span>` : ''}
+      <div class="runner-hud runner-hud-split">
+        <div class="runner-hud-row-top">
+          <div class="aaa-live-player-strip">
+            <div class="aaa-live-player-mini">${Av ? Av.renderAvatarHtml(myAv, { mode: 'portrait', animate: false }) : ''}</div>
+            <div class="aaa-live-player-meta">
+              <strong class="runner-player-name">#${liveRank} ${E.escapeHtml(R.playerName)}</strong>
+              <div class="runner-player-score">
+                <span>${R.myGrade.score || 0} PTS</span>
+                ${streak >= 2 ? `<span class="game-pill pill-warn" style="padding:1px 6px; font-size:0.64rem;">${comboMult} 🔥</span>` : ''}
+              </div>
             </div>
           </div>
+          <div class="runner-hud-actions">
+            ${R.questions?.length ? `<button type="button" class="btn-arcade btn-arcade-emerald btn-sm-arcade runner-hud-btn" onclick="openSubmitReview('all')">✓ Submit</button>` : ''}
+            <button type="button" class="btn-party btn-party-subtle btn-tier-sm runner-hud-btn" onclick="cleanupRunner()">Exit</button>
+          </div>
         </div>
-        <div style="display:flex; align-items:center; gap:10px;">
-          <span class="game-pill pill-neutral" style="font-family:var(--font-mono);">Q ${qNumPad} / ${qTotPad}</span>
-          <strong id="liveTimerText" style="font-family:var(--font-mono); font-size:1.1rem; color:var(--marigold); min-width:74px; text-align:right;">${(() => {
+        <div class="runner-hud-row-meta">
+          <span class="game-pill pill-neutral runner-q-pill">Q ${qNumPad} / ${qTotPad}</span>
+          <strong id="liveTimerText" class="runner-timer-text">${(() => {
             const totalMin = Number(st.durationMinutes ?? R.quiz?.durationMinutes ?? 15);
             if (totalMin === 0) return '∞ Unlimited';
             const durSec = Math.max(10, totalMin * 60);
@@ -3395,9 +3585,7 @@
             const rem = Math.max(0, Math.ceil(durSec - (Date.now() - startMs) / 1000));
             return `⏱ ${String(Math.floor(rem / 60)).padStart(2, '0')}:${String(rem % 60).padStart(2, '0')}`;
           })()}</strong>
-          ${(isFullscreenSupported() && !isFullscreenActive()) ? `<button class="btn-party btn-party-subtle btn-tier-sm" onclick="enterTestFullscreen()" title="Enter Fullscreen Test Mode">FULLSCREEN</button>` : ''}
-          ${R.questions?.length ? `<button type="button" class="btn-arcade btn-arcade-emerald btn-sm-arcade" onclick="openSubmitReview('all')">✓ Submit</button>` : ''}
-          <button class="btn-party btn-party-subtle btn-tier-sm" onclick="cleanupRunner()">EXIT</button>
+          ${(isFullscreenSupported() && !isFullscreenActive()) ? `<button type="button" class="btn-party btn-party-subtle btn-tier-sm runner-hud-btn" onclick="enterTestFullscreen()" title="Enter Fullscreen Test Mode">⛶ Full</button>` : ''}
         </div>
       </div>
 
@@ -3422,10 +3610,10 @@
               ${R.isSimulated ? `<button class="btn-party btn-party-coral btn-tier-sm" onclick="advanceSimulatedLiveDemo('next')">${st.currentQuestionIndex+1>=st.totalQuestions?'🏆 VIEW PODIUM':'NEXT QUESTION ▶'}</button>` : ''}
             </div>` : ''}
 
-          <div class="game-card" style="padding:28px;">
-            <span class="aaa-kicker" style="display:block; margin-bottom:10px;">QUESTION ${qNumPad} OF ${qTotPad}</span>
-            <div style="font-size:1.25rem; font-weight:600; line-height:1.55;">${E.renderMathHtml(q?.stemMd || 'Waiting for next round...')}</div>
-            ${E.sanitizeImageDataUrl(q?.cropDataUrl) ? `<img src="${E.sanitizeImageDataUrl(q.cropDataUrl)}" class="crop-thumb" style="margin-top:14px;" alt="Question visual">` : ''}
+          <div class="game-card runner-q-card">
+            <span class="aaa-kicker runner-q-kicker">QUESTION ${qNumPad} OF ${qTotPad}</span>
+            <div class="runner-q-stem">${E.renderMathHtml(q?.stemMd || 'Waiting for next round...')}</div>
+            ${E.sanitizeImageDataUrl(q?.cropDataUrl) ? `<img src="${E.sanitizeImageDataUrl(q.cropDataUrl)}" class="crop-thumb" style="margin-top:12px;" alt="Question visual">` : ''}
           </div>
 
           ${q?.type === 'multi_mcq' ? `
@@ -3479,22 +3667,21 @@
           ${R.questions?.length > 1 ? `
             <div class="runner-nav-bar runner-nav-card">
               <div class="runner-nav-actions">
-                <button type="button" class="btn-arcade btn-arcade-surface" ${displayIdx === 0 || R.quiz?.lockNavigation ? 'disabled' : ''} onclick="goToLiveQuestion(${displayIdx - 1});">← Prev</button>
+                <button type="button" class="btn-arcade btn-arcade-surface" ${displayIdx === 0 ? 'disabled' : ''} onclick="goToLiveQuestion(${displayIdx - 1});">← Prev</button>
                 <button type="button" class="btn-arcade btn-arcade-surface" onclick="skipLiveQuestion();">⏭ Skip</button>
                 <button type="button" class="btn-arcade btn-arcade-indigo" ${displayIdx >= totalLiveQ - 1 ? 'disabled' : ''} onclick="goToLiveQuestion(${displayIdx + 1});">Next →</button>
               </div>
-              ${!R.quiz?.lockNavigation ? `
-                <div class="runner-palette-wrap">
-                  <div class="runner-palette-head">
-                    <span>Questions</span>
-                    <span>${Object.keys(R.answersByIdx || {}).length} / ${totalLiveQ} answered</span>
-                  </div>
-                  <div class="palette-grid" aria-label="Live question navigation">
-                    ${R.questions.map((_, idx) => `
-                      <button type="button" class="palette-pill ${R.answersByIdx?.[idx] ? 'is-answered' : ''} ${R.skippedByIdx?.[idx] ? 'is-skipped' : ''} ${idx === displayIdx ? 'is-current' : ''}" data-live-q-idx="${idx}" onclick="goToLiveQuestion(${idx});">${idx + 1}</button>
-                    `).join('')}
-                  </div>
-                </div>` : ''}
+              <div class="runner-palette-wrap">
+                <div class="runner-palette-head">
+                  <span>Questions</span>
+                  <span>${Object.keys(R.answersByIdx || {}).length} / ${totalLiveQ} answered</span>
+                </div>
+                <div class="palette-grid" aria-label="Live question navigation">
+                  ${R.questions.map((_, idx) => `
+                    <button type="button" class="palette-pill ${R.answersByIdx?.[idx] ? 'is-answered' : ''} ${R.skippedByIdx?.[idx] ? 'is-skipped' : ''} ${idx === displayIdx ? 'is-current' : ''}" data-live-q-idx="${idx}" onclick="goToLiveQuestion(${idx});">${idx + 1}</button>
+                  `).join('')}
+                </div>
+              </div>
             </div>` : (totalLiveQ > 1 ? `
             <div class="runner-nav-bar runner-nav-card">
               <span class="game-pill pill-neutral">Synced to host · Q ${displayIdx + 1} / ${totalLiveQ}</span>
@@ -3560,11 +3747,7 @@
 
     document.body.classList.add('scroll-locked');
     document.getElementById('runnerOverlay').style.display = 'flex';
-    document.addEventListener('visibilitychange', onRunnerVisibilityChange);
-    document.addEventListener('keydown', onArenaKeyDown);
-    window.addEventListener('blur', onRunnerWindowBlur);
-    document.addEventListener('copy', onRunnerCopyPaste);
-    document.addEventListener('paste', onRunnerCopyPaste);
+    attachRunnerIntegrityListeners();
     renderExamRunnerOverlay();
   }
 
@@ -3625,13 +3808,7 @@
     S.runner = { ...merged, phase: 'active', pausedAtMs: null, _baseSaved: true };
     document.body.classList.add('scroll-locked');
     document.getElementById('runnerOverlay').style.display = 'flex';
-    document.addEventListener('visibilitychange', onRunnerVisibilityChange);
-    document.addEventListener('fullscreenchange', onRunnerFullscreenChange);
-    document.addEventListener('webkitfullscreenchange', onRunnerFullscreenChange);
-    document.addEventListener('keydown', onArenaKeyDown);
-    window.addEventListener('blur', onRunnerWindowBlur);
-    document.addEventListener('copy', onRunnerCopyPaste);
-    document.addEventListener('paste', onRunnerCopyPaste);
+    attachRunnerIntegrityListeners();
     if (!S.runner.instantChecked) S.runner.instantChecked = {};
     if (!S.runner.practiceChecked) S.runner.practiceChecked = {};
     if (!S.runner.reviewKeys && S.runner.quiz) {
@@ -3647,7 +3824,10 @@
 
   function onRunnerVisibilityChange() {
     if (document.visibilityState === 'hidden') {
-      recordIntegrityViolation('tab_hidden');
+      recordIntegrityViolation('app_backgrounded');
+      showPrivacyShield('background');
+    } else if (document.visibilityState === 'visible') {
+      onRunnerWindowFocus();
     }
   }
 
@@ -3991,6 +4171,7 @@
   function confirmLiveSubmitToLeaderboard() {
     const R = S.runner;
     if (!R || R.type !== 'live') return;
+    hidePrivacyShield();
     R.liveReviewOpen = false;
     if (R.isSimulated) {
       R.session.status = 'ended';
@@ -4016,6 +4197,7 @@
     }
 
     clearInterval(runnerTimerHandle);
+    hidePrivacyShield();
     clearExamRecoveryKeys();
     if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(() => {});
 
@@ -4140,17 +4322,17 @@
 
     if (q && qCard && optWrap && expWrap) {
       if (counterPill) counterPill.textContent = `Q${clamped + 1} / ${R.questions.length}`;
-      if (prevBtn) prevBtn.disabled = clamped === 0 || Boolean(R.quiz.lockNavigation);
+      if (prevBtn) prevBtn.disabled = clamped === 0;
       if (nextBtn) nextBtn.disabled = clamped >= R.questions.length - 1;
       if (checkBtn) checkBtn.setAttribute('onclick', `checkPracticeInstantAnswer('${E.escapeAttr(q.id)}')`);
       if (progFill) progFill.style.width = `${Math.round(((clamped + 1) / Math.max(1, R.questions.length)) * 100)}%`;
 
       qCard.innerHTML = `
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px;">
           <span class="game-pill pill-neutral">${q.marks || 1} Marks${q.negativeMarks ? ` · -${q.negativeMarks}` : ''}</span>
-          <button class="btn-arcade btn-arcade-surface btn-sm-arcade" onclick="toggleFlagQuestion('${E.escapeAttr(q.id)}')">${R.flagged[q.id] ? '🚩 Flagged' : '🏳 Mark Review'}</button>
+          <button class="btn-arcade btn-arcade-surface btn-sm-arcade runner-hud-btn" onclick="toggleFlagQuestion('${E.escapeAttr(q.id)}')">${R.flagged[q.id] ? '🚩 Flagged' : '🏳 Review'}</button>
         </div>
-        <div style="font-size:1.18rem; font-weight:700; line-height:1.55;">${E.renderMathHtml(q.stemMd)}</div>
+        <div class="runner-q-stem">${E.renderMathHtml(q.stemMd)}</div>
         ${E.sanitizeImageDataUrl(q.cropDataUrl) ? `<img src="${E.sanitizeImageDataUrl(q.cropDataUrl)}" class="crop-thumb" style="margin-top:12px;" alt="Figure">` : ''}`;
 
       const myAns = R.answers[q.id];
@@ -4180,6 +4362,7 @@
         newSeg.classList.remove('is-done');
         newSeg.classList.add('is-current');
       }
+      scrollCurrentPalettePillIntoView(`#runnerOverlay .palette-pill[data-q-idx="${clamped}"]`);
       return;
     }
 
@@ -4287,18 +4470,24 @@
     const practiceKey = getAnswerKeyForQuestion(R, q, R.currentIndex);
 
     ov.innerHTML = `
-      <div class="runner-hud">
-        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-          <strong>${E.escapeHtml(R.quiz.title)}</strong>
-          <span id="examQCounterPill" class="game-pill pill-exam">Q${R.currentIndex + 1} / ${R.questions.length}</span>
-          ${R.tabSwitchCount > 0 ? `<span class="game-pill pill-warn">Tab Switches: ${R.tabSwitchCount}</span>` : ''}
+      <div class="runner-hud runner-hud-split">
+        <div class="runner-hud-row-top">
+          <div class="runner-hud-title-group">
+            <strong class="runner-quiz-title">${E.escapeHtml(R.quiz.title)}</strong>
+            ${R.tabSwitchCount > 0 ? `<span class="game-pill pill-warn" style="font-size:0.68rem;">Switches: ${R.tabSwitchCount}</span>` : ''}
+          </div>
+          <div class="runner-hud-actions">
+            ${(R.unlimitedTime || Number(R.quiz?.durationMinutes) === 0) ? `<button type="button" class="btn-arcade btn-arcade-surface btn-sm-arcade runner-hud-btn" onclick="pauseAndExitExam()">⏸ Pause</button>` : ''}
+            <button type="button" class="btn-arcade btn-arcade-emerald btn-sm-arcade runner-hud-btn" onclick="openSubmitReview('all')">✓ Submit</button>
+          </div>
         </div>
-        <div style="display:flex; align-items:center; gap:8px;">
-          ${(isFullscreenSupported() && !isFullscreenActive()) ? `<button class="btn-aaa btn-aaa-gold btn-sm-aaa" onclick="enterTestFullscreen()">⛶ Fullscreen</button>` : ''}
-          <button class="btn-arcade btn-arcade-surface btn-sm-arcade" onclick="S.runner.calcOpen=!S.runner.calcOpen; renderExamRunnerOverlay();">🧮 Calc</button>
-          <span id="examTimerPill" class="game-pill ${(R.unlimitedTime || Number(R.quiz?.durationMinutes) === 0) ? 'pill-practice' : (R.remainingSec<60?'pill-live':'pill-neutral')}" style="font-size:0.9rem;">${(R.unlimitedTime || Number(R.quiz?.durationMinutes) === 0) ? '∞ Unlimited' : `⏱ ${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`}</span>
-          ${(R.unlimitedTime || Number(R.quiz?.durationMinutes) === 0) ? `<button type="button" class="btn-arcade btn-arcade-surface btn-sm-arcade" onclick="pauseAndExitExam()">⏸ Pause &amp; Exit</button>` : ''}
-          <button class="btn-arcade btn-arcade-emerald btn-sm-arcade" onclick="openSubmitReview('all')">✓ Submit</button>
+        <div class="runner-hud-row-meta">
+          <span id="examQCounterPill" class="game-pill pill-exam runner-q-pill">Q${R.currentIndex + 1} / ${R.questions.length}</span>
+          <span id="examTimerPill" class="game-pill ${(R.unlimitedTime || Number(R.quiz?.durationMinutes) === 0) ? 'pill-practice' : (R.remainingSec<60?'pill-live':'pill-neutral')} runner-timer-pill">${(R.unlimitedTime || Number(R.quiz?.durationMinutes) === 0) ? '∞ Unlimited' : `⏱ ${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`}</span>
+          <div class="runner-hud-meta-btns">
+            <button type="button" class="btn-arcade btn-arcade-surface btn-sm-arcade runner-hud-btn" onclick="S.runner.calcOpen=!S.runner.calcOpen; renderExamRunnerOverlay();">🧮 Calc</button>
+            ${(isFullscreenSupported() && !isFullscreenActive()) ? `<button type="button" class="btn-aaa btn-aaa-gold btn-sm-aaa runner-hud-btn" onclick="enterTestFullscreen()">⛶ Full</button>` : ''}
+          </div>
         </div>
       </div>
 
@@ -4322,12 +4511,12 @@
             </div>
           </div>` : ''}
 
-        <div id="examActiveQuestionCard" class="game-card" style="padding:26px;">
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+        <div id="examActiveQuestionCard" class="game-card runner-q-card">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px;">
             <span class="game-pill pill-neutral">${q.marks || 1} Marks${q.negativeMarks ? ` · -${q.negativeMarks}` : ''}</span>
-            <button class="btn-arcade btn-arcade-surface btn-sm-arcade" onclick="toggleFlagQuestion('${E.escapeAttr(q.id)}')">${R.flagged[q.id] ? '🚩 Flagged' : '🏳 Mark Review'}</button>
+            <button class="btn-arcade btn-arcade-surface btn-sm-arcade runner-hud-btn" onclick="toggleFlagQuestion('${E.escapeAttr(q.id)}')">${R.flagged[q.id] ? '🚩 Flagged' : '🏳 Review'}</button>
           </div>
-          <div style="font-size:1.18rem; font-weight:700; line-height:1.55;">${E.renderMathHtml(q.stemMd)}</div>
+          <div class="runner-q-stem">${E.renderMathHtml(q.stemMd)}</div>
           ${E.sanitizeImageDataUrl(q.cropDataUrl) ? `<img src="${E.sanitizeImageDataUrl(q.cropDataUrl)}" class="crop-thumb" style="margin-top:12px;" alt="Figure">` : ''}
         </div>
 
@@ -4341,12 +4530,12 @@
 
         <div class="runner-nav-bar runner-nav-card">
           <div class="runner-nav-actions">
-            <button id="examPrevBtn" class="btn-arcade btn-arcade-surface" ${R.currentIndex===0 || R.quiz.lockNavigation ? 'disabled' : ''} onclick="goToExamQuestion(S.runner.currentIndex - 1);">← Prev</button>
-            ${R.mode === 'practice' ? `<button id="examCheckBtn" class="btn-arcade btn-arcade-gold" onclick="checkPracticeInstantAnswer('${E.escapeAttr(q.id)}')">💡 Check Answer</button>` : ''}
+            <button id="examPrevBtn" class="btn-arcade btn-arcade-surface" ${R.currentIndex===0 ? 'disabled' : ''} onclick="goToExamQuestion(S.runner.currentIndex - 1);">← Prev</button>
+            ${R.mode === 'practice' ? `<button id="examCheckBtn" class="btn-arcade btn-arcade-gold" onclick="checkPracticeInstantAnswer('${E.escapeAttr(q.id)}')">💡 Check</button>` : ''}
             <button id="examSkipBtn" type="button" class="btn-arcade btn-arcade-surface" onclick="skipExamQuestion();">⏭ Skip</button>
             <button id="examNextBtn" class="btn-arcade btn-arcade-indigo" ${R.currentIndex>=R.questions.length-1 ? 'disabled' : ''} onclick="goToExamQuestion(S.runner.currentIndex + 1);">Next →</button>
           </div>
-          ${!R.quiz.lockNavigation ? `
+          ${R.questions.length > 1 ? `
             <div class="runner-palette-wrap">
               <div class="runner-palette-head">
                 <span>Questions</span>
@@ -4768,6 +4957,13 @@
     resolveConfiguredNickname,
     startLocalOrRemoteQuiz,
     cleanupRunner,
+    hidePrivacyShield,
+    recordIntegrityViolation,
+    onArenaKeyDown,
+    onRunnerKeyUp,
+    onRunnerBeforePrint,
+    onRunnerVisibilityChange,
+    onRunnerPageHide,
     enterTestFullscreen,
     advanceSimulatedLiveDemo,
     launchSimulatedSquadCountdown,
