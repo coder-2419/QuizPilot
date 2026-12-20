@@ -630,3 +630,117 @@ test('parseExamDocument handles 2-column option grids, marker-only option lines,
   assert.deepEqual(parsedMarker.drafts[0].options.map(o => o.textMd), ['Nitrogen', 'Oxygen', 'Argon', 'Helium']);
   assert.equal(parsedMarker.drafts[0].answerKey?.correctOptionId, 'b');
 });
+
+test('joinQuizByPin and startLocalOrRemoteQuiz require a non-default nickname before entering a quiz', async () => {
+  const els = new Map();
+  const makeEl = (id = '') => {
+    const classes = new Set();
+    return {
+      id,
+      innerHTML: '',
+      textContent: '',
+      value: '',
+      style: {},
+      dataset: {},
+      className: '',
+      focused: false,
+      focus() { this.focused = true; },
+      classList: {
+        add: (...cs) => cs.forEach(c => classes.add(c)),
+        remove: (...cs) => cs.forEach(c => classes.delete(c)),
+        toggle: (c, force) => {
+          if (force === undefined) { if (classes.has(c)) classes.delete(c); else classes.add(c); }
+          else if (force) classes.add(c);
+          else classes.delete(c);
+        },
+        contains: c => classes.has(c)
+      },
+      setAttribute: () => {},
+      getAttribute: () => '',
+      addEventListener: () => {},
+      appendChild: () => {},
+      removeChild: () => {},
+      remove: () => {},
+      querySelector: () => null,
+      querySelectorAll: () => []
+    };
+  };
+  const getEl = id => {
+    if (!els.has(id)) els.set(id, makeEl(id));
+    return els.get(id);
+  };
+  const noop = () => {};
+  const timers = [];
+  const intervals = [];
+  const sandbox = {
+    console,
+    setTimeout: (fn, ms) => { const id = setTimeout(fn, ms); timers.push(id); return id; },
+    clearTimeout,
+    setInterval: (fn, ms) => { const id = setInterval(fn, ms); intervals.push(id); return id; },
+    clearInterval,
+    URLSearchParams, Date, Math, JSON, Array, Object, String, Number, Boolean, Set, Map, Promise, RegExp, Error,
+    window: null,
+    document: {
+      body: { classList: { toggle: noop, add: noop, remove: noop, contains: () => false }, appendChild: noop },
+      documentElement: { style: { setProperty: noop }, setAttribute: noop, getAttribute: () => '' },
+      getElementById: getEl,
+      querySelectorAll: () => [],
+      addEventListener: noop,
+      removeEventListener: noop,
+      createElement: () => makeEl()
+    },
+    navigator: {},
+    localStorage: { getItem: () => null, setItem: noop, removeItem: noop },
+    sessionStorage: { getItem: () => null, setItem: noop, removeItem: noop }
+  };
+  sandbox.window = sandbox;
+  sandbox.window.addEventListener = noop;
+  sandbox.window.removeEventListener = noop;
+  sandbox.window.location = { origin: 'http://localhost:8080', pathname: '/', search: '' };
+  sandbox.window.scrollTo = noop;
+  sandbox.globalThis = sandbox;
+  vm.createContext(sandbox);
+
+  try {
+    for (const f of ['soundEngine.js', 'avatarEngine.js', 'parser.js', 'ai-studio.js', 'firebase-sync.js', 'script.js', 'arena-runner.js']) {
+      const code = fs.readFileSync(new URL(`../${f}`, import.meta.url), 'utf8');
+      vm.runInContext(code, sandbox, { filename: f });
+    }
+
+    assert.equal(sandbox.QPState.profile.displayName, '', 'Guest profile must not default displayName to Player');
+    assert.equal(sandbox.resolveConfiguredNickname(), '', 'resolveConfiguredNickname must return empty string by default');
+    assert.equal(sandbox.resolveConfiguredNickname('Player'), '', 'resolveConfiguredNickname must reject default Player');
+
+    let modalHtml = '';
+    sandbox.openCustomModal = html => { modalHtml = html; };
+    sandbox.showAppPrompt = () => {};
+
+    const emptyRes = await sandbox.joinQuizByPin('QP-1234', '   ');
+    assert.equal(emptyRes.ok, false);
+    assert.equal(emptyRes.error, 'nickname_required');
+    assert.match(modalHtml, /Choose a Nickname/i);
+
+    modalHtml = '';
+    const defaultNameRes = await sandbox.joinQuizByPin('QP-1234', 'Player');
+    assert.equal(defaultNameRes.ok, false);
+    assert.equal(defaultNameRes.error, 'nickname_required');
+    assert.match(modalHtml, /Player/i);
+
+    sandbox.QPState.workspace.quizzes = [{ id: 'qz1', title: 'Sample', mode: 'practice', joinCode: 'QP-1234', questions: [] }];
+    modalHtml = '';
+    const localRes = await sandbox.startLocalOrRemoteQuiz('qz1', 'practice');
+    assert.equal(localRes.ok, false);
+    assert.equal(localRes.error, 'nickname_required');
+    assert.match(modalHtml, /Choose a Nickname/i);
+
+    let lookedUp = false;
+    sandbox.QuizPilotFirebase.lookupQuizByPin = async () => { lookedUp = true; return null; };
+    await sandbox.joinQuizByPin('QP-1234', 'Priya');
+    assert.equal(lookedUp, true, 'Valid nickname should proceed to quiz lookup');
+    assert.equal(sandbox.QPState.profile.nickname, 'Priya');
+    assert.equal(sandbox.resolveConfiguredNickname(), 'Priya');
+  } finally {
+    timers.forEach(id => clearTimeout(id));
+    intervals.forEach(id => clearInterval(id));
+  }
+});

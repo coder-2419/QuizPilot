@@ -20,7 +20,7 @@
 
   const state = {
     user: null,
-    profile: { uid: 'guest', displayName: 'Player', role: 'participant', xp: 0, streak: 0, badges: [], avatarConfig: initialAvatar },
+    profile: { uid: 'guest', displayName: '', role: 'participant', xp: 0, streak: 0, badges: [], avatarConfig: initialAvatar },
     appRoleMode: 'player', // 'player' | 'creator'
     entryGateStep: 'choose', // 'choose' | 'enter_choice' | 'done'
     pendingEntryIntent: null, // 'create' | 'enter' | null
@@ -216,7 +216,8 @@
     }
 
     const { xp, level, pct } = getPlayerLevelInfo(state.profile?.xp || 0);
-    const callsign = state.profile?.nickname || state.user?.displayName || (state.user?.email || '').split('@')[0] || 'PLAYER';
+    const rawDisplay = state.profile?.nickname || state.user?.displayName || (state.user?.email || '').split('@')[0] || '';
+    const callsign = rawDisplay && rawDisplay.toLowerCase() !== 'player' ? rawDisplay : 'GUEST';
     const nameEl = document.getElementById('hudPlayerName');
     const lvlEl = document.getElementById('hudLevelBadge');
     const xpFill = document.getElementById('hudXpFill');
@@ -706,6 +707,14 @@
     }
   }
 
+  function getSavedNicknameValue() {
+    const nick = E.sanitizeInput(state.profile?.nickname || '', 50).trim();
+    if (nick && nick.toLowerCase() !== 'player') return nick;
+    const disp = E.sanitizeInput(state.profile?.displayName || '', 50).trim();
+    if (disp && disp.toLowerCase() !== 'player') return disp;
+    return '';
+  }
+
   function openQuickJoinModal(prefill = '') {
     openCustomModal(`
       <div style="text-align:center; margin-bottom:16px;">
@@ -715,8 +724,8 @@
       </div>
       <label class="field-label">Room PIN</label>
       <input id="quickJoinPin" class="pin-input-arcade" value="${E.escapeAttr(prefill)}" placeholder="QP-4821" style="margin-bottom:12px;">
-      <label class="field-label">Callsign</label>
-      <input id="quickJoinName" class="arcade-input" value="${E.escapeAttr(state.profile.nickname || state.profile.displayName || '')}" placeholder="Your Player Callsign" style="margin-bottom:16px;">
+      <label class="field-label" for="quickJoinName">Nickname <span style="color:var(--wrong);">*</span></label>
+      <input id="quickJoinName" class="arcade-input" maxlength="50" value="${E.escapeAttr(getSavedNicknameValue())}" placeholder="Enter your nickname before joining" style="margin-bottom:16px;" onkeydown="if(event.key==='Enter') joinQuizByPin(document.getElementById('quickJoinPin').value, document.getElementById('quickJoinName').value)">
       <button class="btn-aaa btn-aaa-gold" style="width:100%;" onclick="joinQuizByPin(document.getElementById('quickJoinPin').value, document.getElementById('quickJoinName').value)">🚀 Enter Match Lobby</button>
     `);
   }
@@ -1028,8 +1037,8 @@
                   <input id="heroPinInput" class="pin-input-arcade" style="width:100%; font-size:1.25rem; padding:12px;" placeholder="QP-XXXX" onkeydown="if(event.key==='Enter') joinQuizByPin(this.value, document.getElementById('heroNameInput').value)">
                 </div>
                 <div>
-                  <label class="field-label" for="heroNameInput">YOUR NICKNAME</label>
-                  <input id="heroNameInput" class="arcade-input" value="${E.escapeAttr(state.profile.nickname || (isGuest ? '' : state.profile.displayName))}" placeholder="Your Nickname">
+                  <label class="field-label" for="heroNameInput">YOUR NICKNAME <span style="color:var(--wrong);">*</span></label>
+                  <input id="heroNameInput" class="arcade-input" maxlength="50" value="${E.escapeAttr(getSavedNicknameValue())}" placeholder="Enter your nickname (required)">
                 </div>
                 ${recovery ? `
                   <div style="padding:12px; border-radius:var(--radius-input); background:var(--marigold-soft); border:2px solid var(--marigold);">
@@ -1128,7 +1137,7 @@
                     <input id="heroPinInput" class="pin-input-arcade" style="font-size:1.1rem; padding:10px;" placeholder="QP-XXXX" onkeydown="if(event.key==='Enter') joinQuizByPin(this.value, document.getElementById('heroNameInput').value)">
                     <button type="button" class="btn-party btn-party-sky" onclick="joinQuizByPin(document.getElementById('heroPinInput').value, document.getElementById('heroNameInput').value)">JOIN</button>
                   </div>
-                  <input id="heroNameInput" class="arcade-input" style="margin-top:8px;" value="${E.escapeAttr(state.profile.nickname || (isGuest ? '' : state.profile.displayName))}" placeholder="Your Nickname">
+                  <input id="heroNameInput" class="arcade-input" maxlength="50" style="margin-top:8px;" value="${E.escapeAttr(getSavedNicknameValue())}" placeholder="Enter your nickname (required)">
                 </div>
               ` : `
                 <div style="border-top:2px solid var(--border-soft); padding-top:12px; font-size:0.84rem; color:var(--text-secondary); line-height:1.5;">
@@ -3149,7 +3158,7 @@
           state.appRoleMode = 'player';
           state.profile = {
             uid: 'guest',
-            displayName: 'Player',
+            displayName: '',
             role: 'participant',
             xp: 0,
             streak: 0,

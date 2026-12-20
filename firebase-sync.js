@@ -130,7 +130,7 @@
       return {
         uid: user?.uid || 'guest',
         email: user?.email || '',
-        displayName: user?.displayName || 'Player',
+        displayName: user?.displayName || '',
         role: user?.isAnonymous ? 'participant' : 'creator',
         nickname: '',
         institution: '',
@@ -154,7 +154,7 @@
     const profile = {
       uid: user.uid,
       email: user.email || '',
-      displayName: user.displayName || (user.email ? user.email.split('@')[0] : 'Player'),
+      displayName: user.displayName || (user.email ? user.email.split('@')[0] : ''),
       role: defaultRole,
       nickname: '',
       institution: '',

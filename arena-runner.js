@@ -1031,7 +1031,7 @@
         <p style="font-size:0.88rem; color:var(--text-sub); margin-bottom:14px;">Enter the Room PIN shared by your host (e.g. <strong>QP-4821</strong>) to join the pre-quiz Squad Ready Room.</p>
         <div style="display:flex; gap:10px; flex-wrap:wrap;">
           <input id="joinTabPin" class="pin-input-arcade" style="flex:1 1 200px;" placeholder="ENTER PIN">
-          <input id="joinTabName" class="arcade-input" style="flex:1 1 200px;" value="${E.escapeAttr(S.profile.nickname || S.profile.displayName || '')}" placeholder="Nickname">
+          <input id="joinTabName" class="arcade-input" style="flex:1 1 200px;" value="${E.escapeAttr(resolveConfiguredNickname())}" placeholder="Enter your nickname (required)">
           <button class="btn-arcade btn-arcade-gold" onclick="joinQuizByPin(document.getElementById('joinTabPin').value, document.getElementById('joinTabName').value)">🚀 Enter Room</button>
         </div>
       </div>
@@ -1848,10 +1848,82 @@
     }
   }
 
+  function isPlaceholderNickname(raw) {
+    const clean = E.sanitizeInput(raw, 50).trim();
+    return !clean || clean.toLowerCase() === 'player';
+  }
+
+  function resolveConfiguredNickname(rawOverride = '') {
+    const candidates = [rawOverride, S.profile?.nickname, S.profile?.displayName];
+    for (const c of candidates) {
+      const clean = E.sanitizeInput(c, 50).trim();
+      if (clean && clean.toLowerCase() !== 'player') return clean;
+    }
+    return '';
+  }
+
+  function saveChosenNickname(name) {
+    const clean = E.sanitizeInput(name, 50).trim();
+    if (!clean || clean.toLowerCase() === 'player') return '';
+    if (!S.profile) S.profile = { uid: 'guest', role: 'participant', xp: 0, streak: 0, badges: [] };
+    S.profile.nickname = clean;
+    if (S.user && !S.user.isAnonymous && FB.updateUserProfile) {
+      FB.updateUserProfile(S.user.uid, { nickname: clean }).catch(() => {});
+    }
+    if (typeof root.updateHud === 'function') root.updateHud();
+    return clean;
+  }
+
+  function openNicknameRequiredModal(onConfirmed) {
+    root._pendingNicknameAction = onConfirmed;
+    root.openCustomModal(`
+      <div style="text-align:center; margin-bottom:16px;">
+        <span class="game-pill pill-warn" style="margin-bottom:8px;">NICKNAME REQUIRED</span>
+        <h2 style="font-size:1.5rem;">Choose a Nickname</h2>
+        <p style="color:var(--text-secondary); font-size:0.9rem; margin-top:6px;">Please enter a nickname before entering the quiz. Default name "Player" is not allowed.</p>
+      </div>
+      <label class="field-label" for="nicknameRequiredInput">YOUR NICKNAME <span style="color:var(--wrong);">*</span></label>
+      <input id="nicknameRequiredInput" class="arcade-input" maxlength="50" placeholder="e.g. Alex, Priya, Sam" style="margin-bottom:8px;" onkeydown="if(event.key==='Enter') submitRequiredNickname()">
+      <div id="nicknameRequiredError" style="display:none; color:var(--wrong); font-size:0.82rem; font-weight:600; margin-bottom:10px;"></div>
+      <button type="button" class="btn-party btn-party-coral" style="width:100%; margin-top:4px;" onclick="submitRequiredNickname()">Continue to Quiz →</button>
+    `);
+    setTimeout(() => {
+      const inp = document.getElementById('nicknameRequiredInput');
+      if (inp) inp.focus();
+    }, 60);
+  }
+
+  function submitRequiredNickname() {
+    const inp = document.getElementById('nicknameRequiredInput');
+    const errEl = document.getElementById('nicknameRequiredError');
+    const clean = E.sanitizeInput(inp?.value || '', 50).trim();
+    if (!clean || clean.toLowerCase() === 'player') {
+      if (errEl) {
+        errEl.style.display = 'block';
+        errEl.textContent = clean.toLowerCase() === 'player'
+          ? 'Please choose a personal nickname instead of "Player".'
+          : 'Please enter a nickname before entering the quiz.';
+      }
+      if (inp) inp.focus();
+      return;
+    }
+    saveChosenNickname(clean);
+    const action = root._pendingNicknameAction;
+    root._pendingNicknameAction = null;
+    if (typeof root.forceCloseModal === 'function') root.forceCloseModal();
+    if (typeof action === 'function') action(clean);
+  }
+
   async function joinQuizByPin(rawPin, rawName) {
     const code = String(rawPin || '').trim().toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 16);
-    const playerName = E.sanitizeInput(rawName, 50) || 'Player';
     if (!code) return root.showAppPrompt({ title: 'PIN Required', message: 'Enter the Room PIN shared by your quiz host.' });
+    const playerName = E.sanitizeInput(rawName, 50).trim();
+    if (isPlaceholderNickname(playerName)) {
+      root.showToast('Please enter a nickname before entering the quiz.');
+      openNicknameRequiredModal(name => joinQuizByPin(code, name));
+      return { ok: false, error: 'nickname_required' };
+    }
+    saveChosenNickname(playerName);
 
     // Enter fullscreen synchronously inside the click gesture for remote live players
     enterTestFullscreen();
@@ -1899,8 +1971,13 @@
   async function startLocalOrRemoteQuiz(quizId, mode) {
     const qz = (S.workspace.quizzes || []).find(q => q.id === quizId);
     if (!qz) return root.showToast('Quiz not found.');
+    const callsign = resolveConfiguredNickname();
+    if (!callsign) {
+      root.showToast('Please enter a nickname before entering the quiz.');
+      openNicknameRequiredModal(() => startLocalOrRemoteQuiz(quizId, mode));
+      return { ok: false, error: 'nickname_required' };
+    }
     enterTestFullscreen();
-    const callsign = S.profile.nickname || S.profile.displayName || 'Player';
     if (mode === 'live' || qz.mode === 'live') {
       return startLiveParticipantRunner(qz, null, qz.joinCode, callsign);
     }
@@ -3111,7 +3188,15 @@
     if (!R) return;
     const quiz = R.quiz;
     const mode = R.mode || (quiz?.mode === 'exam' ? 'exam' : 'practice');
-    const playerName = R.playerName || S.profile?.nickname || S.profile?.displayName || 'Player';
+    const playerName = resolveConfiguredNickname(R.playerName);
+    if (!playerName) {
+      root.showToast('Please enter a nickname before reattempting the quiz.');
+      openNicknameRequiredModal(name => {
+        if (S.runner) S.runner.playerName = name;
+        reattemptCurrentQuiz();
+      });
+      return;
+    }
     const code = R.code || quiz?.joinCode;
     const isSimulated = Boolean(R.isSimulated);
     const liveSession = R.session;
@@ -4678,6 +4763,9 @@
     exportLiveCheatLogCsv,
     exportLiveCheatLogXlsx,
     joinQuizByPin,
+    openNicknameRequiredModal,
+    submitRequiredNickname,
+    resolveConfiguredNickname,
     startLocalOrRemoteQuiz,
     cleanupRunner,
     enterTestFullscreen,
