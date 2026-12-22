@@ -1737,11 +1737,56 @@
     return arr;
   }
 
+  function cryptoRandomInt(maxExclusive) {
+    const n = Math.floor(Number(maxExclusive));
+    if (n <= 1) return 0;
+    const cryptoObj = typeof globalThis !== 'undefined' ? globalThis.crypto : null;
+    if (cryptoObj && typeof cryptoObj.getRandomValues === 'function') {
+      const limit = Math.floor(0x100000000 / n) * n;
+      const buf = new Uint32Array(1);
+      let val;
+      do {
+        cryptoObj.getRandomValues(buf);
+        val = buf[0];
+      } while (val >= limit);
+      return val % n;
+    }
+    return Math.floor(Math.random() * n);
+  }
+
+  function cryptoShuffleArray(items) {
+    const arr = [...items];
+    for (let i = arr.length - 1; i > 0; i--) {
+      const j = cryptoRandomInt(i + 1);
+      [arr[i], arr[j]] = [arr[j], arr[i]];
+    }
+    return arr;
+  }
+
+  function shuffleQuestionOptions(question, seed = null) {
+    if (!question || (question.type !== 'single_mcq' && question.type !== 'multi_mcq') || !Array.isArray(question.options) || question.options.length <= 1) {
+      return question;
+    }
+    const shuffledOpts = seed
+      ? deterministicShuffle(question.options, `${seed}:opt:${question.id || ''}`)
+      : cryptoShuffleArray(question.options);
+    return { ...question, options: shuffledOpts };
+  }
+
   function sampleQuizQuestions(candidates, options = {}) {
     const pools = options.pools || [];
     const sorted = [...candidates];
+    const useHighEntropy = Boolean(options.highEntropy);
+    const doShuffle = (arr, subSeed) => useHighEntropy
+      ? cryptoShuffleArray(arr)
+      : deterministicShuffle(arr, `${options.seed || 'q'}:${subSeed}`);
+    const applyOptShuffle = list => options.shuffleOptions
+      ? list.map((q, idx) => shuffleQuestionOptions(q, useHighEntropy ? null : `${options.seed || 'q'}:${idx}`))
+      : list;
+
     if (!pools.length) {
-      return options.shuffleQuestions ? deterministicShuffle(sorted, `${options.seed || 'q'}:q`) : sorted;
+      const ordered = options.shuffleQuestions ? doShuffle(sorted, 'q') : sorted;
+      return applyOptShuffle(ordered);
     }
     const pickedIds = new Set();
     const selected = [];
@@ -1753,10 +1798,11 @@
     }
     pools.forEach((pool, idx) => {
       const groupItems = sorted.filter(q => q.poolGroup === pool.group && !pickedIds.has(q.id));
-      const picked = deterministicShuffle(groupItems, `${options.seed || 'q'}:pool:${pool.group}:${idx}`).slice(0, pool.count);
+      const picked = doShuffle(groupItems, `pool:${pool.group}:${idx}`).slice(0, pool.count);
       picked.forEach(p => { pickedIds.add(p.id); selected.push(p); });
     });
-    return options.shuffleQuestions ? deterministicShuffle(selected, `${options.seed || 'q'}:final`) : selected;
+    const finalOrdered = options.shuffleQuestions ? doShuffle(selected, 'final') : selected;
+    return applyOptShuffle(finalOrdered);
   }
 
   // ========================================================================
@@ -2045,6 +2091,8 @@
     parseCsvQuestions,
     extractFileInBrowser,
     sampleQuizQuestions,
+    cryptoShuffleArray,
+    shuffleQuestionOptions,
     deterministicShuffle,
     gradeQuestion,
     gradeAttempt

@@ -1037,6 +1037,45 @@ test('joinQuizByPin rejects duplicate live usernames and allows same-UID rejoin'
     const ptsLoss = sandbox.renderQuestionPointsPillHtml('examQuestionPtsPill', { points: -0.5, isCorrect: false }, false);
     assert.match(ptsLoss, /is-wrong/);
     assert.match(ptsLoss, /-0\.5 pts/);
+
+    // High-entropy randomization preserves IDs and supports live resume order restoration
+    const srcQs = Array.from({ length: 12 }, (_, i) => ({
+      id: `q${i + 1}`,
+      type: 'single_mcq',
+      stemMd: `Q${i + 1}`,
+      options: [
+        { id: 'a', textMd: 'A' },
+        { id: 'b', textMd: 'B' },
+        { id: 'c', textMd: 'C' },
+        { id: 'd', textMd: 'D' }
+      ]
+    }));
+    const shuf = sandbox.buildShuffledLiveQuestions(srcQs, { shuffleQuestions: true, shuffleOptions: true }, null);
+    assert.equal(shuf.questions.length, 12);
+    assert.equal(new Set(shuf.origIdxByViewIdx).size, 12, 'All original question indices must appear exactly once');
+    shuf.questions.forEach((q, vIdx) => {
+      assert.equal(q.id, srcQs[shuf.origIdxByViewIdx[vIdx]].id, 'origIdxByViewIdx must map accurately to original question');
+      assert.equal(new Set(q.options.map(o => o.id)).size, 4, 'All option IDs must be preserved after shuffle');
+    });
+    const orderIds = shuf.questions.map(q => q.id);
+    const optOrders = Object.fromEntries(shuf.questions.map(q => [q.id, q.options.map(o => o.id)]));
+    const restored = sandbox.buildShuffledLiveQuestions(srcQs, { shuffleQuestions: true, shuffleOptions: true }, { questionOrder: orderIds, optionOrders: optOrders });
+    assert.deepEqual(restored.questions.map(q => q.id), orderIds, 'Resume must preserve exact shuffled question order');
+    assert.deepEqual(restored.questions[0].options.map(o => o.id), optOrders[orderIds[0]], 'Resume must preserve exact shuffled option order');
+
+    // Host retry grouping computes totalAttempts, retries, best score, and improvement trend
+    const groups = sandbox.buildPlayerRetryGroups([
+      { id: 'a1', quizId: 'qz1', quizTitle: 'Bio', participantName: 'Prajwal', score: 1200, maxScore: 3000, accuracyPct: 40, submittedAt: '2026-12-20T10:00:00Z' },
+      { id: 'a2', quizId: 'qz1', quizTitle: 'Bio', participantName: 'prajwal ', score: 2700, maxScore: 3000, accuracyPct: 90, submittedAt: '2026-12-20T10:15:00Z' },
+      { id: 'a3', quizId: 'qz1', quizTitle: 'Bio', participantName: 'Alex', score: 1800, maxScore: 3000, accuracyPct: 60, submittedAt: '2026-12-20T10:05:00Z' }
+    ]);
+    assert.equal(groups.length, 2);
+    assert.equal(groups[0].participantName, 'Prajwal');
+    assert.equal(groups[0].totalAttempts, 2);
+    assert.equal(groups[0].retries, 1);
+    assert.equal(groups[0].bestAtt.score, 2700);
+    assert.equal(groups[0].accDelta, 50);
+    assert.equal(groups[1].retries, 0);
   } finally {
     timers.forEach(id => clearTimeout(id));
     intervals.forEach(id => clearInterval(id));

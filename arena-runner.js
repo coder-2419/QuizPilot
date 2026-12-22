@@ -617,6 +617,7 @@
           <p style="font-size:0.86rem; color:var(--text-secondary);">Type questions from scratch, pull from your Question Banks, or launch a live multiplayer room.</p>
         </div>
         <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button type="button" class="btn-party btn-party-subtle btn-tier-sm" onclick="syncCreatorStudioNow()" title="Refresh quizzes and live hosts from cloud">↻ Sync</button>
           <button class="btn-party btn-party-coral" onclick="navigateTo('quizzes','manual')">✍️ Create Quiz Manually</button>
           <button class="btn-party btn-party-sky" onclick="openQuizBuilderModal()">+ Pull From Bank</button>
         </div>
@@ -1023,7 +1024,9 @@
     const wrap = document.getElementById('quizzesSubContainer');
     if (!wrap) return;
     let recovery = null;
+    let pausedLive = null;
     try { recovery = JSON.parse(localStorage.getItem(root.CRASH_RECOVERY_KEY) || 'null'); } catch {}
+    try { pausedLive = JSON.parse(localStorage.getItem(root.PAUSED_LIVE_KEY || 'quizpilot_paused_live_v1') || 'null'); } catch {}
 
     wrap.innerHTML = `
       <div class="game-card">
@@ -1035,11 +1038,20 @@
           <button class="btn-arcade btn-arcade-gold" onclick="joinQuizByPin(document.getElementById('joinTabPin').value, document.getElementById('joinTabName').value)">🚀 Enter Room</button>
         </div>
       </div>
+      ${pausedLive ? `
+        <div class="game-card" style="border-color:var(--mint);">
+          <h3 style="font-size:1.1rem;">⏸ Paused Live Quiz Ready to Continue</h3>
+          <p style="font-size:0.86rem; color:var(--text-sub); margin:6px 0 12px;">Resume <strong>${E.escapeHtml(pausedLive.quizTitle || pausedLive.code)}</strong> from Q${(pausedLive.viewIndex || 0) + 1} (${Object.keys(pausedLive.answersByIdx || {}).length} answered · 🔥 ${pausedLive.liveStreak || 0}).</p>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button class="btn-arcade btn-arcade-emerald btn-sm-arcade" onclick="resumePausedLiveQuiz()">Continue Live Quiz</button>
+            <button class="btn-arcade btn-arcade-surface btn-sm-arcade" onclick="localStorage.removeItem('${root.PAUSED_LIVE_KEY || 'quizpilot_paused_live_v1'}'); renderJoinAndResumeView();">Discard</button>
+          </div>
+        </div>` : ''}
       ${recovery ? `
         <div class="game-card" style="border-color:var(--gold);">
           <h3 style="font-size:1.1rem;">⏱ Unfinished Examination Detected</h3>
           <p style="font-size:0.86rem; color:var(--text-sub); margin:6px 0 12px;">You have autosaved answers for <strong>${E.escapeHtml(recovery.quizTitle)}</strong>.</p>
-          <div style="display:flex; gap:8px;">
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
             <button class="btn-arcade btn-arcade-emerald btn-sm-arcade" onclick="resumeSavedExam()">Resume Attempt</button>
             <button class="btn-arcade btn-arcade-surface btn-sm-arcade" onclick="localStorage.removeItem('${root.CRASH_RECOVERY_KEY}'); renderJoinAndResumeView();">Discard</button>
           </div>
@@ -1586,9 +1598,18 @@
         wrap.innerHTML = `
           <div class="game-card" style="text-align:center; padding:34px 20px;">
             <h2 style="font-size:1.55rem; margin-bottom:8px;">📡 SQUAD LOBBY HOST CONSOLE</h2>
-            <p style="color:var(--text-sub); margin-bottom:18px;">Pick any quiz in "My Quizzes" and click <strong>📡 Host Live</strong> to open a Squad Ready Room.</p>
-            <button class="btn-aaa btn-aaa-primary" onclick="navigateTo('quizzes','builder')">Choose a Quiz to Host</button>
+            <p style="color:var(--text-sub); margin-bottom:18px;">Pick any quiz in "My Quizzes" and click <strong>📡 Host Live</strong> to open a Squad Ready Room — or sync active rooms hosted from another device.</p>
+            <div style="display:flex; gap:10px; justify-content:center; flex-wrap:wrap;">
+              <button class="btn-aaa btn-aaa-primary" onclick="navigateTo('quizzes','builder')">Choose a Quiz to Host</button>
+              <button type="button" class="btn-party btn-party-subtle" onclick="syncCreatorStudioNow()">↻ Sync Live Rooms</button>
+            </div>
           </div>`;
+      }
+      if (S.user && !S.user.isAnonymous && !S._autoSyncedHostsEmpty) {
+        S._autoSyncedHostsEmpty = true;
+        restoreHostedRoomsOnBoot().then(() => {
+          if (Object.keys(S.liveHosts || {}).length && S.quizzesSubTab === 'live') renderLiveHostConsole();
+        }).catch(() => {});
       }
       return;
     }
@@ -2033,18 +2054,27 @@
 
       if ((found.liveSession || found.quiz.mode === 'live') && typeof FB.isLiveUsernameTaken === 'function') {
         const guestUser = await FB.ensureAnonymousGuest(playerName).catch(() => null);
-        const takenCheck = await FB.isLiveUsernameTaken(code, playerName, guestUser?.uid || S.user?.uid || null);
+        const takenCheck = await FB.isLiveUsernameTaken(code, playerName, guestUser?.uid || S.user?.uid || null, found.liveSession);
         if (takenCheck?.taken) {
-          hideCreatingBufferPrompt();
-          exitTestFullscreen();
-          root.showToast(`Username "${playerName}" is already taken.`);
-          openNicknameRequiredModal(name => joinQuizByPin(code, name), {
-            badge: 'USERNAME TAKEN',
-            title: 'Username Taken',
-            message: `Someone in room ${code} is already using "${playerName}". Please choose a different nickname to enter.`,
-            error: `"${playerName}" is already taken — try another name.`
-          });
-          return { ok: false, error: 'username_taken' };
+          let isOwnLocalResume = false;
+          try {
+            const pLive = JSON.parse(localStorage.getItem(root.PAUSED_LIVE_KEY || 'quizpilot_paused_live_v1') || 'null');
+            if (pLive && String(pLive.code || '').toUpperCase() === code && String(pLive.playerName || '').trim().toLowerCase() === playerName.toLowerCase()) {
+              isOwnLocalResume = true;
+            }
+          } catch {}
+          if (!isOwnLocalResume) {
+            hideCreatingBufferPrompt();
+            exitTestFullscreen();
+            root.showToast(`Username "${playerName}" is already taken.`);
+            openNicknameRequiredModal(name => joinQuizByPin(code, name), {
+              badge: 'USERNAME TAKEN',
+              title: 'Username Taken',
+              message: `Someone active in room ${code} is already using "${playerName}". Please choose a different nickname to enter.`,
+              error: `"${playerName}" is already taken — try another name.`
+            });
+            return { ok: false, error: 'username_taken' };
+          }
         }
       }
 
@@ -2371,7 +2401,159 @@
     }));
   }
 
-  async function startLiveParticipantRunner(quiz, initialLiveSession, code, playerName) {
+  function buildShuffledLiveQuestions(rawQs, quiz, resumeOpts = null) {
+    const src = Array.isArray(rawQs) ? rawQs : [];
+    const byId = new Map(src.map((q, origIdx) => [q.id, { q, origIdx }]));
+    if (resumeOpts && Array.isArray(resumeOpts.questionOrder) && resumeOpts.questionOrder.length) {
+      const questions = [];
+      const origIdxByViewIdx = [];
+      resumeOpts.questionOrder.forEach(qId => {
+        const entry = byId.get(qId);
+        if (!entry) return;
+        const optOrder = resumeOpts.optionOrders?.[qId];
+        let qCopy = entry.q;
+        if (Array.isArray(optOrder) && optOrder.length && Array.isArray(entry.q.options)) {
+          const optMap = new Map(entry.q.options.map(o => [o.id, o]));
+          const reordered = optOrder.map(id => optMap.get(id)).filter(Boolean);
+          entry.q.options.forEach(o => { if (!reordered.includes(o)) reordered.push(o); });
+          qCopy = { ...entry.q, options: reordered };
+        }
+        questions.push(qCopy);
+        origIdxByViewIdx.push(entry.origIdx);
+      });
+      if (questions.length === src.length) {
+        return { questions, origIdxByViewIdx };
+      }
+    }
+    const indexed = src.map((q, origIdx) => ({ q, origIdx }));
+    const ordered = quiz?.shuffleQuestions
+      ? (typeof E.cryptoShuffleArray === 'function' ? E.cryptoShuffleArray(indexed) : E.deterministicShuffle(indexed, `${quiz.id}_${Date.now()}_${Math.random()}`))
+      : indexed;
+    const questions = ordered.map(({ q }) => quiz?.shuffleOptions && typeof E.shuffleQuestionOptions === 'function'
+      ? E.shuffleQuestionOptions(q, null)
+      : q);
+    const origIdxByViewIdx = ordered.map(({ origIdx }) => origIdx);
+    return { questions, origIdxByViewIdx };
+  }
+
+  function hydrateLiveAnswersFromDoc(R, participantDoc) {
+    if (!R || !participantDoc || !participantDoc.answers || typeof participantDoc.answers !== 'object') return;
+    if (!R.answersByIdx) R.answersByIdx = {};
+    if (!R.liveFeedbackByIdx) R.liveFeedbackByIdx = {};
+    if (!R.livePointsByIdx) R.livePointsByIdx = {};
+    let hydratedAny = false;
+    let runningStreak = 0;
+    let bestStreak = 0;
+    let runningScore = 0;
+    const origToView = new Map();
+    (R.liveOrigIdxByViewIdx || []).forEach((origIdx, vIdx) => origToView.set(origIdx, vIdx));
+    R.questions.forEach((q, vIdx) => {
+      if (R.answersByIdx[vIdx]) {
+        const fb = R.liveFeedbackByIdx[vIdx];
+        if (fb) {
+          if (fb.isCorrect) { runningStreak += 1; bestStreak = Math.max(bestStreak, runningStreak); }
+          else runningStreak = 0;
+        }
+        runningScore += Number(R.livePointsByIdx[vIdx]?.points) || 0;
+        return;
+      }
+      const origIdx = R.liveOrigIdxByViewIdx?.[vIdx] ?? vIdx;
+      const savedEntry = participantDoc.answers[origIdx] ?? participantDoc.answers[String(origIdx)];
+      if (!savedEntry || !savedEntry.answer) return;
+      const ans = savedEntry.answer;
+      const choice = ans.type === 'true_false' ? Boolean(ans.value) : (ans.optionId ?? null);
+      R.answersByIdx[vIdx] = { choice, answerObj: ans };
+      hydratedAny = true;
+      const key = getAnswerKeyForQuestion(R, q, vIdx);
+      if (key) {
+        const g = E.gradeQuestion({ ...q, answerKey: key }, ans);
+        const isCorrect = Boolean(g.isCorrect);
+        let mult = 1;
+        let pts = 0;
+        if (isCorrect) {
+          runningStreak += 1;
+          bestStreak = Math.max(bestStreak, runningStreak);
+          mult = runningStreak >= 4 ? 3 : runningStreak >= 3 ? 2 : runningStreak >= 2 ? 1.5 : 1;
+          const elMs = Number(savedEntry.elapsedMs) || 0;
+          pts = Math.round((1000 + Math.max(0, 500 - Math.round(elMs / 25))) * mult);
+          runningScore += pts;
+        } else {
+          runningStreak = 0;
+        }
+        R.liveFeedbackByIdx[vIdx] = { answerKey: key, isCorrect };
+        R.livePointsByIdx[vIdx] = { points: pts, isCorrect, mult };
+      }
+    });
+    if (hydratedAny) {
+      R.liveStreak = runningStreak;
+      R.liveBestStreak = Math.max(Number(R.liveBestStreak) || 0, bestStreak);
+      R.liveScoreLocal = Math.max(Number(R.liveScoreLocal) || 0, runningScore);
+    }
+  }
+
+  function pauseAndExitLiveQuiz() {
+    const R = S.runner;
+    if (!R || R.type !== 'live') return;
+    const key = root.PAUSED_LIVE_KEY || 'quizpilot_paused_live_v1';
+    const optionOrders = {};
+    (R.questions || []).forEach(q => {
+      if (q && Array.isArray(q.options) && q.options.length > 1) {
+        optionOrders[q.id] = q.options.map(o => o.id);
+      }
+    });
+    try {
+      localStorage.setItem(key, JSON.stringify({
+        code: R.code,
+        quizId: R.quiz?.id || null,
+        quizTitle: R.session?.title || R.quiz?.title || R.code,
+        playerName: R.playerName,
+        uid: R.uid,
+        viewIndex: getLiveDisplayIndex(R),
+        answersByIdx: R.answersByIdx || {},
+        skippedByIdx: R.skippedByIdx || {},
+        liveFeedbackByIdx: R.liveFeedbackByIdx || {},
+        livePointsByIdx: R.livePointsByIdx || {},
+        liveStreak: Number(R.liveStreak) || 0,
+        liveBestStreak: Number(R.liveBestStreak) || 0,
+        liveScoreLocal: Number(R.liveScoreLocal) || 0,
+        questionOrder: (R.questions || []).map(q => q.id),
+        optionOrders,
+        pausedAtMs: Date.now()
+      }));
+    } catch {}
+    cleanupRunner();
+    if (typeof root.renderCurrentView === 'function') root.renderCurrentView();
+    root.showToast('Live quiz paused & saved! Resume anytime from Home or Join.');
+  }
+
+  async function resumePausedLiveQuiz() {
+    const key = root.PAUSED_LIVE_KEY || 'quizpilot_paused_live_v1';
+    let saved = null;
+    try { saved = JSON.parse(localStorage.getItem(key) || 'null'); } catch {}
+    if (!saved || !saved.code) return root.showToast('No paused live quiz found.');
+    enterTestFullscreen();
+    showCreatingBufferPrompt(`Resuming ${saved.code}...`, 'Restoring your answers, streak, and question order.');
+    try {
+      const found = await FB.lookupQuizByPin(saved.code);
+      hideCreatingBufferPrompt();
+      if (!found || !found.quiz) {
+        exitTestFullscreen();
+        return root.showAppPrompt({ title: 'Room Unavailable', message: `Could not find quiz room ${saved.code}. It may have been closed or deleted.` });
+      }
+      if (found.liveSession?.status === 'ended') {
+        try { localStorage.removeItem(key); } catch {}
+        exitTestFullscreen();
+        return root.showAppPrompt({ title: 'Live Quiz Ended', message: `Room ${saved.code} has already ended.` });
+      }
+      return startLiveParticipantRunner(found.quiz, found.liveSession, saved.code, saved.playerName || resolveConfiguredNickname(), saved);
+    } catch (err) {
+      hideCreatingBufferPrompt();
+      exitTestFullscreen();
+      return root.showAppPrompt({ title: 'Could Not Resume', message: err?.message || 'Failed to reconnect to the quiz room.' });
+    }
+  }
+
+  async function startLiveParticipantRunner(quiz, initialLiveSession, code, playerName, resumeOpts = null) {
     cleanupRunner({ keepFullscreen: true });
     const user = await FB.ensureAnonymousGuest(playerName);
     const uid = user.uid;
@@ -2384,6 +2566,8 @@
       hostAvatarConfig: myAvatar,
       hostLevel: myLevel
     });
+
+    const { questions: shuffledQs, origIdxByViewIdx } = buildShuffledLiveQuestions(quiz.questions || [], quiz, resumeOpts);
 
     setHudRoomPill(quiz.joinCode || null);
     S.runner = {
@@ -2398,17 +2582,20 @@
       session: liveSession,
       remotePlayers: {},
       myGrade: { score: 0, streak: 0, bestStreak: 0, rank: 1, correctCount: 0 },
-      questions: Array.isArray(quiz.questions) ? quiz.questions : [],
-      viewIndex: Number(liveSession?.currentQuestionIndex) || 0,
-      answersByIdx: {},
-      skippedByIdx: {},
-      liveFeedbackByIdx: {},
-      livePointsByIdx: {},
-      liveStreak: 0,
-      liveBestStreak: 0,
-      liveScoreLocal: 0,
+      questions: shuffledQs,
+      liveOrigIdxByViewIdx: origIdxByViewIdx,
+      viewIndex: resumeOpts && Number.isInteger(resumeOpts.viewIndex)
+        ? Math.max(0, Math.min(Math.max(0, shuffledQs.length - 1), resumeOpts.viewIndex))
+        : (Number(liveSession?.currentQuestionIndex) || 0),
+      answersByIdx: resumeOpts?.answersByIdx ? { ...resumeOpts.answersByIdx } : {},
+      skippedByIdx: resumeOpts?.skippedByIdx ? { ...resumeOpts.skippedByIdx } : {},
+      liveFeedbackByIdx: resumeOpts?.liveFeedbackByIdx ? { ...resumeOpts.liveFeedbackByIdx } : {},
+      livePointsByIdx: resumeOpts?.livePointsByIdx ? { ...resumeOpts.livePointsByIdx } : {},
+      liveStreak: Number(resumeOpts?.liveStreak) || 0,
+      liveBestStreak: Number(resumeOpts?.liveBestStreak) || 0,
+      liveScoreLocal: Number(resumeOpts?.liveScoreLocal) || 0,
       reviewKeys: null,
-      _liveUserNavigated: false,
+      _liveUserNavigated: Boolean(resumeOpts),
       localSubmittedIdx: -1,
       selectedChoice: null,
       prevXpBeforeMatch: S.profile?.xp || 0,
@@ -2420,13 +2607,20 @@
     if (!isSimulated) {
       try { localStorage.setItem(LIVE_PARTICIPANT_STORAGE_KEY, JSON.stringify({ code, playerName })); } catch {}
     }
-    ensureRunnerReviewKeys(S.runner);
+    const keysPromise = ensureRunnerReviewKeys(S.runner);
     if (!isSimulated && FB.db) {
+      const existingDoc = (typeof FB.fetchLiveParticipantDoc === 'function')
+        ? await FB.fetchLiveParticipantDoc(code, uid).catch(() => null)
+        : null;
       await FB.joinLiveSessionAsParticipant(code, playerName, uid, {
         avatarConfig: myAvatar,
         level: myLevel,
         isReady: false
       }).catch(() => {});
+      if (existingDoc?.answers && Object.keys(existingDoc.answers).length) {
+        await keysPromise.catch(() => null);
+        if (S.runner?.code === code) hydrateLiveAnswersFromDoc(S.runner, existingDoc);
+      }
 
       liveUnsubRunnerRoom = FB.db.collection('liveSessions').doc(code).onSnapshot(snap => {
         if (!snap.exists || !S.runner) return;
@@ -2746,11 +2940,23 @@
     R._xpRecorded = true;
     const prevXp = S.profile?.xp || 0;
     R.prevXpBeforeMatch = prevXp;
-    const earnedXp = Math.max(60, Math.round((R.myGrade.score || 0) / 14) + (R.myGrade.correctCount || 0) * 20);
+    const localPtsList = Object.values(R.livePointsByIdx || {});
+    const localCorrectCount = localPtsList.filter(x => x && x.isCorrect).length;
+    const bestScore = R.isSimulated
+      ? (Number(R.myGrade?.score) || 0)
+      : Math.max(Number(R.myGrade?.score) || 0, Number(R.liveScoreLocal) || 0);
+    const bestCorrectCount = R.isSimulated
+      ? (Number(R.myGrade?.correctCount) || 0)
+      : Math.max(Number(R.myGrade?.correctCount) || 0, localCorrectCount);
+    const bestStreakVal = R.isSimulated
+      ? (Number(R.myGrade?.bestStreak || R.myGrade?.streak) || 0)
+      : Math.max(Number(R.myGrade?.bestStreak) || 0, Number(R.liveBestStreak) || 0);
+    const earnedXp = Math.max(60, Math.round(bestScore / 14) + bestCorrectCount * 20);
     R.lastXpAwarded = earnedXp;
 
     const totalQ = R.session?.totalQuestions || (R.quiz?.questions || []).length || 1;
-    const accPct = Math.round(((R.myGrade.correctCount || 0) / totalQ) * 100);
+    const answeredCount = Object.keys(R.answersByIdx || {}).length;
+    const accPct = Math.round((bestCorrectCount / totalQ) * 100);
     const savedAtt = await FB.saveAttempt({
       quizId: R.quiz?.id || 'live_match',
       quizTitle: R.quiz?.title || 'Live Match',
@@ -2760,24 +2966,25 @@
       isGuest: !S.user || S.user.isAnonymous,
       mode: 'live',
       status: 'graded',
-      score: R.myGrade.score || 0,
-      rawScore: R.myGrade.score || 0,
+      score: bestScore,
+      rawScore: bestScore,
       maxScore: Math.max(1000, totalQ * 1500),
       accuracyPct: accPct,
-      correctCount: R.myGrade.correctCount || 0,
-      incorrectCount: Math.max(0, totalQ - (R.myGrade.correctCount || 0)),
-      unansweredCount: 0,
+      correctCount: bestCorrectCount,
+      incorrectCount: Math.max(0, answeredCount - bestCorrectCount),
+      unansweredCount: Math.max(0, totalQ - answeredCount),
       passed: accPct >= (R.quiz?.passingPercent || 50),
-      durationSec: totalQ * (R.session?.questionDurationSec || 25)
+      durationSec: Math.max(1, Math.round((Date.now() - (R.session?.matchStartedAtMs || Date.now())) / 1000))
     }).catch(() => null);
     if (savedAtt) {
       S.workspace.attempts = [savedAtt, ...(S.workspace.attempts || []).filter(a => a.id !== savedAtt.id)];
     }
+    try { localStorage.removeItem(root.PAUSED_LIVE_KEY || 'quizpilot_paused_live_v1'); } catch {}
 
     const oldLv = root.getPlayerLevelInfo ? root.getPlayerLevelInfo(prevXp).level : Math.floor(prevXp / 500) + 1;
     S.profile.xp = prevXp + earnedXp;
     const newLv = root.getPlayerLevelInfo ? root.getPlayerLevelInfo(S.profile.xp).level : Math.floor(S.profile.xp / 500) + 1;
-    S.profile.streak = Math.max(S.profile.streak || 0, R.myGrade.bestStreak || R.myGrade.streak || 0);
+    S.profile.streak = Math.max(S.profile.streak || 0, bestStreakVal);
 
     if (S.user && !S.user.isAnonymous) {
       await FB.updateUserProfile(S.user.uid, { xp: S.profile.xp, streak: S.profile.streak }).catch(() => {});
@@ -3056,7 +3263,8 @@
       // Optimistic instant UI lock-in; sync to Firestore without blocking the user
       R.multiLiveSelection = new Set();
       renderLiveParticipantOverlay();
-      FB.submitLiveAnswerAsParticipant(R.code, R.uid, qIdx, answerObj, elapsedMs).catch(err => {
+      const origQIdx = R.liveOrigIdxByViewIdx?.[qIdx] ?? qIdx;
+      FB.submitLiveAnswerAsParticipant(R.code, R.uid, origQIdx, answerObj, elapsedMs).catch(err => {
         console.warn('Live answer sync warning:', err);
         root.showToast('Network slow — retrying answer sync...');
       });
@@ -3735,6 +3943,7 @@
             </div>
           </div>
           <div class="runner-hud-actions">
+            ${Number(st.durationMinutes ?? R.quiz?.durationMinutes ?? 15) === 0 ? `<button type="button" class="btn-arcade btn-arcade-surface btn-sm-arcade runner-hud-btn" onclick="pauseAndExitLiveQuiz()">⏸ Pause</button>` : ''}
             ${R.questions?.length ? `<button type="button" class="btn-arcade btn-arcade-emerald btn-sm-arcade runner-hud-btn" onclick="openSubmitReview('all')">✓ Submit</button>` : ''}
             <button type="button" class="btn-party btn-party-subtle btn-tier-sm runner-hud-btn" onclick="cleanupRunner()">Exit</button>
           </div>
@@ -3902,7 +4111,9 @@
     const sampledQuestions = E.sampleQuizQuestions(quiz.questions || [], {
       pools: quiz.pools,
       shuffleQuestions: quiz.shuffleQuestions,
-      seed: `${quiz.id}_${user.uid}_${Date.now()}`
+      shuffleOptions: quiz.shuffleOptions,
+      highEntropy: true,
+      seed: `${quiz.id}_${user.uid}_${Date.now()}_${Math.random()}`
     });
 
     setHudRoomPill(quiz.joinCode || null);
@@ -4978,6 +5189,41 @@
   // ========================================================================
   // 6. Analytics, Creator Regrade & CSV/Excel/PDF Exports
   // ========================================================================
+  function buildPlayerRetryGroups(attempts) {
+    const groups = new Map();
+    (attempts || []).forEach(a => {
+      if (!a) return;
+      const normName = String(a.participantName || '').trim().toLowerCase().replace(/\s+/g, ' ');
+      const key = normName ? `${a.quizId || 'q'}::name::${normName}` : `${a.quizId || 'q'}::uid::${a.participantUid || 'anon'}`;
+      if (!groups.has(key)) {
+        groups.set(key, {
+          key,
+          participantName: a.participantName || 'Unknown',
+          quizId: a.quizId || '',
+          quizTitle: a.quizTitle || 'Quiz',
+          attempts: []
+        });
+      }
+      groups.get(key).attempts.push(a);
+    });
+    const list = [];
+    groups.forEach(g => {
+      g.attempts.sort((x, y) => {
+        const tx = Date.parse(x.submittedAt || '') || 0;
+        const ty = Date.parse(y.submittedAt || '') || 0;
+        return tx - ty;
+      });
+      const total = g.attempts.length;
+      const retries = Math.max(0, total - 1);
+      const bestAtt = g.attempts.reduce((best, cur) => (Number(cur.score) || 0) > (Number(best.score) || 0) ? cur : best, g.attempts[0]);
+      const firstAtt = g.attempts[0];
+      const latestAtt = g.attempts[total - 1];
+      const accDelta = (Number(latestAtt.accuracyPct) || 0) - (Number(firstAtt.accuracyPct) || 0);
+      list.push({ ...g, totalAttempts: total, retries, bestAtt, firstAtt, latestAtt, accDelta });
+    });
+    return list.sort((a, b) => b.totalAttempts - a.totalAttempts || (Number(b.bestAtt?.score) || 0) - (Number(a.bestAtt?.score) || 0));
+  }
+
   function renderAnalyticsView() {
     const wrap = document.getElementById('quizzesSubContainer');
     if (!wrap) return;
@@ -4985,6 +5231,10 @@
     const quizzes = S.workspace.quizzes || [];
     const selectedQuizId = S.selectedAnalyticsQuizId || quizzes[0]?.id || '';
     const filteredAtts = selectedQuizId ? attempts.filter(a => a.quizId === selectedQuizId) : attempts;
+    const retryGroups = buildPlayerRetryGroups(filteredAtts);
+    const onlyRetried = Boolean(S.analyticsRetryOnly);
+    const shownRetryGroups = onlyRetried ? retryGroups.filter(g => g.retries > 0) : retryGroups;
+    const totalRetriesCount = retryGroups.reduce((s, g) => s + g.retries, 0);
 
     const avgAcc = filteredAtts.length ? Math.round(filteredAtts.reduce((s, a) => s + (a.accuracyPct || 0), 0) / filteredAtts.length) : 0;
     const highAcc = filteredAtts.length ? Math.max(...filteredAtts.map(a => a.accuracyPct || 0)) : 0;
@@ -5005,13 +5255,14 @@
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
           <div>
             <h2 style="font-size:1.35rem;">📊 Performance Analytics &amp; Exports</h2>
-            <p style="font-size:0.84rem; color:var(--text-sub);">Grounded insights, manual regrade overrides, tab-switch audit logs, and CSV / Excel / Print PDF exports.</p>
+            <p style="font-size:0.84rem; color:var(--text-sub);">Retry counts, per-attempt score timelines, manual regrade overrides, tab-switch audit logs, and CSV / Excel / Print PDF exports.</p>
           </div>
           <div style="display:flex; gap:8px; flex-wrap:wrap;">
             <select class="arcade-select" style="width:auto;" onchange="S.selectedAnalyticsQuizId=this.value; renderAnalyticsView();">
               <option value="">All Quizzes</option>
               ${quizzes.map(q => `<option value="${E.escapeAttr(q.id)}" ${q.id===selectedQuizId?'selected':''}>${E.escapeHtml(q.title)}</option>`).join('')}
             </select>
+            <button type="button" class="btn-party btn-party-subtle btn-tier-sm" onclick="syncCreatorStudioNow()">↻ Sync</button>
             <button class="btn-arcade btn-arcade-emerald btn-sm-arcade" onclick="exportAnalyticsCsv()">📊 CSV</button>
             <button class="btn-arcade btn-arcade-indigo btn-sm-arcade" onclick="exportAnalyticsXlsx()">📗 Excel</button>
             <button class="btn-arcade btn-arcade-surface btn-sm-arcade" onclick="window.print()">📄 Print PDF</button>
@@ -5022,9 +5273,54 @@
 
       <div class="hud-stats-grid">
         <div class="hud-stat-card"><div><div class="game-stat-num">${filteredAtts.length}</div><div class="game-stat-label">Submissions</div></div></div>
+        <div class="hud-stat-card"><div><div class="game-stat-num">${totalRetriesCount}</div><div class="game-stat-label">Total Retries</div></div></div>
         <div class="hud-stat-card"><div><div class="game-stat-num">${avgAcc}%</div><div class="game-stat-label">Cohort Avg</div></div></div>
         <div class="hud-stat-card"><div><div class="game-stat-num">${highAcc}%</div><div class="game-stat-label">Highest Score</div></div></div>
         <div class="hud-stat-card"><div><div class="game-stat-num">${filteredAtts.length ? Math.round((passCount/filteredAtts.length)*100) : 0}%</div><div class="game-stat-label">Pass Rate</div></div></div>
+      </div>
+
+      <div class="game-card retry-analytics-card">
+        <div class="retry-analytics-head">
+          <div>
+            <h3 style="font-size:1.15rem;">🔁 Player Attempts &amp; Retries</h3>
+            <p style="font-size:0.82rem; color:var(--text-secondary);">See how many times each player retried and every attempt's score.</p>
+          </div>
+          <div class="retry-filter-pills" role="group" aria-label="Filter retried players">
+            <button type="button" class="review-filter-chip ${!onlyRetried ? 'is-active' : ''}" onclick="S.analyticsRetryOnly=false; renderAnalyticsView();">All Players (${retryGroups.length})</button>
+            <button type="button" class="review-filter-chip ${onlyRetried ? 'is-active' : ''}" onclick="S.analyticsRetryOnly=true; renderAnalyticsView();">Retried Only (${retryGroups.filter(g => g.retries > 0).length})</button>
+          </div>
+        </div>
+        ${shownRetryGroups.length ? `
+          <div class="retry-player-list">
+            ${shownRetryGroups.map(g => `
+              <div class="retry-player-row">
+                <div class="retry-player-top">
+                  <div class="retry-player-identity">
+                    <strong>${E.escapeHtml(g.participantName)}</strong>
+                    ${!selectedQuizId ? `<span class="retry-quiz-sub">${E.escapeHtml(g.quizTitle)}</span>` : ''}
+                  </div>
+                  <div class="retry-player-badges">
+                    <span class="game-pill ${g.retries > 0 ? 'pill-warn' : 'pill-neutral'}">${g.totalAttempts} ${g.totalAttempts === 1 ? 'attempt' : 'attempts'} · ${g.retries} ${g.retries === 1 ? 'retry' : 'retries'}</span>
+                    <span class="game-pill pill-practice">Best: ${g.bestAtt?.score ?? 0} (${g.bestAtt?.accuracyPct ?? 0}%)</span>
+                    ${g.retries > 0 ? `<span class="game-pill ${g.accDelta >= 0 ? 'pill-practice' : 'pill-live'}">${g.accDelta >= 0 ? `+${g.accDelta}%` : `${g.accDelta}%`} trend</span>` : ''}
+                  </div>
+                </div>
+                <div class="retry-attempt-chips">
+                  ${g.attempts.map((a, idx) => {
+                    const ts = a.submittedAt ? new Date(a.submittedAt).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+                    return `
+                      <button type="button" class="retry-attempt-chip" onclick="openRegradeModal('${E.escapeAttr(a.id)}')" title="Review attempt #${idx + 1}">
+                        <span class="retry-att-num">#${idx + 1}</span>
+                        <span class="retry-att-score">${a.score}/${a.maxScore}</span>
+                        <span class="retry-att-acc">${a.accuracyPct ?? 0}%</span>
+                        ${ts ? `<span class="retry-att-time">${E.escapeHtml(ts)}</span>` : ''}
+                      </button>`;
+                  }).join('')}
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        ` : `<p style="color:var(--text-sub); font-size:0.88rem;">${onlyRetried ? 'No players have retried this quiz yet.' : 'No player attempts recorded yet.'}</p>`}
       </div>
 
       ${S.aiPerfInsight ? `
@@ -5072,7 +5368,7 @@
 
     root.openCustomModal(`
       <h2 style="font-size:1.3rem; margin-bottom:8px;">✏️ Review &amp; Manual Override</h2>
-      <p style="font-size:0.86rem; color:var(--text-sub); margin-bottom:12px;">Player: <strong>${E.escapeHtml(att.participantName)}</strong> · Current Score: ${att.score}/${att.maxScore} · Tab Switches: ${att.tabSwitchCount || 0}</p>
+      <p style="font-size:0.86rem; color:var(--text-sub); margin-bottom:12px; padding-right:48px;">Player: <strong>${E.escapeHtml(att.participantName)}</strong> · Current Score: ${att.score}/${att.maxScore} · Tab Switches: ${att.tabSwitchCount || 0}</p>
       <div style="max-height:52vh; overflow-y:auto; display:flex; flex-direction:column; gap:10px; margin-bottom:14px;">
         ${qs.map((q, i) => {
           const r = (att.results || []).find(x => x.questionId === q.id);
@@ -5120,12 +5416,39 @@
     root.showToast('Regraded score saved!');
   }
 
+  function buildAnalyticsExportRows(atts) {
+    const groups = buildPlayerRetryGroups(atts);
+    const metaById = new Map();
+    groups.forEach(g => {
+      g.attempts.forEach((a, idx) => {
+        metaById.set(a.id, { attemptNumber: idx + 1, totalAttempts: g.totalAttempts, retries: g.retries });
+      });
+    });
+    return (atts || []).map(a => {
+      const meta = metaById.get(a.id) || { attemptNumber: 1, totalAttempts: 1, retries: 0 };
+      return {
+        Participant: a.participantName,
+        Quiz: a.quizTitle,
+        AttemptNumber: meta.attemptNumber,
+        TotalAttempts: meta.totalAttempts,
+        Retries: meta.retries,
+        Mode: a.mode,
+        Score: a.score,
+        MaxScore: a.maxScore,
+        AccuracyPct: a.accuracyPct,
+        Passed: a.passed ? 'Yes' : 'No',
+        TabSwitches: a.tabSwitchCount || 0,
+        SubmittedAt: a.submittedAt
+      };
+    });
+  }
+
   function exportAnalyticsCsv() {
     const atts = S.workspace.attempts || [];
     if (!atts.length) return root.showToast('No attempts to export.');
-    const headers = ['Participant', 'Quiz', 'Mode', 'Score', 'Max Score', 'Accuracy %', 'Passed', 'Tab Switches', 'Submitted At'];
-    const rows = atts.map(a => [
-      a.participantName, a.quizTitle, a.mode, a.score, a.maxScore, a.accuracyPct, a.passed ? 'Yes' : 'No', a.tabSwitchCount || 0, a.submittedAt
+    const headers = ['Participant', 'Quiz', 'Attempt #', 'Total Attempts', 'Retries', 'Mode', 'Score', 'Max Score', 'Accuracy %', 'Passed', 'Tab Switches', 'Submitted At'];
+    const rows = buildAnalyticsExportRows(atts).map(r => [
+      r.Participant, r.Quiz, r.AttemptNumber, r.TotalAttempts, r.Retries, r.Mode, r.Score, r.MaxScore, r.AccuracyPct, r.Passed, r.TabSwitches, r.SubmittedAt
     ].map(E.escapeCsvCell).join(','));
     root.downloadBlob('\uFEFF' + [headers.join(','), ...rows].join('\r\n'), 'quizpilot_analytics.csv', 'text/csv;charset=utf-8');
   }
@@ -5133,17 +5456,7 @@
   function exportAnalyticsXlsx() {
     const atts = S.workspace.attempts || [];
     if (!atts.length) return root.showToast('No attempts to export.');
-    const data = atts.map(a => ({
-      Participant: a.participantName,
-      Quiz: a.quizTitle,
-      Mode: a.mode,
-      Score: a.score,
-      MaxScore: a.maxScore,
-      AccuracyPct: a.accuracyPct,
-      Passed: a.passed ? 'Yes' : 'No',
-      TabSwitches: a.tabSwitchCount || 0,
-      SubmittedAt: a.submittedAt
-    }));
+    const data = buildAnalyticsExportRows(atts);
     if (typeof XLSX !== 'undefined' && XLSX.utils) {
       const ws = XLSX.utils.json_to_sheet(data);
       const wb = XLSX.utils.book_new();
@@ -5250,6 +5563,10 @@
     reattemptCurrentQuiz,
     goToExamQuestion,
     skipExamQuestion,
+    pauseAndExitLiveQuiz,
+    resumePausedLiveQuiz,
+    buildShuffledLiveQuestions,
+    buildPlayerRetryGroups,
     pauseAndExitExam,
     resumeSavedExam,
     beginActiveExamPhase,

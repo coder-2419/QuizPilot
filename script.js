@@ -15,6 +15,7 @@
   const READABLE_KEY = 'quizpilot_readable_v2';
   const THEME_KEY = 'quizpilot_theme_v3';
   const CRASH_RECOVERY_KEY = 'quizpilot_active_attempt_v2';
+  const PAUSED_LIVE_KEY = 'quizpilot_paused_live_v1';
 
   const initialAvatar = Av ? Av.loadLocalAvatarConfig() : null;
 
@@ -539,6 +540,7 @@
   function openCustomModal(html, extraClass = '') {
     const ov = document.getElementById('modalOverlay');
     const mc = document.getElementById('modalContent');
+    if (!ov || !mc) return;
     mc.className = `modal-content ${extraClass}`.trim();
     mc.innerHTML = `<button class="close-btn" onclick="forceCloseModal()" aria-label="Close">×</button>${html}`;
     ov.classList.add('active');
@@ -989,7 +991,9 @@
 
     if (!creator) {
       let recovery = null;
+      let pausedLive = null;
       try { recovery = JSON.parse(localStorage.getItem(CRASH_RECOVERY_KEY) || 'null'); } catch {}
+      try { pausedLive = JSON.parse(localStorage.getItem(PAUSED_LIVE_KEY) || 'null'); } catch {}
       sec.innerHTML = `
         <div class="tb-hub-layout">
           <div class="tb-stage-center">
@@ -1041,9 +1045,20 @@
                   <input id="heroNameInput" class="arcade-input" maxlength="50" value="${E.escapeAttr(getSavedNicknameValue())}" placeholder="Enter your nickname (required)">
                 </div>
                 ${recovery ? `
-                  <div style="padding:12px; border-radius:var(--radius-input); background:var(--marigold-soft); border:2px solid var(--marigold);">
+                  <div class="qp-resume-card">
                     <div style="font-size:0.82rem; font-weight:700; margin-bottom:6px;">⏱ Resume: ${E.escapeHtml(recovery.quizTitle)}</div>
-                    <button type="button" class="btn-party btn-party-mint btn-tier-sm" onclick="resumeSavedExam()">Resume Saved Attempt</button>
+                    <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                      <button type="button" class="btn-party btn-party-mint btn-tier-sm" onclick="resumeSavedExam()">Resume Attempt</button>
+                      <button type="button" class="btn-party btn-party-subtle btn-tier-sm" onclick="localStorage.removeItem('${CRASH_RECOVERY_KEY}'); renderCurrentView();">Discard</button>
+                    </div>
+                  </div>` : ''}
+                ${pausedLive ? `
+                  <div class="qp-resume-card">
+                    <div style="font-size:0.82rem; font-weight:700; margin-bottom:6px;">⏸ Resume Live: ${E.escapeHtml(pausedLive.quizTitle || pausedLive.code)} <span style="opacity:0.75;">(Q${(pausedLive.viewIndex || 0) + 1} · ${Object.keys(pausedLive.answersByIdx || {}).length} answered)</span></div>
+                    <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                      <button type="button" class="btn-party btn-party-mint btn-tier-sm" onclick="resumePausedLiveQuiz()">Continue Quiz</button>
+                      <button type="button" class="btn-party btn-party-subtle btn-tier-sm" onclick="localStorage.removeItem('${PAUSED_LIVE_KEY}'); renderCurrentView();">Discard</button>
+                    </div>
                   </div>` : ''}
               </div>
 
@@ -3118,6 +3133,7 @@
 
     if (FB.auth) {
       let firstAuthResolved = false;
+      let restoredHostsForUid = null;
       FB.auth.onAuthStateChanged(async user => {
         state.user = user;
         if (user) {
@@ -3146,9 +3162,13 @@
                 imports: cloud.imports || [],
                 attempts: cloud.attempts || []
               };
+              if (Array.isArray(cloud._partialErrors) && cloud._partialErrors.length) {
+                showToast(`Synced quizzes/banks (some items delayed: ${cloud._partialErrors.join(', ')}).`);
+              }
             } catch (err) {
               console.warn('Firestore load warning:', err);
               state.workspace = FB.readLocalCache();
+              showToast('Could not reach cloud — showing cached workspace. Tap Sync to retry.');
             }
           } else {
             state.appRoleMode = 'player';
@@ -3156,6 +3176,7 @@
           }
         } else {
           state.appRoleMode = 'player';
+          restoredHostsForUid = null;
           state.profile = {
             uid: 'guest',
             displayName: '',
@@ -3175,17 +3196,22 @@
         updateHud();
         updateTopNavHighlight();
         renderCurrentView();
+        const signedInUid = (user && !user.isAnonymous) ? user.uid : null;
+        const shouldRestoreHosts = !firstAuthResolved || (signedInUid && restoredHostsForUid !== signedInUid);
         if (!firstAuthResolved) {
           firstAuthResolved = true;
           dismissWithMinBeat();
           if (state.activeTab === 'studio' || initialJoinParam) maybeOpenGate();
-          if (typeof root.restoreHostedRoomsOnBoot === 'function') {
-            await root.restoreHostedRoomsOnBoot();
-          }
-          if (hostRoomParam && !state._bootedHostRoom && typeof root.bootHostedSquadLobbyTab === 'function') {
-            state._bootedHostRoom = true;
-            root.bootHostedSquadLobbyTab(hostRoomParam, hostQuizParam);
-          }
+        }
+        if (shouldRestoreHosts && typeof root.restoreHostedRoomsOnBoot === 'function') {
+          if (signedInUid) restoredHostsForUid = signedInUid;
+          await root.restoreHostedRoomsOnBoot();
+          updateHud();
+          renderCurrentView();
+        }
+        if (hostRoomParam && !state._bootedHostRoom && typeof root.bootHostedSquadLobbyTab === 'function') {
+          state._bootedHostRoom = true;
+          root.bootHostedSquadLobbyTab(hostRoomParam, hostQuizParam);
         }
       });
     } else {
@@ -3217,6 +3243,35 @@
     // Register Service Worker for offline PWA shell
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('./sw.js').catch(() => {});
+    }
+  }
+
+  async function syncCreatorStudioNow() {
+    const uid = state.user && !state.user.isAnonymous ? state.user.uid : null;
+    if (!uid) {
+      showToast('Sign in to sync your quizzes and live hosts across devices.');
+      return;
+    }
+    showToast('Syncing quizzes & live rooms from cloud...');
+    try {
+      const cloud = await FB.loadCreatorWorkspace(uid);
+      state.workspace = {
+        banks: cloud.banks || [],
+        questionsByBank: cloud.questionsByBank || {},
+        quizzes: cloud.quizzes || [],
+        imports: cloud.imports || [],
+        attempts: cloud.attempts || []
+      };
+      if (typeof root.restoreHostedRoomsOnBoot === 'function') {
+        await root.restoreHostedRoomsOnBoot();
+      }
+      updateHud();
+      renderCurrentView();
+      const hostCount = Object.keys(state.liveHosts || {}).length;
+      showToast(`Synced ${state.workspace.quizzes.length} quiz(zes) & ${hostCount} active live room(s).`);
+    } catch (err) {
+      console.warn('syncCreatorStudioNow error:', err);
+      showToast('Cloud sync failed — check your connection and try again.');
     }
   }
 
@@ -3326,7 +3381,9 @@
     resolveReport,
     showSettingsHub,
     bootstrapAuthAndApp,
+    syncCreatorStudioNow,
     formatAnswerKeySummary,
-    CRASH_RECOVERY_KEY
+    CRASH_RECOVERY_KEY,
+    PAUSED_LIVE_KEY
   });
 })(typeof globalThis !== 'undefined' ? globalThis : this);

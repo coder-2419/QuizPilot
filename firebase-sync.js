@@ -191,7 +191,8 @@
       return readLocalCache();
     }
 
-    const [banksSnap, quizzesSnap, importsSnap, creatorAttemptsSnap, myAttemptsSnap] = await Promise.all([
+    const keys = ['banks', 'quizzes', 'imports', 'creatorAttempts', 'myAttempts'];
+    const results = await Promise.allSettled([
       db.collection('banks').where('ownerUid', '==', uid).get(),
       db.collection('quizzes').where('ownerUid', '==', uid).get(),
       db.collection('imports').where('ownerUid', '==', uid).get(),
@@ -199,20 +200,33 @@
       db.collection('attempts').where('participantUid', '==', uid).get()
     ]);
 
-    const banks = banksSnap.docs.map(d => ({ id: d.id, ...d.data() }));
-    const quizzes = quizzesSnap.docs.map(d => ({ id: d.id, ...d.data() }));
-    const imports = importsSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+    const partialErrors = [];
+    const mapDocs = (idx) => {
+      const r = results[idx];
+      if (r.status === 'fulfilled' && r.value && Array.isArray(r.value.docs)) {
+        return r.value.docs.map(d => ({ id: d.id, ...d.data() }));
+      }
+      if (r.status === 'rejected') {
+        console.warn(`loadCreatorWorkspace partial warning (${keys[idx]}):`, r.reason);
+        partialErrors.push(keys[idx]);
+      }
+      return [];
+    };
 
+    const banks = mapDocs(0);
+    const quizzes = mapDocs(1);
+    const imports = mapDocs(2);
     const attemptMap = new Map();
-    creatorAttemptsSnap.docs.forEach(d => attemptMap.set(d.id, { id: d.id, ...d.data() }));
-    myAttemptsSnap.docs.forEach(d => attemptMap.set(d.id, { id: d.id, ...d.data() }));
+    mapDocs(3).forEach(a => attemptMap.set(a.id, a));
+    mapDocs(4).forEach(a => attemptMap.set(a.id, a));
 
     return {
       banks,
       questionsByBank: {},
       quizzes,
       imports,
-      attempts: Array.from(attemptMap.values())
+      attempts: Array.from(attemptMap.values()),
+      _partialErrors: partialErrors
     };
   }
 
@@ -652,7 +666,19 @@
     };
     if (db && hostUid && !hostUid.startsWith('local_') && hostUid !== 'demo') {
       try {
-        await db.collection('liveSessions').doc(code).set(payload);
+        const roomRef = db.collection('liveSessions').doc(code);
+        await roomRef.set(payload);
+        // Best-effort clear of stale participants & grades from previous rounds so names aren't permanently locked
+        for (const sub of ['participants', 'grades']) {
+          const oldSnap = await roomRef.collection(sub).get().catch(() => null);
+          if (oldSnap && !oldSnap.empty) {
+            for (let i = 0; i < oldSnap.docs.length; i += 400) {
+              const batch = db.batch();
+              oldSnap.docs.slice(i, i + 400).forEach(d => batch.delete(d.ref));
+              await batch.commit().catch(() => {});
+            }
+          }
+        }
       } catch (err) {
         console.warn('createOrResetLiveSession Firestore warning:', err);
         payload._localOnly = true;
@@ -696,17 +722,37 @@
     return String(name || '').trim().toLowerCase().replace(/\s+/g, ' ');
   }
 
-  async function isLiveUsernameTaken(code, displayName, selfUid = null) {
+  function firestoreTsToMs(ts) {
+    if (!ts) return 0;
+    if (typeof ts === 'number') return ts;
+    if (typeof ts.toMillis === 'function') return ts.toMillis();
+    if (typeof ts.seconds === 'number') return ts.seconds * 1000;
+    const parsed = Date.parse(String(ts));
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+
+  async function isLiveUsernameTaken(code, displayName, selfUid = null, sessionMeta = null) {
     const cleanCode = String(code || '').trim().toUpperCase();
     const targetKey = normalizeUsernameKey(displayName);
     if (!db || !cleanCode || !targetKey) return { taken: false };
     try {
       const snap = await db.collection('liveSessions').doc(cleanCode).collection('participants').get();
       if (!snap || snap.empty) return { taken: false };
+      const nowMs = Date.now();
+      const staleMs = 30 * 60 * 1000; // 30 minutes inactivity releases the username
+      const sessionStartMs = Math.max(
+        firestoreTsToMs(sessionMeta?.matchStartedAtMs),
+        firestoreTsToMs(sessionMeta?.questionStartedAtMs && sessionMeta?.status === 'lobby' ? sessionMeta.questionStartedAtMs : 0)
+      );
       const conflict = snap.docs.find(doc => {
         if (selfUid && doc.id === selfUid) return false;
         const p = doc.data() || {};
-        return normalizeUsernameKey(p.displayName) === targetKey;
+        if (normalizeUsernameKey(p.displayName) !== targetKey) return false;
+        const lastSeenMs = firestoreTsToMs(p.lastSeenAt) || firestoreTsToMs(p.joinedAt);
+        if (lastSeenMs && nowMs - lastSeenMs > staleMs) return false;
+        const joinedMs = firestoreTsToMs(p.joinedAt);
+        if (sessionStartMs && joinedMs && sessionMeta?.status === 'lobby' && joinedMs < sessionStartMs - 5000) return false;
+        return true;
       });
       if (conflict) {
         return { taken: true, existingName: conflict.data()?.displayName || displayName };
@@ -715,6 +761,16 @@
     } catch (err) {
       console.warn('isLiveUsernameTaken check warning:', err);
       return { taken: false };
+    }
+  }
+
+  async function fetchLiveParticipantDoc(code, uid) {
+    if (!db || !code || !uid || uid.startsWith('local_')) return null;
+    try {
+      const snap = await db.collection('liveSessions').doc(String(code).toUpperCase()).collection('participants').doc(uid).get();
+      return snap?.exists ? snap.data() : null;
+    } catch {
+      return null;
     }
   }
 
@@ -911,6 +967,7 @@
     loadActiveHostedSessions,
     writeLiveGradeForParticipant,
     isLiveUsernameTaken,
+    fetchLiveParticipantDoc,
     joinLiveSessionAsParticipant,
     updateLiveParticipantState,
     reportLiveProctorEvent,
