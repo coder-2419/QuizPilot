@@ -1816,9 +1816,10 @@
     if (rawKey === 'PrintScreen' || code === 'PrintScreen' || e?.keyCode === 44) return true;
     // Windows Snipping Tool (Win + Shift + S) / macOS Screenshot (Cmd + Shift + 3/4/5) / Linux combos
     if (e?.metaKey && e?.shiftKey && ['S', '3', '4', '5'].includes(key)) return true;
-    if (e?.ctrlKey && e?.shiftKey && ['3', '4', '5', 'S'].includes(key) && e?.metaKey) return true;
-    if (e?.altKey && (rawKey === 'PrintScreen' || code === 'PrintScreen')) return true;
-    if (e?.ctrlKey && e?.shiftKey && (rawKey === 'PrintScreen' || code === 'PrintScreen')) return true;
+    if (e?.ctrlKey && e?.shiftKey && ['S', '3', '4', '5'].includes(key) && e?.metaKey) return true;
+    if (e?.altKey && (rawKey === 'PrintScreen' || code === 'PrintScreen' || e?.keyCode === 44)) return true;
+    if (e?.ctrlKey && e?.shiftKey && (rawKey === 'PrintScreen' || code === 'PrintScreen' || e?.keyCode === 44)) return true;
+    if (e?.shiftKey && (rawKey === 'PrintScreen' || code === 'PrintScreen' || e?.keyCode === 44)) return true;
     return false;
   }
 
@@ -1829,6 +1830,11 @@
     if (!activeExam && !activeLive) return;
     const ov = document.getElementById('runnerOverlay');
     if (!ov) return;
+    // Do not downgrade an active screenshot warning into a generic background shield within 2.5s
+    if (reason === 'background' && R._shieldReason === 'screenshot' && Date.now() - (R._lastScreenshotLogMs || 0) < 2500) {
+      reason = 'screenshot';
+    }
+    R._shieldReason = reason;
     ov.classList.add('is-privacy-shielded');
     let shield = document.getElementById('runnerPrivacyShield');
     if (!shield) {
@@ -1856,9 +1862,12 @@
     if (ov) ov.classList.remove('is-privacy-shielded');
     const shield = document.getElementById('runnerPrivacyShield');
     if (shield && shield.parentNode) shield.parentNode.removeChild(shield);
-    if (S.runner && S.runner._shieldAutoTimer) {
-      clearTimeout(S.runner._shieldAutoTimer);
-      S.runner._shieldAutoTimer = null;
+    if (S.runner) {
+      S.runner._shieldReason = null;
+      if (S.runner._shieldAutoTimer) {
+        clearTimeout(S.runner._shieldAutoTimer);
+        S.runner._shieldAutoTimer = null;
+      }
     }
   }
 
@@ -2131,11 +2140,11 @@
     document.addEventListener('visibilitychange', onRunnerVisibilityChange);
     document.addEventListener('fullscreenchange', onRunnerFullscreenChange);
     document.addEventListener('webkitfullscreenchange', onRunnerFullscreenChange);
-    document.addEventListener('keydown', onArenaKeyDown);
-    document.addEventListener('keyup', onRunnerKeyUp);
-    document.addEventListener('copy', onRunnerCopyPaste);
-    document.addEventListener('paste', onRunnerCopyPaste);
-    document.addEventListener('contextmenu', onRunnerContextMenu);
+    document.addEventListener('keydown', onArenaKeyDown, true);
+    document.addEventListener('keyup', onRunnerKeyUp, true);
+    document.addEventListener('copy', onRunnerCopyPaste, true);
+    document.addEventListener('paste', onRunnerCopyPaste, true);
+    document.addEventListener('contextmenu', onRunnerContextMenu, true);
     window.addEventListener('blur', onRunnerWindowBlur);
     window.addEventListener('focus', onRunnerWindowFocus);
     window.addEventListener('pagehide', onRunnerPageHide);
@@ -2146,11 +2155,11 @@
     document.removeEventListener('visibilitychange', onRunnerVisibilityChange);
     document.removeEventListener('fullscreenchange', onRunnerFullscreenChange);
     document.removeEventListener('webkitfullscreenchange', onRunnerFullscreenChange);
-    document.removeEventListener('keydown', onArenaKeyDown);
-    document.removeEventListener('keyup', onRunnerKeyUp);
-    document.removeEventListener('copy', onRunnerCopyPaste);
-    document.removeEventListener('paste', onRunnerCopyPaste);
-    document.removeEventListener('contextmenu', onRunnerContextMenu);
+    document.removeEventListener('keydown', onArenaKeyDown, true);
+    document.removeEventListener('keyup', onRunnerKeyUp, true);
+    document.removeEventListener('copy', onRunnerCopyPaste, true);
+    document.removeEventListener('paste', onRunnerCopyPaste, true);
+    document.removeEventListener('contextmenu', onRunnerContextMenu, true);
     window.removeEventListener('blur', onRunnerWindowBlur);
     window.removeEventListener('focus', onRunnerWindowFocus);
     window.removeEventListener('pagehide', onRunnerPageHide);
@@ -2191,9 +2200,20 @@
     const flagObj = { type: eventType, at: new Date().toISOString(), qIndex };
     if (!Array.isArray(R.suspiciousLog)) R.suspiciousLog = [];
     R.suspiciousLog.push(flagObj);
-    if (activeExam) persistExamAutosave();
+    if (activeExam) {
+      persistExamAutosave();
+      const swPill = document.getElementById('examSwitchesPill');
+      if (swPill) {
+        swPill.textContent = `Flags: ${R.tabSwitchCount}`;
+        swPill.style.display = 'inline-flex';
+      }
+    }
     if (activeLive && FB.db && !R.isSimulated) {
-      FB.reportLiveProctorEvent(R.code, R.uid, flagObj, R.tabSwitchCount).catch(() => {});
+      const nextCount = R.tabSwitchCount;
+      // Serialize Firestore proctor writes so rapid flags (e.g. screenshot + blur) never overwrite each other
+      R._proctorQueue = (R._proctorQueue || Promise.resolve())
+        .then(() => FB.reportLiveProctorEvent(R.code, R.uid, flagObj, nextCount))
+        .catch(() => {});
     }
     const labelMap = {
       app_backgrounded: 'App moved to background',
@@ -2245,7 +2265,10 @@
         root.showToast(`Returned after ${awaySec}s away — activity logged.`);
       }
     }
-    hidePrivacyShield();
+    // Keep screenshot warning visible until the user taps Return so it cannot flash away instantly
+    if (R._shieldReason !== 'screenshot') {
+      hidePrivacyShield();
+    }
   }
 
   function onRunnerPageHide() {
@@ -2402,6 +2425,10 @@
         if (next.status === 'ended' && prevStatus !== 'ended') {
           recordXpAndAttemptAfterLiveMatch(S.runner);
         }
+        if (prevStatus === 'active' && next.status === 'active' && next.currentQuestionIndex === prevIdx) {
+          updateLiveHudStatsDom(S.runner);
+          return;
+        }
         renderLiveParticipantOverlay();
       });
 
@@ -2410,12 +2437,20 @@
         const map = {};
         snap.docs.forEach(d => { map[d.id] = d.data(); });
         S.runner.remotePlayers = map;
+        if (S.runner.session?.status === 'active' && !S.runner.liveFinished && !S.runner.liveReviewOpen) {
+          updateLiveHudStatsDom(S.runner);
+          return;
+        }
         renderLiveParticipantOverlay();
       });
 
       liveUnsubRunnerGrade = FB.db.collection('liveSessions').doc(code).collection('grades').doc(uid).onSnapshot(snap => {
         if (snap.exists && S.runner) {
           S.runner.myGrade = snap.data();
+          if (S.runner.session?.status === 'active' && !S.runner.liveFinished && !S.runner.liveReviewOpen) {
+            updateLiveHudStatsDom(S.runner);
+            return;
+          }
           renderLiveParticipantOverlay();
         }
       });
@@ -2487,6 +2522,20 @@
       if (Sfx) Sfx.readyLockIn();
     }
     triggerLaunchCountdownUi(() => advanceSimulatedLiveDemo('start'));
+  }
+
+  function updateLiveHudStatsDom(R) {
+    if (!R || R.type !== 'live' || !R.session) return;
+    const st = R.session;
+    const streak = R.myGrade?.streak || 0;
+    const comboMult = streak >= 4 ? '3X' : streak >= 3 ? '2X' : streak >= 2 ? '1.5X' : '1X';
+    const liveRank = R.myGrade?.rank || ((st.leaderboard || []).findIndex(x => x.uid === R.uid) + 1) || 1;
+    const nameEl = document.getElementById('liveHudPlayerName');
+    const scoreEl = document.getElementById('liveHudPlayerScore');
+    if (nameEl) nameEl.textContent = `#${liveRank} ${R.playerName}`;
+    if (scoreEl) {
+      scoreEl.innerHTML = `<span>${R.myGrade?.score || 0} PTS</span>${streak >= 2 ? `<span class="game-pill pill-warn" style="padding:1px 6px; font-size:0.64rem;">${comboMult} 🔥</span>` : ''}`;
+    }
   }
 
   function updateLiveRunnerTimerDom() {
@@ -2798,6 +2847,10 @@
     const R = S.runner;
     if (!R || R.type !== 'live' || !R.questions?.length) return;
     const idx = getLiveDisplayIndex(R);
+    if (R.answersByIdx?.[idx]) {
+      root.showToast('Question already answered — skip disabled.');
+      return;
+    }
     if (!R.skippedByIdx) R.skippedByIdx = {};
     R.skippedByIdx[idx] = true;
     if (Sfx) Sfx.click();
@@ -3557,14 +3610,20 @@
     const qNumPad = String(displayIdx + 1).padStart(2, '0');
     const qTotPad = String(totalLiveQ).padStart(2, '0');
 
+    const prevGrid = ov.querySelector?.('.palette-grid');
+    const savedPaletteTop = prevGrid ? prevGrid.scrollTop : 0;
+    const savedPaletteLeft = prevGrid ? prevGrid.scrollLeft : 0;
+    const wasShielded = ov.classList.contains('is-privacy-shielded');
+    const prevShieldReason = R._shieldReason || 'background';
+
     ov.innerHTML = `
       <div class="runner-hud runner-hud-split">
         <div class="runner-hud-row-top">
           <div class="aaa-live-player-strip">
             <div class="aaa-live-player-mini">${Av ? Av.renderAvatarHtml(myAv, { mode: 'portrait', animate: false }) : ''}</div>
             <div class="aaa-live-player-meta">
-              <strong class="runner-player-name">#${liveRank} ${E.escapeHtml(R.playerName)}</strong>
-              <div class="runner-player-score">
+              <strong id="liveHudPlayerName" class="runner-player-name">#${liveRank} ${E.escapeHtml(R.playerName)}</strong>
+              <div id="liveHudPlayerScore" class="runner-player-score">
                 <span>${R.myGrade.score || 0} PTS</span>
                 ${streak >= 2 ? `<span class="game-pill pill-warn" style="padding:1px 6px; font-size:0.64rem;">${comboMult} 🔥</span>` : ''}
               </div>
@@ -3670,7 +3729,7 @@
               <div class="runner-nav-card runner-action-bar">
                 <div class="runner-nav-actions">
                   <button type="button" class="btn-arcade btn-arcade-surface" ${displayIdx === 0 ? 'disabled' : ''} onclick="goToLiveQuestion(${displayIdx - 1});">← Prev</button>
-                  <button type="button" class="btn-arcade btn-arcade-surface" onclick="skipLiveQuestion();">⏭ Skip</button>
+                  <button id="liveSkipBtn" type="button" class="btn-arcade btn-arcade-surface" ${(R.answersByIdx?.[displayIdx] || isRevealed || isAnswered) ? 'disabled' : ''} onclick="skipLiveQuestion();">⏭ Skip</button>
                   <button type="button" class="btn-arcade btn-arcade-indigo runner-next-btn" ${displayIdx >= totalLiveQ - 1 ? 'disabled' : ''} onclick="goToLiveQuestion(${displayIdx + 1});">Next →</button>
                 </div>
               </div>` : (totalLiveQ > 1 ? `
@@ -3700,6 +3759,12 @@
             </aside>` : ''}
         </div>
       </div>`;
+    const nextGrid = ov.querySelector?.('.palette-grid');
+    if (nextGrid) {
+      if (savedPaletteTop) nextGrid.scrollTop = savedPaletteTop;
+      if (savedPaletteLeft) nextGrid.scrollLeft = savedPaletteLeft;
+    }
+    if (wasShielded) showPrivacyShield(prevShieldReason);
     updateLiveRunnerTimerDom();
   }
 
@@ -3983,6 +4048,8 @@
       }
       const seg = document.querySelector(`#runnerOverlay .aaa-prog-seg[data-q-idx="${R.currentIndex}"]`);
       if (seg && !seg.classList.contains('is-current')) seg.classList.toggle('is-done', Boolean(ansObj));
+      const skipBtn = document.getElementById('examSkipBtn');
+      if (skipBtn) skipBtn.disabled = Boolean(ansObj);
 
       if ((curQ.type === 'single_mcq' || curQ.type === 'true_false') && ansObj && R.mode !== 'practice' && R.currentIndex < R.questions.length - 1) {
         const expectedIdx = R.currentIndex;
@@ -4007,6 +4074,10 @@
     if (!R || R.type !== 'exam' || R.phase !== 'active') return;
     const q = R.questions?.[R.currentIndex];
     if (!q) return;
+    if (R.answers?.[q.id]) {
+      root.showToast('Question already answered — skip disabled.');
+      return;
+    }
     if (!R.skipped) R.skipped = {};
     delete R.answers[q.id];
     R.skipped[q.id] = true;
@@ -4328,6 +4399,7 @@
     const expWrap = document.getElementById('examExplanationWrap');
     const counterPill = document.getElementById('examQCounterPill');
     const prevBtn = document.getElementById('examPrevBtn');
+    const skipBtn = document.getElementById('examSkipBtn');
     const nextBtn = document.getElementById('examNextBtn');
     const checkBtn = document.getElementById('examCheckBtn');
     const progFill = document.getElementById('examProgressFill');
@@ -4335,6 +4407,7 @@
     if (q && qCard && optWrap && expWrap) {
       if (counterPill) counterPill.textContent = `Q${clamped + 1} / ${R.questions.length}`;
       if (prevBtn) prevBtn.disabled = clamped === 0;
+      if (skipBtn) skipBtn.disabled = Boolean(R.answers?.[q.id]);
       if (nextBtn) nextBtn.disabled = clamped >= R.questions.length - 1;
       if (checkBtn) checkBtn.setAttribute('onclick', `checkPracticeInstantAnswer('${E.escapeAttr(q.id)}')`);
       if (progFill) progFill.style.width = `${Math.round(((clamped + 1) / Math.max(1, R.questions.length)) * 100)}%`;
@@ -4481,12 +4554,18 @@
     const showExp = Boolean(R.practiceChecked?.[q.id] && R.mode === 'practice');
     const practiceKey = getAnswerKeyForQuestion(R, q, R.currentIndex);
 
+    const prevExamGrid = ov.querySelector?.('.palette-grid');
+    const savedExamTop = prevExamGrid ? prevExamGrid.scrollTop : 0;
+    const savedExamLeft = prevExamGrid ? prevExamGrid.scrollLeft : 0;
+    const wasExamShielded = ov.classList.contains('is-privacy-shielded');
+    const prevExamShieldReason = R._shieldReason || 'background';
+
     ov.innerHTML = `
       <div class="runner-hud runner-hud-split">
         <div class="runner-hud-row-top">
           <div class="runner-hud-title-group">
             <strong class="runner-quiz-title">${E.escapeHtml(R.quiz.title)}</strong>
-            ${R.tabSwitchCount > 0 ? `<span class="game-pill pill-warn" style="font-size:0.68rem;">Switches: ${R.tabSwitchCount}</span>` : ''}
+            <span id="examSwitchesPill" class="game-pill pill-warn" style="font-size:0.68rem; display:${R.tabSwitchCount > 0 ? 'inline-flex' : 'none'};">Flags: ${R.tabSwitchCount || 0}</span>
           </div>
           <div class="runner-hud-actions">
             ${(R.unlimitedTime || Number(R.quiz?.durationMinutes) === 0) ? `<button type="button" class="btn-arcade btn-arcade-surface btn-sm-arcade runner-hud-btn" onclick="pauseAndExitExam()">⏸ Pause</button>` : ''}
@@ -4546,7 +4625,7 @@
               <div class="runner-nav-actions">
                 <button id="examPrevBtn" class="btn-arcade btn-arcade-surface" ${R.currentIndex===0 ? 'disabled' : ''} onclick="goToExamQuestion(S.runner.currentIndex - 1);">← Prev</button>
                 ${R.mode === 'practice' ? `<button id="examCheckBtn" class="btn-arcade btn-arcade-gold" onclick="checkPracticeInstantAnswer('${E.escapeAttr(q.id)}')">💡 Check</button>` : ''}
-                <button id="examSkipBtn" type="button" class="btn-arcade btn-arcade-surface" onclick="skipExamQuestion();">⏭ Skip</button>
+                <button id="examSkipBtn" type="button" class="btn-arcade btn-arcade-surface" ${myAns ? 'disabled' : ''} onclick="skipExamQuestion();">⏭ Skip</button>
                 <button id="examNextBtn" class="btn-arcade btn-arcade-indigo runner-next-btn" ${R.currentIndex>=R.questions.length-1 ? 'disabled' : ''} onclick="goToExamQuestion(S.runner.currentIndex + 1);">Next →</button>
               </div>
             </div>
@@ -4574,6 +4653,12 @@
             </aside>` : ''}
         </div>
       </div>`;
+    const nextExamGrid = ov.querySelector?.('.palette-grid');
+    if (nextExamGrid) {
+      if (savedExamTop) nextExamGrid.scrollTop = savedExamTop;
+      if (savedExamLeft) nextExamGrid.scrollLeft = savedExamLeft;
+    }
+    if (wasExamShielded) showPrivacyShield(prevExamShieldReason);
   }
 
   function renderExamInputControls(q, myAns, checkedNow, practiceKey) {
@@ -4983,9 +5068,13 @@
     startLocalOrRemoteQuiz,
     cleanupRunner,
     hidePrivacyShield,
+    showPrivacyShield,
     recordIntegrityViolation,
+    updateLiveHudStatsDom,
     onArenaKeyDown,
     onRunnerKeyUp,
+    onRunnerWindowBlur,
+    onRunnerWindowFocus,
     onRunnerBeforePrint,
     onRunnerVisibilityChange,
     onRunnerPageHide,

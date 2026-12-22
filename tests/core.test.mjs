@@ -862,10 +862,60 @@ test('anti-cheat logs screenshot shortcuts, print attempts, and backgrounding wi
     assert.equal(sandbox.QPState.runner.tabSwitchCount, 4);
     assert.equal(sandbox.QPState.runner.suspiciousLog[3].type, 'print_or_pdf_attempt');
 
-    // 5. Returning to visible dismisses privacy shield
+    // 5. Returning to visible does NOT auto-dismiss screenshot warning shield
     sandbox.document.visibilityState = 'visible';
     sandbox.onRunnerVisibilityChange();
+    assert.equal(getEl('runnerOverlay').classList.contains('is-privacy-shielded'), true);
+    assert.equal(sandbox.QPState.runner._shieldReason, 'screenshot');
+
+    // 6. Blur right after screenshot does NOT downgrade shield reason to background
+    sandbox.QPState.runner._lastFocusLossMs = 0;
+    sandbox.onRunnerWindowBlur();
+    assert.equal(sandbox.QPState.runner._shieldReason, 'screenshot');
+
+    // 7. Manual dismiss clears screenshot shield; background shield auto-dismisses on focus
+    sandbox.hidePrivacyShield();
     assert.equal(getEl('runnerOverlay').classList.contains('is-privacy-shielded'), false);
+    sandbox.showPrivacyShield('background');
+    sandbox.onRunnerWindowFocus();
+    assert.equal(getEl('runnerOverlay').classList.contains('is-privacy-shielded'), false);
+
+    // 8. Skip button logic blocks skipping once answered (live & exam)
+    sandbox.QPState.runner = {
+      type: 'exam',
+      phase: 'active',
+      currentIndex: 0,
+      questions: [{ id: 'q1' }, { id: 'q2' }],
+      answers: { q1: { type: 'single_mcq', optionId: 'a' } },
+      skipped: {},
+      flagged: {},
+      quiz: { id: 'qz1', title: 'Test' }
+    };
+    sandbox.skipExamQuestion();
+    assert.equal(sandbox.QPState.runner.currentIndex, 0, 'Exam skip must not advance when answered');
+    assert.equal(sandbox.QPState.runner.skipped.q1, undefined);
+
+    sandbox.QPState.runner = {
+      type: 'live',
+      session: { status: 'active', currentQuestionIndex: 0, totalQuestions: 2 },
+      questions: [{ id: 'q1' }, { id: 'q2' }],
+      viewIndex: 0,
+      answersByIdx: { 0: { choice: 'a', answerObj: { type: 'single_mcq', optionId: 'a' } } },
+      skippedByIdx: {},
+      myGrade: { score: 1000, streak: 2, rank: 1 },
+      playerName: 'Prajwal',
+      uid: 'u1'
+    };
+    sandbox.skipLiveQuestion();
+    assert.equal(sandbox.QPState.runner.viewIndex, 0, 'Live skip must not advance when answered');
+    assert.equal(sandbox.QPState.runner.skippedByIdx[0], undefined);
+
+    // 9. Live HUD stats update in place without rebuilding palette
+    getEl('liveHudPlayerName');
+    getEl('liveHudPlayerScore');
+    sandbox.updateLiveHudStatsDom(sandbox.QPState.runner);
+    assert.equal(getEl('liveHudPlayerName').textContent, '#1 Prajwal');
+    assert.match(getEl('liveHudPlayerScore').innerHTML, /1000 PTS/);
   } finally {
     timers.forEach(id => clearTimeout(id));
     intervals.forEach(id => clearInterval(id));
