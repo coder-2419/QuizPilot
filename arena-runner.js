@@ -3590,91 +3590,106 @@
       </div>
 
       <div class="runner-body">
-        <div class="arena-centered-wrap">
-          ${totalLiveQ > 40 ? `
-            <div class="progress-track" aria-label="Live quiz progress">
-              <div class="progress-fill" style="width:${Math.round(((displayIdx + 1) / Math.max(1, totalLiveQ)) * 100)}%;"></div>
-            </div>` : `
-            <div class="aaa-match-progress-segments">
-              ${Array.from({ length: totalLiveQ }).map((_, idx) => `
-                <span class="aaa-prog-seg ${idx === displayIdx ? 'is-current' : (R.answersByIdx?.[idx] || idx < st.currentQuestionIndex) ? 'is-done' : ''}"></span>
-              `).join('')}
-            </div>`}
+        <div class="runner-arena-grid ${R.questions?.length > 1 ? 'has-sidebar' : ''}">
+          <div class="runner-main-col">
+            ${totalLiveQ > 40 ? `
+              <div class="progress-track" aria-label="Live quiz progress">
+                <div class="progress-fill" style="width:${Math.round(((displayIdx + 1) / Math.max(1, totalLiveQ)) * 100)}%;"></div>
+              </div>` : `
+              <div class="aaa-match-progress-segments">
+                ${Array.from({ length: totalLiveQ }).map((_, idx) => `
+                  <span class="aaa-prog-seg ${idx === displayIdx ? 'is-current' : (R.answersByIdx?.[idx] || idx < st.currentQuestionIndex) ? 'is-done' : ''}"></span>
+                `).join('')}
+              </div>`}
 
-          ${(st.status === 'revealed' && displayIdx === st.currentQuestionIndex) ? `
-            <div class="game-card ${!R.myGrade.lastQuestionCorrect && isAnswered ? 'is-wrong-wiggle' : ''}" style="background:${R.myGrade.lastQuestionCorrect ? 'var(--mint-soft)' : 'var(--wrong-soft)'}; border-color:${R.myGrade.lastQuestionCorrect ? 'var(--mint)' : 'var(--wrong)'}; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
-              <div>
-                <strong style="font-size:1.1rem;">${R.myGrade.lastQuestionCorrect ? `🎉 NICE! +${R.myGrade.lastPointsDelta || 1000} PTS` : isAnswered ? '😬 CLOSE ONE! WRONG CHOICE' : '⏱ TIME UP!'}</strong>
-                ${st.revealedExplanation ? `<div style="font-size:0.88rem; margin-top:4px; color:var(--text-primary);">${E.renderMathHtml(st.revealedExplanation)}</div>` : ''}
-              </div>
-              ${R.isSimulated ? `<button class="btn-party btn-party-coral btn-tier-sm" onclick="advanceSimulatedLiveDemo('next')">${st.currentQuestionIndex+1>=st.totalQuestions?'🏆 VIEW PODIUM':'NEXT QUESTION ▶'}</button>` : ''}
-            </div>` : ''}
+            ${(st.status === 'revealed' && displayIdx === st.currentQuestionIndex) ? `
+              <div class="game-card ${!R.myGrade.lastQuestionCorrect && isAnswered ? 'is-wrong-wiggle' : ''}" style="background:${R.myGrade.lastQuestionCorrect ? 'var(--mint-soft)' : 'var(--wrong-soft)'}; border-color:${R.myGrade.lastQuestionCorrect ? 'var(--mint)' : 'var(--wrong)'}; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+                <div>
+                  <strong style="font-size:1.1rem;">${R.myGrade.lastQuestionCorrect ? `🎉 NICE! +${R.myGrade.lastPointsDelta || 1000} PTS` : isAnswered ? '😬 CLOSE ONE! WRONG CHOICE' : '⏱ TIME UP!'}</strong>
+                  ${st.revealedExplanation ? `<div style="font-size:0.88rem; margin-top:4px; color:var(--text-primary);">${E.renderMathHtml(st.revealedExplanation)}</div>` : ''}
+                </div>
+                ${R.isSimulated ? `<button class="btn-party btn-party-coral btn-tier-sm" onclick="advanceSimulatedLiveDemo('next')">${st.currentQuestionIndex+1>=st.totalQuestions?'🏆 VIEW PODIUM':'NEXT QUESTION ▶'}</button>` : ''}
+              </div>` : ''}
 
-          <div class="game-card runner-q-card">
-            <span class="aaa-kicker runner-q-kicker">QUESTION ${qNumPad} OF ${qTotPad}</span>
-            <div class="runner-q-stem">${E.renderMathHtml(q?.stemMd || 'Waiting for next round...')}</div>
-            ${E.sanitizeImageDataUrl(q?.cropDataUrl) ? `<img src="${E.sanitizeImageDataUrl(q.cropDataUrl)}" class="crop-thumb" style="margin-top:12px;" alt="Question visual">` : ''}
-          </div>
-
-          ${q?.type === 'multi_mcq' ? `
-            <div class="arena-tiles-grid">
-              ${opts.map((o, idx) => {
-                const savedMulti = Array.isArray(savedAtIdx?.answerObj?.optionIds) ? savedAtIdx.answerObj.optionIds : [];
-                const sel = isRevealed && savedMulti.length ? savedMulti.includes(o.id) : Boolean(R.multiLiveSelection?.has(o.id));
-                const corrIds = revealKey?.correctOptionIds || [];
-                let stateCls = sel ? 'selected' : '';
-                let badgeLabel = sel ? '✓' : (KEY_LETTERS[idx] || idx + 1);
-                if (isRevealed && revealKey) {
-                  if (corrIds.includes(o.id)) { stateCls = 'is-correct'; badgeLabel = '✓'; }
-                  else if (sel) { stateCls = 'is-wrong'; badgeLabel = '✕'; }
-                  else stateCls = 'is-dimmed';
-                }
-                return `<button type="button" class="arena-tile ${stateCls}" ${isRevealed || isAnswered ? 'disabled' : ''} onclick="toggleLiveMultiChoice('${E.escapeAttr(o.id)}')">
-                  <span class="arena-key-badge">${badgeLabel}</span>
-                  <span style="flex:1;">${E.renderMathHtml(o.textMd, true)}</span>
-                </button>`;
-              }).join('')}
+            <div class="game-card runner-q-card">
+              <span class="aaa-kicker runner-q-kicker">QUESTION ${qNumPad} OF ${qTotPad}</span>
+              <div class="runner-q-stem">${E.renderMathHtml(q?.stemMd || 'Waiting for next round...')}</div>
+              ${E.sanitizeImageDataUrl(q?.cropDataUrl) ? `<img src="${E.sanitizeImageDataUrl(q.cropDataUrl)}" class="crop-thumb" style="margin-top:12px;" alt="Question visual">` : ''}
             </div>
-            ${!isRevealed && !isAnswered ? `<button class="btn-tier-1" style="align-self:flex-end;" onclick="selectLiveTileAnswer('multi')">LOCK ANSWER</button>` : ''}
-          ` : (q?.type === 'numeric' || q?.type === 'short_answer') ? `
-            <div class="game-card" style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
-              ${q.type === 'numeric'
-                ? `<input id="liveNumInput" type="number" step="any" class="arcade-input" style="flex:1 1 200px;" placeholder="Enter numeric answer...">`
-                : `<input id="liveShortInput" type="text" class="arcade-input" style="flex:1 1 200px;" placeholder="Type your answer...">`}
-              <button class="btn-tier-1" ${isRevealed || isAnswered ? 'disabled' : ''} onclick="selectLiveTileAnswer('text')">LOCK ANSWER</button>
-            </div>
-            ${isRevealed && st.revealedAnswerKey ? `<div class="game-card"><strong>Accepted Answer:</strong> ${E.escapeHtml(root.formatAnswerKeySummary({ answerKey: st.revealedAnswerKey }))}</div>` : ''}
-          ` : `
-            <div class="arena-tiles-grid">
-              ${opts.map((o, idx) => {
-                const selected = selectedChoice === o.id;
-                const correctId = revealKey?.correctOptionId ?? revealKey?.correctBoolean;
-                let stateCls = '';
-                let badgeLabel = KEY_LETTERS[idx] || idx + 1;
-                if (isRevealed && revealKey) {
-                  if (o.id === correctId) { stateCls = 'is-correct'; badgeLabel = '✓'; }
-                  else if (selected) { stateCls = 'is-wrong'; badgeLabel = '✕'; }
-                  else stateCls = 'is-dimmed';
-                } else if (selected) stateCls = 'selected';
-                return `
-                  <button type="button" class="arena-tile ${stateCls}" ${isRevealed || isAnswered ? 'disabled' : ''} onclick="selectLiveTileAnswer(${typeof o.id === 'boolean' ? o.id : `'${E.escapeAttr(o.id)}'`})">
+
+            ${q?.type === 'multi_mcq' ? `
+              <div class="arena-tiles-grid">
+                ${opts.map((o, idx) => {
+                  const savedMulti = Array.isArray(savedAtIdx?.answerObj?.optionIds) ? savedAtIdx.answerObj.optionIds : [];
+                  const sel = isRevealed && savedMulti.length ? savedMulti.includes(o.id) : Boolean(R.multiLiveSelection?.has(o.id));
+                  const corrIds = revealKey?.correctOptionIds || [];
+                  let stateCls = sel ? 'selected' : '';
+                  let badgeLabel = sel ? '✓' : (KEY_LETTERS[idx] || idx + 1);
+                  if (isRevealed && revealKey) {
+                    if (corrIds.includes(o.id)) { stateCls = 'is-correct'; badgeLabel = '✓'; }
+                    else if (sel) { stateCls = 'is-wrong'; badgeLabel = '✕'; }
+                    else stateCls = 'is-dimmed';
+                  }
+                  return `<button type="button" class="arena-tile ${stateCls}" ${isRevealed || isAnswered ? 'disabled' : ''} onclick="toggleLiveMultiChoice('${E.escapeAttr(o.id)}')">
                     <span class="arena-key-badge">${badgeLabel}</span>
                     <span style="flex:1;">${E.renderMathHtml(o.textMd, true)}</span>
                   </button>`;
-              }).join('')}
-            </div>
-          `}
-          ${R.questions?.length > 1 ? `
-            <div class="runner-nav-bar runner-nav-card">
-              <div class="runner-nav-actions">
-                <button type="button" class="btn-arcade btn-arcade-surface" ${displayIdx === 0 ? 'disabled' : ''} onclick="goToLiveQuestion(${displayIdx - 1});">← Prev</button>
-                <button type="button" class="btn-arcade btn-arcade-surface" onclick="skipLiveQuestion();">⏭ Skip</button>
-                <button type="button" class="btn-arcade btn-arcade-indigo" ${displayIdx >= totalLiveQ - 1 ? 'disabled' : ''} onclick="goToLiveQuestion(${displayIdx + 1});">Next →</button>
+                }).join('')}
               </div>
-              <div class="runner-palette-wrap">
+              ${!isRevealed && !isAnswered ? `<button class="btn-tier-1" style="align-self:flex-end;" onclick="selectLiveTileAnswer('multi')">LOCK ANSWER</button>` : ''}
+            ` : (q?.type === 'numeric' || q?.type === 'short_answer') ? `
+              <div class="game-card" style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
+                ${q.type === 'numeric'
+                  ? `<input id="liveNumInput" type="number" step="any" class="arcade-input" style="flex:1 1 200px;" placeholder="Enter numeric answer...">`
+                  : `<input id="liveShortInput" type="text" class="arcade-input" style="flex:1 1 200px;" placeholder="Type your answer...">`}
+                <button class="btn-tier-1" ${isRevealed || isAnswered ? 'disabled' : ''} onclick="selectLiveTileAnswer('text')">LOCK ANSWER</button>
+              </div>
+              ${isRevealed && st.revealedAnswerKey ? `<div class="game-card"><strong>Accepted Answer:</strong> ${E.escapeHtml(root.formatAnswerKeySummary({ answerKey: st.revealedAnswerKey }))}</div>` : ''}
+            ` : `
+              <div class="arena-tiles-grid">
+                ${opts.map((o, idx) => {
+                  const selected = selectedChoice === o.id;
+                  const correctId = revealKey?.correctOptionId ?? revealKey?.correctBoolean;
+                  let stateCls = '';
+                  let badgeLabel = KEY_LETTERS[idx] || idx + 1;
+                  if (isRevealed && revealKey) {
+                    if (o.id === correctId) { stateCls = 'is-correct'; badgeLabel = '✓'; }
+                    else if (selected) { stateCls = 'is-wrong'; badgeLabel = '✕'; }
+                    else stateCls = 'is-dimmed';
+                  } else if (selected) stateCls = 'selected';
+                  return `
+                    <button type="button" class="arena-tile ${stateCls}" ${isRevealed || isAnswered ? 'disabled' : ''} onclick="selectLiveTileAnswer(${typeof o.id === 'boolean' ? o.id : `'${E.escapeAttr(o.id)}'`})">
+                      <span class="arena-key-badge">${badgeLabel}</span>
+                      <span style="flex:1;">${E.renderMathHtml(o.textMd, true)}</span>
+                    </button>`;
+                }).join('')}
+              </div>
+            `}
+
+            ${R.questions?.length > 1 ? `
+              <div class="runner-nav-card runner-action-bar">
+                <div class="runner-nav-actions">
+                  <button type="button" class="btn-arcade btn-arcade-surface" ${displayIdx === 0 ? 'disabled' : ''} onclick="goToLiveQuestion(${displayIdx - 1});">← Prev</button>
+                  <button type="button" class="btn-arcade btn-arcade-surface" onclick="skipLiveQuestion();">⏭ Skip</button>
+                  <button type="button" class="btn-arcade btn-arcade-indigo runner-next-btn" ${displayIdx >= totalLiveQ - 1 ? 'disabled' : ''} onclick="goToLiveQuestion(${displayIdx + 1});">Next →</button>
+                </div>
+              </div>` : (totalLiveQ > 1 ? `
+              <div class="runner-nav-bar runner-nav-card">
+                <span class="game-pill pill-neutral">Synced to host · Q ${displayIdx + 1} / ${totalLiveQ}</span>
+              </div>` : '')}
+          </div>
+
+          ${R.questions?.length > 1 ? `
+            <aside class="runner-sidebar-col" aria-label="Question navigator">
+              <div class="runner-nav-card runner-palette-card">
                 <div class="runner-palette-head">
                   <span>Questions</span>
-                  <span>${Object.keys(R.answersByIdx || {}).length} / ${totalLiveQ} answered</span>
+                  <span>${Object.keys(R.answersByIdx || {}).length} / ${totalLiveQ}</span>
+                </div>
+                <div class="runner-palette-legend">
+                  <span><i class="legend-dot is-answered"></i>Answered</span>
+                  <span><i class="legend-dot is-skipped"></i>Skipped</span>
+                  <span><i class="legend-dot is-current"></i>Current</span>
                 </div>
                 <div class="palette-grid" aria-label="Live question navigation">
                   ${R.questions.map((_, idx) => `
@@ -3682,10 +3697,7 @@
                   `).join('')}
                 </div>
               </div>
-            </div>` : (totalLiveQ > 1 ? `
-            <div class="runner-nav-bar runner-nav-card">
-              <span class="game-pill pill-neutral">Synced to host · Q ${displayIdx + 1} / ${totalLiveQ}</span>
-            </div>` : '')}
+            </aside>` : ''}
         </div>
       </div>`;
     updateLiveRunnerTimerDom();
@@ -4492,61 +4504,74 @@
       </div>
 
       <div class="runner-body">
-        ${R.questions.length > 40 ? `
-          <div class="progress-track" aria-label="Quiz progress">
-            <div id="examProgressFill" class="progress-fill" style="width:${Math.round(((R.currentIndex + 1) / Math.max(1, R.questions.length)) * 100)}%;"></div>
-          </div>` : `
-          <div class="aaa-match-progress-segments">
-            ${R.questions.map((pq, idx) => `
-              <span class="aaa-prog-seg ${idx === R.currentIndex ? 'is-current' : R.answers[pq.id] ? 'is-done' : ''}" data-q-idx="${idx}"></span>
-            `).join('')}
-          </div>`}
-
-        ${R.calcOpen ? `
-          <div class="game-card" style="padding:14px;">
-            <div style="display:flex; gap:8px; align-items:center;">
-              <input id="qpCalcExpr" class="arcade-input" placeholder="e.g. (12 * 4.5) / Math.sqrt(9) or Math.sin(Math.PI/6)">
-              <button class="btn-arcade btn-arcade-indigo btn-sm-arcade" onclick="evalScientificCalc()">=</button>
-              <strong id="qpCalcOut" style="min-width:90px; color:var(--gold);">0</strong>
-            </div>
-          </div>` : ''}
-
-        <div id="examActiveQuestionCard" class="game-card runner-q-card">
-          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px;">
-            <span class="game-pill pill-neutral">${q.marks || 1} Marks${q.negativeMarks ? ` · -${q.negativeMarks}` : ''}</span>
-            <button class="btn-arcade btn-arcade-surface btn-sm-arcade runner-hud-btn" onclick="toggleFlagQuestion('${E.escapeAttr(q.id)}')">${R.flagged[q.id] ? '🚩 Flagged' : '🏳 Review'}</button>
-          </div>
-          <div class="runner-q-stem">${E.renderMathHtml(q.stemMd)}</div>
-          ${E.sanitizeImageDataUrl(q.cropDataUrl) ? `<img src="${E.sanitizeImageDataUrl(q.cropDataUrl)}" class="crop-thumb" style="margin-top:12px;" alt="Figure">` : ''}
-        </div>
-
-        <div id="examOptionsWrap">${renderExamInputControls(q, myAns, checkedNow, practiceKey)}</div>
-
-        <div id="examExplanationWrap">${showExp && practiceKey ? `
-          <div class="game-card" style="background:var(--bg-elevated);">
-            <strong>Answer Key:</strong> ${E.escapeHtml(root.formatAnswerKeySummary({ answerKey: practiceKey }))}
-            ${(R.reviewKeys?.explanationsByQuestionId?.[q.id] || q.explanationMd) ? `<div style="margin-top:6px; color:var(--text-sub);">${E.renderMathHtml(R.reviewKeys?.explanationsByQuestionId?.[q.id] || q.explanationMd)}</div>` : ''}
-          </div>` : ''}</div>
-
-        <div class="runner-nav-bar runner-nav-card">
-          <div class="runner-nav-actions">
-            <button id="examPrevBtn" class="btn-arcade btn-arcade-surface" ${R.currentIndex===0 ? 'disabled' : ''} onclick="goToExamQuestion(S.runner.currentIndex - 1);">← Prev</button>
-            ${R.mode === 'practice' ? `<button id="examCheckBtn" class="btn-arcade btn-arcade-gold" onclick="checkPracticeInstantAnswer('${E.escapeAttr(q.id)}')">💡 Check</button>` : ''}
-            <button id="examSkipBtn" type="button" class="btn-arcade btn-arcade-surface" onclick="skipExamQuestion();">⏭ Skip</button>
-            <button id="examNextBtn" class="btn-arcade btn-arcade-indigo" ${R.currentIndex>=R.questions.length-1 ? 'disabled' : ''} onclick="goToExamQuestion(S.runner.currentIndex + 1);">Next →</button>
-          </div>
-          ${R.questions.length > 1 ? `
-            <div class="runner-palette-wrap">
-              <div class="runner-palette-head">
-                <span>Questions</span>
-                <span>${Object.keys(R.answers || {}).length} / ${R.questions.length} answered</span>
-              </div>
-              <div class="palette-grid" aria-label="Question navigation">
+        <div class="runner-arena-grid ${R.questions.length > 1 ? 'has-sidebar' : ''}">
+          <div class="runner-main-col">
+            ${R.questions.length > 40 ? `
+              <div class="progress-track" aria-label="Quiz progress">
+                <div id="examProgressFill" class="progress-fill" style="width:${Math.round(((R.currentIndex + 1) / Math.max(1, R.questions.length)) * 100)}%;"></div>
+              </div>` : `
+              <div class="aaa-match-progress-segments">
                 ${R.questions.map((pq, idx) => `
-                  <button class="palette-pill ${R.answers[pq.id] ? 'is-answered' : ''} ${R.skipped?.[pq.id] ? 'is-skipped' : ''} ${R.flagged[pq.id] ? 'is-flagged' : ''} ${idx === R.currentIndex ? 'is-current' : ''}" data-q-idx="${idx}" onclick="goToExamQuestion(${idx});">${idx + 1}</button>
+                  <span class="aaa-prog-seg ${idx === R.currentIndex ? 'is-current' : R.answers[pq.id] ? 'is-done' : ''}" data-q-idx="${idx}"></span>
                 `).join('')}
+              </div>`}
+
+            ${R.calcOpen ? `
+              <div class="game-card" style="padding:14px;">
+                <div style="display:flex; gap:8px; align-items:center;">
+                  <input id="qpCalcExpr" class="arcade-input" placeholder="e.g. (12 * 4.5) / Math.sqrt(9) or Math.sin(Math.PI/6)">
+                  <button class="btn-arcade btn-arcade-indigo btn-sm-arcade" onclick="evalScientificCalc()">=</button>
+                  <strong id="qpCalcOut" style="min-width:90px; color:var(--gold);">0</strong>
+                </div>
+              </div>` : ''}
+
+            <div id="examActiveQuestionCard" class="game-card runner-q-card">
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px;">
+                <span class="game-pill pill-neutral">${q.marks || 1} Marks${q.negativeMarks ? ` · -${q.negativeMarks}` : ''}</span>
+                <button class="btn-arcade btn-arcade-surface btn-sm-arcade runner-hud-btn" onclick="toggleFlagQuestion('${E.escapeAttr(q.id)}')">${R.flagged[q.id] ? '🚩 Flagged' : '🏳 Review'}</button>
               </div>
-            </div>` : ''}
+              <div class="runner-q-stem">${E.renderMathHtml(q.stemMd)}</div>
+              ${E.sanitizeImageDataUrl(q.cropDataUrl) ? `<img src="${E.sanitizeImageDataUrl(q.cropDataUrl)}" class="crop-thumb" style="margin-top:12px;" alt="Figure">` : ''}
+            </div>
+
+            <div id="examOptionsWrap">${renderExamInputControls(q, myAns, checkedNow, practiceKey)}</div>
+
+            <div id="examExplanationWrap">${showExp && practiceKey ? `
+              <div class="game-card" style="background:var(--bg-elevated);">
+                <strong>Answer Key:</strong> ${E.escapeHtml(root.formatAnswerKeySummary({ answerKey: practiceKey }))}
+                ${(R.reviewKeys?.explanationsByQuestionId?.[q.id] || q.explanationMd) ? `<div style="margin-top:6px; color:var(--text-sub);">${E.renderMathHtml(R.reviewKeys?.explanationsByQuestionId?.[q.id] || q.explanationMd)}</div>` : ''}
+              </div>` : ''}</div>
+
+            <div class="runner-nav-card runner-action-bar">
+              <div class="runner-nav-actions">
+                <button id="examPrevBtn" class="btn-arcade btn-arcade-surface" ${R.currentIndex===0 ? 'disabled' : ''} onclick="goToExamQuestion(S.runner.currentIndex - 1);">← Prev</button>
+                ${R.mode === 'practice' ? `<button id="examCheckBtn" class="btn-arcade btn-arcade-gold" onclick="checkPracticeInstantAnswer('${E.escapeAttr(q.id)}')">💡 Check</button>` : ''}
+                <button id="examSkipBtn" type="button" class="btn-arcade btn-arcade-surface" onclick="skipExamQuestion();">⏭ Skip</button>
+                <button id="examNextBtn" class="btn-arcade btn-arcade-indigo runner-next-btn" ${R.currentIndex>=R.questions.length-1 ? 'disabled' : ''} onclick="goToExamQuestion(S.runner.currentIndex + 1);">Next →</button>
+              </div>
+            </div>
+          </div>
+
+          ${R.questions.length > 1 ? `
+            <aside class="runner-sidebar-col" aria-label="Question navigator">
+              <div class="runner-nav-card runner-palette-card">
+                <div class="runner-palette-head">
+                  <span>Questions</span>
+                  <span>${Object.keys(R.answers || {}).length} / ${R.questions.length}</span>
+                </div>
+                <div class="runner-palette-legend">
+                  <span><i class="legend-dot is-answered"></i>Answered</span>
+                  <span><i class="legend-dot is-skipped"></i>Skipped</span>
+                  <span><i class="legend-dot is-flagged"></i>Flagged</span>
+                  <span><i class="legend-dot is-current"></i>Current</span>
+                </div>
+                <div class="palette-grid" aria-label="Question navigation">
+                  ${R.questions.map((pq, idx) => `
+                    <button class="palette-pill ${R.answers[pq.id] ? 'is-answered' : ''} ${R.skipped?.[pq.id] ? 'is-skipped' : ''} ${R.flagged[pq.id] ? 'is-flagged' : ''} ${idx === R.currentIndex ? 'is-current' : ''}" data-q-idx="${idx}" onclick="goToExamQuestion(${idx});">${idx + 1}</button>
+                  `).join('')}
+                </div>
+              </div>
+            </aside>` : ''}
         </div>
       </div>`;
   }
