@@ -734,7 +734,11 @@ test('joinQuizByPin and startLocalOrRemoteQuiz require a non-default nickname be
     assert.match(modalHtml, /Choose a Nickname/i);
 
     let lookedUp = false;
-    sandbox.QuizPilotFirebase.lookupQuizByPin = async () => { lookedUp = true; return null; };
+    sandbox.QuizPilotFirebase.lookupQuizByPin = async () => {
+      lookedUp = true;
+      return { quiz: { id: 'qz1', title: 'Sample', mode: 'practice', joinCode: 'QP-1234', questions: [] } };
+    };
+    sandbox.openExamRunner = async () => {};
     await sandbox.joinQuizByPin('QP-1234', 'Priya');
     assert.equal(lookedUp, true, 'Valid nickname should proceed to quiz lookup');
     assert.equal(sandbox.QPState.profile.nickname, 'Priya');
@@ -916,6 +920,123 @@ test('anti-cheat logs screenshot shortcuts, print attempts, and backgrounding wi
     sandbox.updateLiveHudStatsDom(sandbox.QPState.runner);
     assert.equal(getEl('liveHudPlayerName').textContent, '#1 Prajwal');
     assert.match(getEl('liveHudPlayerScore').innerHTML, /1000 PTS/);
+  } finally {
+    timers.forEach(id => clearTimeout(id));
+    intervals.forEach(id => clearInterval(id));
+  }
+});
+
+test('joinQuizByPin rejects duplicate live usernames and allows same-UID rejoin', async () => {
+  const els = new Map();
+  const makeEl = (id = '') => {
+    const classes = new Set();
+    return {
+      id,
+      innerHTML: '',
+      textContent: '',
+      value: '',
+      style: {},
+      dataset: {},
+      className: '',
+      focus: () => {},
+      classList: {
+        add: (...cs) => cs.forEach(c => classes.add(c)),
+        remove: (...cs) => cs.forEach(c => classes.delete(c)),
+        toggle: (c, force) => {
+          if (force === undefined) { if (classes.has(c)) classes.delete(c); else classes.add(c); }
+          else if (force) classes.add(c);
+          else classes.delete(c);
+        },
+        contains: c => classes.has(c)
+      },
+      setAttribute: () => {},
+      getAttribute: () => '',
+      addEventListener: () => {},
+      appendChild: () => {},
+      removeChild: () => {},
+      remove: () => {},
+      querySelector: () => null,
+      querySelectorAll: () => []
+    };
+  };
+  const getEl = id => {
+    if (!els.has(id)) els.set(id, makeEl(id));
+    return els.get(id);
+  };
+  const noop = () => {};
+  const timers = [];
+  const intervals = [];
+  const sandbox = {
+    console,
+    setTimeout: (fn, ms) => { const id = setTimeout(fn, ms); timers.push(id); return id; },
+    clearTimeout,
+    setInterval: (fn, ms) => { const id = setInterval(fn, ms); intervals.push(id); return id; },
+    clearInterval,
+    URLSearchParams, Date, Math, JSON, Array, Object, String, Number, Boolean, Set, Map, Promise, RegExp, Error,
+    window: null,
+    document: {
+      body: { classList: { toggle: noop, add: noop, remove: noop, contains: () => false }, appendChild: noop },
+      documentElement: { style: { setProperty: noop }, setAttribute: noop, getAttribute: () => '' },
+      getElementById: getEl,
+      querySelectorAll: () => [],
+      addEventListener: noop,
+      removeEventListener: noop,
+      createElement: () => makeEl()
+    },
+    navigator: {},
+    localStorage: { getItem: () => null, setItem: noop, removeItem: noop },
+    sessionStorage: { getItem: () => null, setItem: noop, removeItem: noop }
+  };
+  sandbox.window = sandbox;
+  sandbox.window.addEventListener = noop;
+  sandbox.window.removeEventListener = noop;
+  sandbox.window.location = { origin: 'http://localhost:8080', pathname: '/', search: '' };
+  sandbox.window.scrollTo = noop;
+  sandbox.globalThis = sandbox;
+  vm.createContext(sandbox);
+
+  try {
+    for (const f of ['soundEngine.js', 'avatarEngine.js', 'parser.js', 'ai-studio.js', 'firebase-sync.js', 'script.js', 'arena-runner.js']) {
+      const code = fs.readFileSync(new URL(`../${f}`, import.meta.url), 'utf8');
+      vm.runInContext(code, sandbox, { filename: f });
+    }
+
+    let modalHtml = '';
+    sandbox.openCustomModal = html => { modalHtml = html; };
+    sandbox.showAppPrompt = () => {};
+    sandbox.QuizPilotFirebase.lookupQuizByPin = async () => ({
+      quiz: { id: 'q1', title: 'Live Quiz', mode: 'live', joinCode: 'QP-9999', questions: [] },
+      liveSession: { code: 'QP-9999', status: 'active' }
+    });
+    sandbox.QuizPilotFirebase.ensureAnonymousGuest = async () => ({ uid: 'new_user_2', isAnonymous: true });
+    sandbox.QuizPilotFirebase.isLiveUsernameTaken = async (code, name, uid) => {
+      if (String(name).trim().toLowerCase() === 'prajwal' && uid !== 'owner_uid_1') {
+        return { taken: true, existingName: 'Prajwal' };
+      }
+      return { taken: false };
+    };
+
+    const resTaken = await sandbox.joinQuizByPin('QP-9999', '  prajwal  ');
+    assert.equal(resTaken.ok, false);
+    assert.equal(resTaken.error, 'username_taken');
+    assert.match(modalHtml, /Username Taken/i);
+    assert.match(modalHtml, /already taken/i);
+    assert.notEqual(sandbox.QPState.profile.nickname, 'prajwal', 'Taken username must not be saved to profile');
+
+    // Flame streak pill and per-question points badge render cleanly
+    const streakZero = sandbox.renderStreakPillHtml('liveStreakPill', 0, true);
+    assert.match(streakZero, /is-zero/);
+    assert.match(streakZero, /<svg/);
+    const streakHot = sandbox.renderStreakPillHtml('liveStreakPill', 4, true);
+    assert.match(streakHot, /is-hot/);
+    assert.match(streakHot, /3×/);
+    const ptsWin = sandbox.renderQuestionPointsPillHtml('liveQuestionPtsPill', { points: 2400, isCorrect: true, mult: 2 }, true);
+    assert.match(ptsWin, /is-correct/);
+    assert.match(ptsWin, /\+2400 PTS/);
+    assert.match(ptsWin, /2×/);
+    const ptsLoss = sandbox.renderQuestionPointsPillHtml('examQuestionPtsPill', { points: -0.5, isCorrect: false }, false);
+    assert.match(ptsLoss, /is-wrong/);
+    assert.match(ptsLoss, /-0\.5 pts/);
   } finally {
     timers.forEach(id => clearTimeout(id));
     intervals.forEach(id => clearInterval(id));

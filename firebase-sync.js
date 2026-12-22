@@ -692,6 +692,32 @@
     }, { merge: true });
   }
 
+  function normalizeUsernameKey(name) {
+    return String(name || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  }
+
+  async function isLiveUsernameTaken(code, displayName, selfUid = null) {
+    const cleanCode = String(code || '').trim().toUpperCase();
+    const targetKey = normalizeUsernameKey(displayName);
+    if (!db || !cleanCode || !targetKey) return { taken: false };
+    try {
+      const snap = await db.collection('liveSessions').doc(cleanCode).collection('participants').get();
+      if (!snap || snap.empty) return { taken: false };
+      const conflict = snap.docs.find(doc => {
+        if (selfUid && doc.id === selfUid) return false;
+        const p = doc.data() || {};
+        return normalizeUsernameKey(p.displayName) === targetKey;
+      });
+      if (conflict) {
+        return { taken: true, existingName: conflict.data()?.displayName || displayName };
+      }
+      return { taken: false };
+    } catch (err) {
+      console.warn('isLiveUsernameTaken check warning:', err);
+      return { taken: false };
+    }
+  }
+
   async function joinLiveSessionAsParticipant(code, displayName, uid, extra = {}) {
     if (!db || !code || !uid || uid.startsWith('local_')) return null;
     const ref = db.collection('liveSessions').doc(code).collection('participants').doc(uid);
@@ -884,6 +910,7 @@
     updateLiveSessionHost,
     loadActiveHostedSessions,
     writeLiveGradeForParticipant,
+    isLiveUsernameTaken,
     joinLiveSessionAsParticipant,
     updateLiveParticipantState,
     reportLiveProctorEvent,

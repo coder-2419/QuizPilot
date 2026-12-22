@@ -1949,17 +1949,21 @@
     return clean;
   }
 
-  function openNicknameRequiredModal(onConfirmed) {
+  function openNicknameRequiredModal(onConfirmed, opts = {}) {
     root._pendingNicknameAction = onConfirmed;
+    const badgeText = opts.badge || 'NICKNAME REQUIRED';
+    const titleText = opts.title || 'Choose a Nickname';
+    const msgText = opts.message || 'Please enter a nickname before entering the quiz. Default name "Player" is not allowed.';
+    const errText = opts.error || '';
     root.openCustomModal(`
       <div style="text-align:center; margin-bottom:16px;">
-        <span class="game-pill pill-warn" style="margin-bottom:8px;">NICKNAME REQUIRED</span>
-        <h2 style="font-size:1.5rem;">Choose a Nickname</h2>
-        <p style="color:var(--text-secondary); font-size:0.9rem; margin-top:6px;">Please enter a nickname before entering the quiz. Default name "Player" is not allowed.</p>
+        <span class="game-pill ${opts.error ? 'pill-live' : 'pill-warn'}" style="margin-bottom:8px;">${E.escapeHtml(badgeText)}</span>
+        <h2 style="font-size:1.5rem;">${E.escapeHtml(titleText)}</h2>
+        <p style="color:var(--text-secondary); font-size:0.9rem; margin-top:6px;">${E.escapeHtml(msgText)}</p>
       </div>
       <label class="field-label" for="nicknameRequiredInput">YOUR NICKNAME <span style="color:var(--wrong);">*</span></label>
       <input id="nicknameRequiredInput" class="arcade-input" maxlength="50" placeholder="e.g. Alex, Priya, Sam" style="margin-bottom:8px;" onkeydown="if(event.key==='Enter') submitRequiredNickname()">
-      <div id="nicknameRequiredError" style="display:none; color:var(--wrong); font-size:0.82rem; font-weight:600; margin-bottom:10px;"></div>
+      <div id="nicknameRequiredError" style="display:${errText ? 'block' : 'none'}; color:var(--wrong); font-size:0.82rem; font-weight:600; margin-bottom:10px;">${E.escapeHtml(errText)}</div>
       <button type="button" class="btn-party btn-party-coral" style="width:100%; margin-top:4px;" onclick="submitRequiredNickname()">Continue to Quiz →</button>
     `);
     setTimeout(() => {
@@ -1998,7 +2002,6 @@
       openNicknameRequiredModal(name => joinQuizByPin(code, name));
       return { ok: false, error: 'nickname_required' };
     }
-    saveChosenNickname(playerName);
 
     // Enter fullscreen synchronously inside the click gesture for remote live players
     enterTestFullscreen();
@@ -2028,6 +2031,24 @@
         return root.showAppPrompt({ title: 'Quiz Not Found', message: `No quiz or squad room matches PIN "${code}". Check the code and make sure the host published it online.` });
       }
 
+      if ((found.liveSession || found.quiz.mode === 'live') && typeof FB.isLiveUsernameTaken === 'function') {
+        const guestUser = await FB.ensureAnonymousGuest(playerName).catch(() => null);
+        const takenCheck = await FB.isLiveUsernameTaken(code, playerName, guestUser?.uid || S.user?.uid || null);
+        if (takenCheck?.taken) {
+          hideCreatingBufferPrompt();
+          exitTestFullscreen();
+          root.showToast(`Username "${playerName}" is already taken.`);
+          openNicknameRequiredModal(name => joinQuizByPin(code, name), {
+            badge: 'USERNAME TAKEN',
+            title: 'Username Taken',
+            message: `Someone in room ${code} is already using "${playerName}". Please choose a different nickname to enter.`,
+            error: `"${playerName}" is already taken — try another name.`
+          });
+          return { ok: false, error: 'username_taken' };
+        }
+      }
+
+      saveChosenNickname(playerName);
       if (Sfx) Sfx.join();
       if (typeof root.forceCloseModal === 'function') root.forceCloseModal();
       hideCreatingBufferPrompt();
@@ -2382,6 +2403,10 @@
       answersByIdx: {},
       skippedByIdx: {},
       liveFeedbackByIdx: {},
+      livePointsByIdx: {},
+      liveStreak: 0,
+      liveBestStreak: 0,
+      liveScoreLocal: 0,
       reviewKeys: null,
       _liveUserNavigated: false,
       localSubmittedIdx: -1,
@@ -2524,18 +2549,75 @@
     triggerLaunchCountdownUi(() => advanceSimulatedLiveDemo('start'));
   }
 
+  function renderFlameSvg(streak) {
+    const n = Number(streak) || 0;
+    const outer = n >= 3 ? '#FF5722' : n >= 1 ? '#F59E0B' : 'currentColor';
+    const inner = n >= 3 ? '#FDE047' : n >= 1 ? '#FEF08A' : 'none';
+    return `<svg class="flame-svg" width="14" height="14" viewBox="0 0 24 24" fill="${outer}" aria-hidden="true"><path d="M12.5 2.2c.4 2.8-1 4.6-2.4 6.2-1.5 1.8-2.9 3.4-2.9 6.1 0 3.1 2.4 5.5 5.6 5.5s5.6-2.4 5.6-5.5c0-2.5-1.3-4.6-2.7-6.1-.4 1.3-1.2 2.1-2.1 2.5.4-3.1-.4-6.4-1.1-8.7z"/>${inner !== 'none' ? `<path d="M12.2 12.2c-.8 1.2-1.6 2-1.6 3.4 0 1.3 1 2.3 2.2 2.3s2.2-1 2.2-2.3c0-1.5-1.1-2.6-2.8-3.4z" fill="${inner}"/>` : ''}</svg>`;
+  }
+
+  function formatStreakMult(streak) {
+    const s = Number(streak) || 0;
+    return s >= 4 ? '3×' : s >= 3 ? '2×' : s >= 2 ? '1.5×' : '';
+  }
+
+  function getRunnerCurrentStreak(R) {
+    if (!R) return 0;
+    if (R.type === 'live') {
+      if (R.isSimulated) return Number(R.myGrade?.streak) || 0;
+      return Number(R.liveStreak ?? R.myGrade?.streak) || 0;
+    }
+    return Number(R.localStreak) || 0;
+  }
+
+  function renderStreakPillHtml(id, streak, showMult = false) {
+    const n = Number(streak) || 0;
+    const stateCls = n >= 3 ? 'is-hot' : n >= 1 ? 'is-warm' : 'is-zero';
+    const mult = showMult ? formatStreakMult(n) : '';
+    return `<span id="${id}" class="runner-streak-pill ${stateCls}" title="Current streak: ${n}" aria-label="Streak ${n}">${renderFlameSvg(n)}<span class="streak-count">${n}</span>${mult ? `<span class="streak-mult">${mult}</span>` : ''}</span>`;
+  }
+
+  function updateRunnerStreakDom(R) {
+    if (!R) return;
+    const isLive = R.type === 'live';
+    const el = document.getElementById(isLive ? 'liveStreakPill' : 'examStreakPill');
+    if (!el) return;
+    const n = getRunnerCurrentStreak(R);
+    el.className = `runner-streak-pill ${n >= 3 ? 'is-hot' : n >= 1 ? 'is-warm' : 'is-zero'}`;
+    el.setAttribute('title', `Current streak: ${n}`);
+    el.setAttribute('aria-label', `Streak ${n}`);
+    const mult = isLive ? formatStreakMult(n) : '';
+    el.innerHTML = `${renderFlameSvg(n)}<span class="streak-count">${n}</span>${mult ? `<span class="streak-mult">${mult}</span>` : ''}`;
+  }
+
+  function renderQuestionPointsPillHtml(id, info, isLive = false) {
+    if (!info) return `<span id="${id}" class="runner-pts-pill" style="display:none;"></span>`;
+    const pts = Number(info.points) || 0;
+    const isCorrect = Boolean(info.isCorrect);
+    const cls = isCorrect ? 'is-correct' : 'is-wrong';
+    const sign = pts > 0 ? '+' : '';
+    const unit = isLive ? 'PTS' : (Math.abs(pts) === 1 ? 'pt' : 'pts');
+    const multTag = (isLive && isCorrect && info.mult && info.mult > 1) ? ` <span class="pts-mult">${info.mult}×</span>` : '';
+    const icon = isCorrect ? '✓' : '✕';
+    return `<span id="${id}" class="runner-pts-pill ${cls} is-pop">${icon} ${sign}${pts} ${unit}${multTag}</span>`;
+  }
+
   function updateLiveHudStatsDom(R) {
     if (!R || R.type !== 'live' || !R.session) return;
     const st = R.session;
-    const streak = R.myGrade?.streak || 0;
-    const comboMult = streak >= 4 ? '3X' : streak >= 3 ? '2X' : streak >= 2 ? '1.5X' : '1X';
+    const streak = getRunnerCurrentStreak(R);
+    const displayScore = R.isSimulated
+      ? (R.myGrade?.score || 0)
+      : Math.max(Number(R.myGrade?.score) || 0, Number(R.liveScoreLocal) || 0);
     const liveRank = R.myGrade?.rank || ((st.leaderboard || []).findIndex(x => x.uid === R.uid) + 1) || 1;
     const nameEl = document.getElementById('liveHudPlayerName');
     const scoreEl = document.getElementById('liveHudPlayerScore');
     if (nameEl) nameEl.textContent = `#${liveRank} ${R.playerName}`;
     if (scoreEl) {
-      scoreEl.innerHTML = `<span>${R.myGrade?.score || 0} PTS</span>${streak >= 2 ? `<span class="game-pill pill-warn" style="padding:1px 6px; font-size:0.64rem;">${comboMult} 🔥</span>` : ''}`;
+      const mult = formatStreakMult(streak);
+      scoreEl.innerHTML = `<span>${displayScore} PTS</span>${mult ? `<span class="game-pill pill-warn" style="padding:1px 6px; font-size:0.64rem;">${mult} 🔥</span>` : ''}`;
     }
+    updateRunnerStreakDom(R);
   }
 
   function updateLiveRunnerTimerDom() {
@@ -2906,11 +2988,24 @@
       if (instantKey) {
         const gLocal = E.gradeQuestion({ ...q, answerKey: instantKey }, answerObj);
         if (!R.liveFeedbackByIdx) R.liveFeedbackByIdx = {};
-        R.liveFeedbackByIdx[qIdx] = { answerKey: instantKey, isCorrect: Boolean(gLocal.isCorrect) };
-        if (Sfx) {
-          if (gLocal.isCorrect) Sfx.correct(1);
-          else Sfx.wrong();
+        if (!R.livePointsByIdx) R.livePointsByIdx = {};
+        const isCorrect = Boolean(gLocal.isCorrect);
+        let awardedPts = 0;
+        let mult = 1;
+        if (isCorrect) {
+          R.liveStreak = (Number(R.liveStreak) || 0) + 1;
+          R.liveBestStreak = Math.max(Number(R.liveBestStreak) || 0, R.liveStreak);
+          mult = R.liveStreak >= 4 ? 3 : R.liveStreak >= 3 ? 2 : R.liveStreak >= 2 ? 1.5 : 1;
+          awardedPts = Math.round((1000 + Math.max(0, 500 - Math.round(elapsedMs / 25))) * mult);
+          R.liveScoreLocal = (Number(R.liveScoreLocal) || 0) + awardedPts;
+          if (Sfx) Sfx.correct(R.liveStreak);
+          spawnFloatingXpPopup(`+${awardedPts} PTS`);
+        } else {
+          R.liveStreak = 0;
+          if (Sfx) Sfx.wrong();
         }
+        R.liveFeedbackByIdx[qIdx] = { answerKey: instantKey, isCorrect };
+        R.livePointsByIdx[qIdx] = { points: awardedPts, isCorrect, mult };
       } else if (Sfx) {
         Sfx.click();
       }
@@ -2921,6 +3016,7 @@
     if (R.isSimulated) {
       const fullQ = (R.quiz._localKeys || [])[qIdx] || q;
       const g = E.gradeQuestion(fullQ, answerObj);
+      if (!R.livePointsByIdx) R.livePointsByIdx = {};
       if (g.isCorrect || g.awardedMarks > 0) {
         R.myGrade.streak = (R.myGrade.streak || 0) + 1;
         R.myGrade.bestStreak = Math.max(R.myGrade.bestStreak || 0, R.myGrade.streak);
@@ -2930,14 +3026,16 @@
         R.myGrade.score = (R.myGrade.score || 0) + pts;
         R.myGrade.lastQuestionCorrect = true;
         R.myGrade.lastPointsDelta = pts;
+        R.livePointsByIdx[qIdx] = { points: pts, isCorrect: true, mult };
         if (Sfx) Sfx.correct(R.myGrade.streak);
-        spawnFloatingXpPopup(`+${Math.max(25, Math.round(pts / 16))} XP`);
+        spawnFloatingXpPopup(`+${pts} PTS`);
         if (R.myGrade.streak >= 3 && typeof AI.triggerVictoryBurst === 'function') AI.triggerVictoryBurst();
         else if (R.myGrade.streak >= 2) AI.launchConfetti(1400);
       } else {
         R.myGrade.streak = 0;
         R.myGrade.lastQuestionCorrect = false;
         R.myGrade.lastPointsDelta = 0;
+        R.livePointsByIdx[qIdx] = { points: 0, isCorrect: false, mult: 1 };
         if (Sfx) Sfx.wrong();
       }
       R.bots.forEach(b => {
@@ -3602,8 +3700,15 @@
     const opts = q?.type === 'true_false'
       ? [{ id: true, textMd: 'True' }, { id: false, textMd: 'False' }]
       : (q?.options || []);
-    const streak = R.myGrade.streak || 0;
-    const comboMult = streak >= 4 ? '3X' : streak >= 3 ? '2X' : streak >= 2 ? '1.5X' : '1X';
+    const streak = getRunnerCurrentStreak(R);
+    const displayScore = R.isSimulated
+      ? (R.myGrade?.score || 0)
+      : Math.max(Number(R.myGrade?.score) || 0, Number(R.liveScoreLocal) || 0);
+    const livePtsInfo = R.livePointsByIdx?.[displayIdx]
+      || (isRevealed && displayIdx === st.currentQuestionIndex && typeof R.myGrade?.lastPointsDelta === 'number'
+        ? { points: R.myGrade.lastPointsDelta, isCorrect: Boolean(R.myGrade.lastQuestionCorrect), mult: 1 }
+        : null);
+    const comboMult = formatStreakMult(streak);
     const liveRank = R.myGrade.rank || ((st.leaderboard || []).findIndex(x => x.uid === R.uid) + 1) || 1;
     const myAv = S.profile?.avatarConfig || (Av ? Av.loadLocalAvatarConfig() : null);
 
@@ -3624,8 +3729,8 @@
             <div class="aaa-live-player-meta">
               <strong id="liveHudPlayerName" class="runner-player-name">#${liveRank} ${E.escapeHtml(R.playerName)}</strong>
               <div id="liveHudPlayerScore" class="runner-player-score">
-                <span>${R.myGrade.score || 0} PTS</span>
-                ${streak >= 2 ? `<span class="game-pill pill-warn" style="padding:1px 6px; font-size:0.64rem;">${comboMult} 🔥</span>` : ''}
+                <span>${displayScore} PTS</span>
+                ${comboMult ? `<span class="game-pill pill-warn" style="padding:1px 6px; font-size:0.64rem;">${comboMult} 🔥</span>` : ''}
               </div>
             </div>
           </div>
@@ -3635,6 +3740,7 @@
           </div>
         </div>
         <div class="runner-hud-row-meta">
+          ${renderStreakPillHtml('liveStreakPill', streak, true)}
           <span class="game-pill pill-neutral runner-q-pill">Q ${qNumPad} / ${qTotPad}</span>
           <strong id="liveTimerText" class="runner-timer-text">${(() => {
             const totalMin = Number(st.durationMinutes ?? R.quiz?.durationMinutes ?? 15);
@@ -3671,7 +3777,10 @@
               </div>` : ''}
 
             <div class="game-card runner-q-card">
-              <span class="aaa-kicker runner-q-kicker">QUESTION ${qNumPad} OF ${qTotPad}</span>
+              <div class="runner-q-header">
+                <span class="aaa-kicker runner-q-kicker" style="margin-bottom:0;">QUESTION ${qNumPad} OF ${qTotPad}</span>
+                ${renderQuestionPointsPillHtml('liveQuestionPtsPill', livePtsInfo, true)}
+              </div>
               <div class="runner-q-stem">${E.renderMathHtml(q?.stemMd || 'Waiting for next round...')}</div>
               ${E.sanitizeImageDataUrl(q?.cropDataUrl) ? `<img src="${E.sanitizeImageDataUrl(q.cropDataUrl)}" class="crop-thumb" style="margin-top:12px;" alt="Question visual">` : ''}
             </div>
@@ -3816,6 +3925,9 @@
       remainingSec: Number(quiz.durationMinutes) === 0 ? 0 : (Number(quiz.durationMinutes) || 15) * 60,
       practiceChecked: {},
       instantChecked: {},
+      localStreak: 0,
+      localBestStreak: 0,
+      questionPointsById: {},
       reviewKeys: null,
       gradedResult: null,
       calcOpen: false
@@ -3928,6 +4040,9 @@
         flagged: R.flagged || {},
         instantChecked: R.instantChecked || {},
         practiceChecked: R.practiceChecked || {},
+        localStreak: R.localStreak || 0,
+        localBestStreak: R.localBestStreak || 0,
+        questionPointsById: R.questionPointsById || {},
         tabSwitchCount: R.tabSwitchCount || 0,
         suspiciousLog: R.suspiciousLog || [],
         startedAtMs: R.startedAtMs || null,
@@ -4007,10 +4122,24 @@
           R.practiceChecked[qId] = true;
         }
         const g = E.gradeQuestion({ ...curQ, answerKey: instantKey }, ansObj);
-        if (Sfx) {
-          if (g.isCorrect) Sfx.correct(1);
-          else Sfx.wrong();
+        if (!R.questionPointsById) R.questionPointsById = {};
+        const awarded = Number(g.awardedMarks) || 0;
+        const ptsInfo = { points: awarded, isCorrect: Boolean(g.isCorrect) };
+        R.questionPointsById[qId] = ptsInfo;
+        if (g.isCorrect) {
+          R.localStreak = (Number(R.localStreak) || 0) + 1;
+          R.localBestStreak = Math.max(Number(R.localBestStreak) || 0, R.localStreak);
+          if (Sfx) Sfx.correct(R.localStreak);
+          spawnFloatingXpPopup(`+${awarded} ${Math.abs(awarded) === 1 ? 'pt' : 'pts'}`);
+        } else {
+          R.localStreak = 0;
+          if (Sfx) Sfx.wrong();
         }
+        const ptsEl = document.getElementById('examQuestionPtsPill');
+        if (ptsEl) {
+          ptsEl.outerHTML = renderQuestionPointsPillHtml('examQuestionPtsPill', ptsInfo, false);
+        }
+        updateRunnerStreakDom(R);
         applyInstantTileGlowClasses(grid, curQ, ansObj, instantKey);
         if (R.mode === 'practice') {
           const expWrap = document.getElementById('examExplanationWrap');
@@ -4113,8 +4242,19 @@
     if (!R.practiceChecked) R.practiceChecked = {};
     R.practiceChecked[qId] = true;
     const g = E.gradeQuestion({ ...q, answerKey: key }, R.answers[qId]);
+    if (!R.questionPointsById) R.questionPointsById = {};
+    if (!R.questionPointsById[qId]) {
+      const awarded = Number(g.awardedMarks) || 0;
+      R.questionPointsById[qId] = { points: awarded, isCorrect: Boolean(g.isCorrect) };
+      if (g.isCorrect) {
+        R.localStreak = (Number(R.localStreak) || 0) + 1;
+        R.localBestStreak = Math.max(Number(R.localBestStreak) || 0, R.localStreak);
+      } else {
+        R.localStreak = 0;
+      }
+    }
     if (Sfx) {
-      if (g.isCorrect) Sfx.correct(1);
+      if (g.isCorrect) Sfx.correct(R.localStreak || 1);
       else Sfx.wrong();
     }
     renderExamRunnerOverlay();
@@ -4413,8 +4553,11 @@
       if (progFill) progFill.style.width = `${Math.round(((clamped + 1) / Math.max(1, R.questions.length)) * 100)}%`;
 
       qCard.innerHTML = `
-        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px;">
-          <span class="game-pill pill-neutral">${q.marks || 1} Marks${q.negativeMarks ? ` · -${q.negativeMarks}` : ''}</span>
+        <div class="runner-q-header">
+          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; min-width:0;">
+            <span class="game-pill pill-neutral">${q.marks || 1} Marks${q.negativeMarks ? ` · -${q.negativeMarks}` : ''}</span>
+            ${renderQuestionPointsPillHtml('examQuestionPtsPill', R.questionPointsById?.[q.id] || null, false)}
+          </div>
           <button class="btn-arcade btn-arcade-surface btn-sm-arcade runner-hud-btn" onclick="toggleFlagQuestion('${E.escapeAttr(q.id)}')">${R.flagged[q.id] ? '🚩 Flagged' : '🏳 Review'}</button>
         </div>
         <div class="runner-q-stem">${E.renderMathHtml(q.stemMd)}</div>
@@ -4573,6 +4716,7 @@
           </div>
         </div>
         <div class="runner-hud-row-meta">
+          ${renderStreakPillHtml('examStreakPill', getRunnerCurrentStreak(R), false)}
           <span id="examQCounterPill" class="game-pill pill-exam runner-q-pill">Q${R.currentIndex + 1} / ${R.questions.length}</span>
           <span id="examTimerPill" class="game-pill ${(R.unlimitedTime || Number(R.quiz?.durationMinutes) === 0) ? 'pill-practice' : (R.remainingSec<60?'pill-live':'pill-neutral')} runner-timer-pill">${(R.unlimitedTime || Number(R.quiz?.durationMinutes) === 0) ? '∞ Unlimited' : `⏱ ${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`}</span>
           <div class="runner-hud-meta-btns">
@@ -4605,8 +4749,11 @@
               </div>` : ''}
 
             <div id="examActiveQuestionCard" class="game-card runner-q-card">
-              <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px;">
-                <span class="game-pill pill-neutral">${q.marks || 1} Marks${q.negativeMarks ? ` · -${q.negativeMarks}` : ''}</span>
+              <div class="runner-q-header">
+                <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; min-width:0;">
+                  <span class="game-pill pill-neutral">${q.marks || 1} Marks${q.negativeMarks ? ` · -${q.negativeMarks}` : ''}</span>
+                  ${renderQuestionPointsPillHtml('examQuestionPtsPill', R.questionPointsById?.[q.id] || null, false)}
+                </div>
                 <button class="btn-arcade btn-arcade-surface btn-sm-arcade runner-hud-btn" onclick="toggleFlagQuestion('${E.escapeAttr(q.id)}')">${R.flagged[q.id] ? '🚩 Flagged' : '🏳 Review'}</button>
               </div>
               <div class="runner-q-stem">${E.renderMathHtml(q.stemMd)}</div>
@@ -5071,6 +5218,9 @@
     showPrivacyShield,
     recordIntegrityViolation,
     updateLiveHudStatsDom,
+    updateRunnerStreakDom,
+    renderStreakPillHtml,
+    renderQuestionPointsPillHtml,
     onArenaKeyDown,
     onRunnerKeyUp,
     onRunnerWindowBlur,
