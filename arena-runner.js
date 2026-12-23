@@ -199,8 +199,16 @@
       ? allBanks.filter(b => b.id === bankId)
       : allBanks;
     for (const b of targetBanks) {
-      if (!S.workspace.questionsByBank[b.id]) {
-        S.workspace.questionsByBank[b.id] = await FB.loadBankQuestions(b.id, S.user?.uid);
+      const cached = S.workspace.questionsByBank[b.id];
+      const expected = Number(b.questionCount) || 0;
+      if (!Array.isArray(cached) || (cached.length === 0 && expected > 0)) {
+        try {
+          const loaded = await FB.loadBankQuestions(b.id, S.user?.uid);
+          S.workspace.questionsByBank[b.id] = (Array.isArray(loaded) ? loaded : []).map(q => ({ ...q, bankId: q.bankId || b.id }));
+        } catch (err) {
+          console.warn('loadAllBankMcqCandidates error for bank:', b.id, err);
+          if (!Array.isArray(cached)) S.workspace.questionsByBank[b.id] = [];
+        }
       }
     }
     const candidates = [];
@@ -659,10 +667,19 @@
       return;
     }
 
-    // Ensure bank questions loaded
+    // Ensure bank questions loaded — always retry if cached empty while header reports questionCount > 0
     for (const b of banks) {
-      if (!S.workspace.questionsByBank[b.id]) {
-        S.workspace.questionsByBank[b.id] = await FB.loadBankQuestions(b.id, S.user?.uid);
+      const cached = S.workspace.questionsByBank[b.id];
+      const expected = Number(b.questionCount) || 0;
+      if (!Array.isArray(cached) || (cached.length === 0 && expected > 0)) {
+        try {
+          const loaded = await FB.loadBankQuestions(b.id, S.user?.uid);
+          S.workspace.questionsByBank[b.id] = (Array.isArray(loaded) ? loaded : []).map(q => ({ ...q, bankId: q.bankId || b.id }));
+        } catch (err) {
+          console.warn('openQuizBuilderModal loadBankQuestions error:', b.id, err);
+          if (!Array.isArray(cached)) S.workspace.questionsByBank[b.id] = [];
+          root.showToast(`Could not load questions for "${b.title}" (${err?.message || 'network error'}).`);
+        }
       }
     }
 
@@ -670,9 +687,12 @@
     const firstBankId = banks[0]?.id || 'all';
     const diffCounts = { easy: 0, medium: 0, hard: 0 };
     const bankCounts = {};
+    const bankExpectedCounts = {};
     banks.forEach(b => {
-      const qs = S.workspace.questionsByBank[b.id] || [];
+      const qs = (S.workspace.questionsByBank[b.id] || []).map(q => ({ ...q, bankId: q.bankId || b.id }));
+      S.workspace.questionsByBank[b.id] = qs;
       bankCounts[b.id] = qs.length;
+      bankExpectedCounts[b.id] = Number(b.questionCount) || 0;
       qs.forEach(q => {
         const d = ['easy', 'medium', 'hard'].includes(q.difficulty)
           ? q.difficulty
@@ -680,10 +700,12 @@
         if (b.id === firstBankId) {
           diffCounts[d] = (diffCounts[d] || 0) + 1;
         }
-        allQuestions.push({ ...q, _normDiff: d, _bankTitle: b.title });
+        allQuestions.push({ ...q, bankId: q.bankId || b.id, _normDiff: d, _bankTitle: b.title });
       });
     });
+    S._builderBankMeta = { bankCounts, bankExpectedCounts };
     const firstBankQuestions = allQuestions.filter(q => q.bankId === firstBankId);
+    const firstExpected = bankExpectedCounts[firstBankId] || 0;
     const initEasy = 0;
     const initMed = 0;
     const initHard = 0;
@@ -750,7 +772,12 @@
         <div style="margin-bottom:12px;">
           <label class="field-label" for="qbBankSelect">1. Select Question Bank First</label>
           <select id="qbBankSelect" class="arcade-select" onchange="onBuilderBankChange()">
-            ${banks.map((b, i) => `<option value="${E.escapeAttr(b.id)}" ${i === 0 ? 'selected' : ''}>${E.escapeHtml(b.title)} (${bankCounts[b.id] || 0} Qs)</option>`).join('')}
+            ${banks.map((b, i) => {
+              const loaded = bankCounts[b.id] || 0;
+              const exp = bankExpectedCounts[b.id] || 0;
+              const countLabel = (loaded === 0 && exp > 0) ? `0 / ${exp} Qs — reload needed` : `${loaded} Qs`;
+              return `<option value="${E.escapeAttr(b.id)}" ${i === 0 ? 'selected' : ''}>${E.escapeHtml(b.title)} (${countLabel})</option>`;
+            }).join('')}
             <option value="all">All Question Banks (${allQuestions.length} Qs)</option>
           </select>
         </div>
@@ -786,7 +813,16 @@
             <span id="qbSelectedCount" class="game-pill pill-exam">0 selected</span>
           </div>
         </div>
-        <div style="display:flex; flex-direction:column; gap:6px; max-height:200px; overflow-y:auto; padding:8px; border-radius:12px; background:var(--bg-inset); border:1px solid var(--border-color); margin-bottom:14px;">
+        <div id="qbQuestionsListWrap" style="display:flex; flex-direction:column; gap:6px; max-height:200px; overflow-y:auto; padding:8px; border-radius:12px; background:var(--bg-inset); border:1px solid var(--border-color); margin-bottom:14px;">
+          <div id="qbEmptyBankNotice" style="display:${firstBankQuestions.length === 0 ? 'flex' : 'none'}; flex-direction:column; gap:8px; align-items:flex-start; padding:10px 12px; border-radius:10px; background:var(--surface-subtle); border:1px solid ${firstExpected > 0 ? 'var(--marigold)' : 'var(--border-soft)'}; font-size:0.84rem; color:var(--text-secondary);">
+            ${firstExpected > 0
+              ? `<span><strong>⚠ ${firstExpected} Qs listed in bank header, but 0 question records loaded.</strong> A previous save may have been interrupted before writing the questions.</span>
+                 <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                   <button type="button" class="btn-party btn-party-gold btn-tier-sm" onclick="reloadQuizBuilderBank()">↻ Reload Bank</button>
+                   <button type="button" class="btn-tier-3" onclick="forceCloseModal(); navigateTo('banks','browse');">Open Question Banks</button>
+                 </div>`
+              : `<span>No questions found in this bank yet. Import or add questions first.</span>`}
+          </div>
           ${allQuestions.map(q => {
             const isInFirst = q.bankId === firstBankId;
             return `
@@ -873,7 +909,43 @@
         ? 'Showing questions from all question banks.'
         : 'Showing questions from the selected bank. Previously ticked questions from other banks stay selected.';
     }
+
+    const emptyNotice = document.getElementById('qbEmptyBankNotice');
+    if (emptyNotice) {
+      const exp = bankId === 'all'
+        ? Object.values(S._builderBankMeta?.bankExpectedCounts || {}).reduce((sum, n) => sum + (Number(n) || 0), 0)
+        : (S._builderBankMeta?.bankExpectedCounts?.[bankId] || 0);
+      if (visibleCount === 0) {
+        emptyNotice.style.display = 'flex';
+        emptyNotice.style.borderColor = exp > 0 ? 'var(--marigold)' : 'var(--border-soft)';
+        emptyNotice.innerHTML = exp > 0
+          ? `<span><strong>⚠ ${exp} Qs listed in bank header, but 0 question records loaded.</strong> A previous save may have been interrupted before writing the questions.</span>
+             <div style="display:flex; gap:8px; flex-wrap:wrap;">
+               <button type="button" class="btn-party btn-party-gold btn-tier-sm" onclick="reloadQuizBuilderBank()">↻ Reload Bank</button>
+               <button type="button" class="btn-tier-3" onclick="forceCloseModal(); navigateTo('banks','browse');">Open Question Banks</button>
+             </div>`
+          : `<span>No questions found in this bank yet. Import or add questions first.</span>`;
+      } else {
+        emptyNotice.style.display = 'none';
+      }
+    }
     updateQbSelectedCount();
+  }
+
+  async function reloadQuizBuilderBank() {
+    const bankId = document.getElementById('qbBankSelect')?.value;
+    if (!bankId || bankId === 'all') return openQuizBuilderModal();
+    try {
+      root.showToast('Reloading questions from cloud...');
+      const loaded = await FB.loadBankQuestions(bankId, S.user?.uid);
+      S.workspace.questionsByBank[bankId] = (Array.isArray(loaded) ? loaded : []).map(q => ({ ...q, bankId: q.bankId || bankId }));
+      const count = S.workspace.questionsByBank[bankId].length;
+      root.showToast(count > 0 ? `Loaded ${count} question(s)!` : 'Still 0 questions stored in this bank — re-import this file in Question Banks.');
+      await openQuizBuilderModal();
+    } catch (err) {
+      console.warn('reloadQuizBuilderBank error:', err);
+      root.showToast(`Reload failed: ${err?.message || 'check connection'}`);
+    }
   }
 
   function selectAllBuilderQuestions(checked) {
@@ -5630,6 +5702,7 @@
     selectAllFromBanksToManual,
     toggleUnlimitedDurationInput,
     onBuilderBankChange,
+    reloadQuizBuilderBank,
     selectAllBuilderQuestions,
     commitManualQuizPage,
     sendLobbyEmote,

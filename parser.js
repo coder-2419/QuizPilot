@@ -608,19 +608,43 @@
   // 5. Lightweight XML Parser & Word OMML (<m:oMath>) -> LaTeX Converter
   // ========================================================================
   function decodeXmlEntities(raw) {
-    return String(raw || '').replace(/&(lt|gt|amp|quot|apos|#\d+|#x[0-9a-fA-F]+);/g, (_m, ent) => {
-      switch (ent) {
+    return String(raw || '').replace(/&(lt|gt|amp|quot|apos|nbsp|ndash|mdash|lsquo|rsquo|ldquo|rdquo|deg|times|divide|minus|plusmn|rarr|le|ge|ne|#\d+|#x[0-9a-fA-F]+);/gi, (_m, ent) => {
+      switch (ent.toLowerCase()) {
         case 'lt': return '<';
         case 'gt': return '>';
         case 'amp': return '&';
         case 'quot': return '"';
         case 'apos': return "'";
+        case 'nbsp': return ' ';
+        case 'ndash': return '–';
+        case 'mdash': return '—';
+        case 'lsquo': return '‘';
+        case 'rsquo': return '’';
+        case 'ldquo': return '“';
+        case 'rdquo': return '”';
+        case 'deg': return '°';
+        case 'times': return '×';
+        case 'divide': return '÷';
+        case 'minus': return '−';
+        case 'plusmn': return '±';
+        case 'rarr': return '→';
+        case 'le': return '≤';
+        case 'ge': return '≥';
+        case 'ne': return '≠';
         default: {
-          const cp = ent.startsWith('#x') ? parseInt(ent.slice(2), 16) : parseInt(ent.slice(1), 10);
-          return Number.isFinite(cp) ? String.fromCodePoint(cp) : '';
+          const cp = ent.toLowerCase().startsWith('#x') ? parseInt(ent.slice(2), 16) : parseInt(ent.slice(1), 10);
+          return Number.isFinite(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : '';
         }
       }
     });
+  }
+
+  const decodeHtmlEntities = decodeXmlEntities;
+
+  function normalizeExtractedText(raw) {
+    return decodeHtmlEntities(String(raw || ''))
+      .replace(/[\u200B-\u200D\u2060\uFEFF]/g, '')
+      .replace(/\u00A0/g, ' ');
   }
 
   function parseXmlFragment(xml) {
@@ -815,6 +839,16 @@
     return roman[clean] ?? null;
   }
 
+  function splitTrailingInlineAnswer(line) {
+    const src = String(line || '');
+    const m = src.match(/^(.+?)\s+(?:Correct\s+Answer|Answer|Ans\.?)\s*[:\-]\s*(.+)$/i);
+    if (!m) return null;
+    const before = m[1].trim();
+    const ans = m[2].trim();
+    if (!before || !ans) return null;
+    return { before, answer: ans };
+  }
+
   function splitInlineOptionsWithMeta(line, expectedStartIndex = 0) {
     const markerRegex = /(?:^|\s+)(?:\(([A-Ha-h]|[1-8])\)\s*|([A-Ha-h])\)\s*|([A-Ha-h])\.(?:\s+|$)|([1-8])\)\s*)/g;
     const hits = [];
@@ -826,6 +860,16 @@
       const kind = /^[a-z]/i.test(label) ? 'alpha' : 'num';
       const offset = m[0].search(/\S/);
       hits.push({ label, kind, index: idx, markerStart: m.index + Math.max(0, offset), contentStart: m.index + m[0].length });
+    }
+    // Support start-of-line no-space option markers (e.g. "A.Only living", "B)Water") when matching expected sequence
+    if (!hits.length) {
+      const tight = String(line || '').match(/^([A-Ha-h])([.)])(?=[A-Za-z0-9"'(\[])(.+)$/);
+      if (tight && !/^[A-Za-z]\.[A-Za-z]\./.test(line)) {
+        const idx = labelToOptionIndex(tight[1]);
+        if (idx !== null && idx === expectedStartIndex) {
+          hits.push({ label: tight[1], kind: 'alpha', index: idx, markerStart: 0, contentStart: 2 });
+        }
+      }
     }
     if (!hits.length) return null;
     const startsAtBeginning = hits[0].markerStart === 0;
@@ -974,9 +1018,9 @@
     }
 
     if (options.length > 0) {
-      // Handle answers like "B) Paris", "(b) Paris", "Option B", or "b. Paris"
-      const leadOptM = clean.match(/^(?:option\s*)?\(?([A-Ha-h1-8])\)?[.):\-]?\s+(?=\S)/i);
-      const normalizedClean = leadOptM && optionLabelToId.has(leadOptM[1].toLowerCase())
+      // Handle answers like "B) Paris", "(b) Paris", "Option B", "b. Paris", or "B."
+      const leadOptM = clean.match(/^(?:option\s*)?\(?([A-Ha-h1-8])\)?[.):\-]?(?:\s+(?=\S)|$)/i);
+      const normalizedClean = leadOptM && optionLabelToId.has(leadOptM[1].toLowerCase()) && !/[,&/]|\band\b/i.test(clean)
         ? leadOptM[1].toLowerCase()
         : clean;
       const parts = normalizedClean.split(/[,&/]|\band\b/i).map(p => p.trim().replace(/^[(\[]+|[)\].]+$/g, '').toLowerCase()).filter(Boolean);
@@ -1003,6 +1047,20 @@
         return unique.length === 1
           ? { typeHint: 'single_mcq', answerKey: { type: 'single_mcq', correctOptionId: unique[0] }, shortAnswerRules: null, invalidReason: false }
           : { typeHint: 'multi_mcq', answerKey: { type: 'multi_mcq', correctOptionIds: unique, partialCreditMode: 'none' }, shortAnswerRules: null, invalidReason: false };
+      }
+      // Fallback: exact normalized match against option text (e.g. "Answer: Kaiga")
+      const normText = s => normalizeExtractedText(s).trim().toLowerCase().replace(/[.;:,]+$/g, '').replace(/\s+/g, ' ');
+      const targetTxt = normText(clean);
+      if (targetTxt) {
+        const textMatches = options.filter(o => normText(o.textMd) === targetTxt);
+        if (textMatches.length === 1) {
+          return {
+            typeHint: 'single_mcq',
+            answerKey: { type: 'single_mcq', correctOptionId: textMatches[0].id },
+            shortAnswerRules: null,
+            invalidReason: false
+          };
+        }
       }
       return { typeHint: 'single_mcq', answerKey: null, shortAnswerRules: null, invalidReason: true };
     }
@@ -1063,7 +1121,7 @@
 
     const allLines = [];
     for (const p of pages) {
-      const lines = String(p.text || '').replace(/\r\n?/g, '\n').split('\n');
+      const lines = normalizeExtractedText(p.text || '').replace(/\r\n?/g, '\n').split('\n');
       for (const line of lines) {
         allLines.push({
           text: line,
@@ -1208,23 +1266,36 @@
       }
       if (inExplanation) { current.explanationLines.push(trimmed); continue; }
 
-      const inlineOptRes = splitInlineOptionsWithMeta(trimmed, current.options.length);
+      let workingLine = trimmed;
+      let trailingAns = null;
+      const tailAns = splitTrailingInlineAnswer(workingLine);
+      if (tailAns) {
+        workingLine = tailAns.before;
+        trailingAns = tailAns.answer;
+      }
+
+      const inlineOptRes = splitInlineOptionsWithMeta(workingLine, current.options.length);
       if (inlineOptRes && inlineOptRes.options.length) {
         if (inlineOptRes.firstMarkerStart > 0 && current.options.length === 0) {
-          const tail = trimmed.slice(0, inlineOptRes.firstMarkerStart).trim();
+          const tail = workingLine.slice(0, inlineOptRes.firstMarkerStart).trim();
           if (tail) current.stemLines.push(tail);
         }
         current.options.push(...inlineOptRes.options);
+        if (trailingAns && !current.inlineAnswerRaw) current.inlineAnswerRaw = trailingAns;
         continue;
       }
 
       if (current.options.length > 0) {
-        current.options[current.options.length - 1].text += `\n${trimmed}`;
+        const prevOpt = current.options[current.options.length - 1];
+        const keepNewline = /^\s*(?:[•▪●\-*]|\$\$|\|)/.test(workingLine);
+        prevOpt.text += `${keepNewline ? '\n' : ' '}${workingLine}`;
+        if (trailingAns && !current.inlineAnswerRaw) current.inlineAnswerRaw = trailingAns;
       } else {
-        const mi = extractInlineMarks(trimmed);
+        const mi = extractInlineMarks(workingLine);
         if (mi.marks !== null && current.marks === null) current.marks = mi.marks;
         if (mi.negativeMarks !== null && current.negativeMarks === null) current.negativeMarks = mi.negativeMarks;
         if (mi.cleaned) current.stemLines.push(mi.cleaned);
+        if (trailingAns && !current.inlineAnswerRaw) current.inlineAnswerRaw = trailingAns;
       }
     }
     flushBlock();
@@ -1253,6 +1324,10 @@
 
     const drafts = [];
     let missingAnswerKeyCount = 0;
+    let invalidAnswerKeyCount = 0;
+    const seenQNums = new Map();
+    const duplicateQNumCounts = new Map();
+    const seenHashes = new Set();
     const alphabet = 'abcdefghijklmnopqrstuvwxyz';
 
     blocks.forEach((b, idx) => {
@@ -1295,7 +1370,18 @@
       const explanationMd = expParts.length ? expParts.join('\n').trim() : null;
 
       const warnings = new Set(b.warnings);
+      if (seenQNums.has(b.questionNumber)) {
+        warnings.add('duplicate_question_number');
+        const firstDraft = drafts[seenQNums.get(b.questionNumber)];
+        if (firstDraft && !firstDraft.warnings.includes('duplicate_question_number')) {
+          firstDraft.warnings.push('duplicate_question_number');
+        }
+        duplicateQNumCounts.set(b.questionNumber, (duplicateQNumCounts.get(b.questionNumber) || 1) + 1);
+      } else {
+        seenQNums.set(b.questionNumber, drafts.length);
+      }
       if (!parsed.answerKey) { warnings.add('missing_answer_key'); missingAnswerKeyCount++; }
+      if (parsed.invalidReason) { warnings.add('invalid_answer_key'); invalidAnswerKeyCount++; }
       if (hasUnbalancedMathDelimiters(rawStem) || options.some(o => hasUnbalancedMathDelimiters(o.textMd))) {
         warnings.add('unparsed_math');
       }
@@ -1307,6 +1393,7 @@
       }
       if (!parsed.answerKey) confidence -= 0.12;
       if (parsed.invalidReason) confidence -= 0.25;
+      if (warnings.has('duplicate_question_number')) confidence -= 0.05;
       if (warnings.has('multi_column_uncertain')) confidence -= 0.15;
       if (warnings.has('unparsed_math')) confidence -= 0.18;
       if (options.length === 1) confidence -= 0.25;
@@ -1323,9 +1410,13 @@
         // Trim leading lecture-note prose/bullets when a genuine question line precedes options
         const stemLines = cleanStem.split('\n').map(s => s.trim()).filter(Boolean);
         if (stemLines.length > 4) {
-          const qCueIdx = stemLines.findLastIndex(l =>
-            /\?\s*$|____+|\b(?:which of the following|choose the|select the|identify the|among the following|is defined as|stands for|refers to)\b/i.test(l)
-          );
+          let qCueIdx = -1;
+          for (let li = stemLines.length - 1; li >= 0; li--) {
+            if (/\?\s*$|____+|\b(?:which of the following|choose the|select the|identify the|among the following|is defined as|stands for|refers to)\b/i.test(stemLines[li])) {
+              qCueIdx = li;
+              break;
+            }
+          }
           if (qCueIdx >= 0 && qCueIdx < stemLines.length) {
             const startIdx = Math.max(0, qCueIdx - 1);
             const trimmedCandidate = stemLines.slice(startIdx).join('\n').trim();
@@ -1344,6 +1435,7 @@
       }
       const draft = {
         tempId: `${input.sourceFileId || 'doc'}_q${b.questionNumber}_${idx + 1}`,
+        questionNumber: b.questionNumber,
         sourceFileId: input.sourceFileId || 'doc',
         sourceFilename: input.sourceFilename || 'Document',
         sourcePage: b.sourcePage,
@@ -1366,14 +1458,29 @@
         status: 'pending'
       };
       draft.contentHash = computeContentHashSync(draft);
+      if (seenHashes.has(draft.contentHash)) {
+        if (!draft.warnings.includes('duplicate_content')) draft.warnings.push('duplicate_content');
+      } else {
+        seenHashes.add(draft.contentHash);
+      }
       drafts.push(draft);
     });
+
+    const duplicateQuestionNumbers = Array.from(duplicateQNumCounts.entries())
+      .map(([questionNumber, count]) => ({ questionNumber, count }));
+    if (duplicateQuestionNumbers.length) docWarnings.add('duplicate_question_number');
 
     return {
       drafts,
       answerKeyEntries,
       warnings: Array.from(docWarnings),
-      stats: { totalExtracted: drafts.length, missingAnswerKeyCount, multiColumnPages }
+      stats: {
+        totalExtracted: drafts.length,
+        missingAnswerKeyCount,
+        invalidAnswerKeyCount,
+        duplicateQuestionNumbers,
+        multiColumnPages
+      }
     };
   }
 
@@ -1427,14 +1534,14 @@
     const marksIdx = idx(['marks', 'points']);
 
     return rows.slice(1).map((r, rIdx) => {
-      const stem = r[stemIdx] || '';
+      const stem = normalizeExtractedText(r[stemIdx] || '').trim();
       if (!stem) return null;
-      const optTexts = optIdx.map(i => (i >= 0 ? r[i] || '' : '')).filter(Boolean);
+      const optTexts = optIdx.map(i => (i >= 0 ? normalizeExtractedText(r[i] || '').trim() : '')).filter(Boolean);
       const optIds = ['a', 'b', 'c', 'd'];
       const options = optTexts.map((t, k) => ({ id: optIds[k], textMd: t }));
       const optMap = new Map();
       options.forEach((o, k) => { optMap.set(optIds[k], o.id); optMap.set(String(k + 1), o.id); optMap.set(o.textMd.toLowerCase(), o.id); });
-      const rawAns = ansIdx >= 0 ? r[ansIdx] : '';
+      const rawAns = ansIdx >= 0 ? normalizeExtractedText(r[ansIdx] || '').trim() : '';
       const parsedAns = parseAnswerKeyFromRaw(rawAns, options, optMap);
       const q = {
         tempId: `${meta.sourceFileId || 'csv'}_${rIdx + 1}`,
@@ -1446,7 +1553,7 @@
         options: parsedAns.typeHint === 'true_false' ? [] : options,
         answerKey: parsedAns.answerKey,
         shortAnswerRules: parsedAns.shortAnswerRules,
-        explanationMd: expIdx >= 0 && r[expIdx] ? r[expIdx] : null,
+        explanationMd: expIdx >= 0 && r[expIdx] ? normalizeExtractedText(r[expIdx]).trim() : null,
         difficulty: (diffIdx >= 0 && ['easy', 'medium', 'hard'].includes(r[diffIdx].toLowerCase())) ? r[diffIdx].toLowerCase() : 'medium',
         subject: (subjIdx >= 0 && r[subjIdx]) || meta.defaultSubject || 'General',
         topic: (topicIdx >= 0 && r[topicIdx]) || meta.defaultTopic || 'General',
@@ -2087,6 +2194,8 @@
       return { latex: renderOmmlNode(root, tags).replace(/\s+/g, ' ').trim(), unparsedTags: Array.from(tags) };
     },
     extractDocxXmlText,
+    decodeHtmlEntities,
+    normalizeExtractedText,
     parseExamDocument,
     parseCsvQuestions,
     extractFileInBrowser,

@@ -1861,9 +1861,18 @@
             <button class="arena-subtab-btn ${state.reviewFilter==='easy'?'active':''}" onclick="state.reviewFilter='easy'; renderImporterView();">Easy (${easyCount})</button>
             <button class="arena-subtab-btn ${state.reviewFilter==='medium'?'active':''}" onclick="state.reviewFilter='medium'; renderImporterView();">Medium (${medCount})</button>
             <button class="arena-subtab-btn ${state.reviewFilter==='hard'?'active':''}" onclick="state.reviewFilter='hard'; renderImporterView();">Hard (${hardCount})</button>
-            <button class="arena-subtab-btn ${state.reviewFilter==='warnings'?'active':''}" onclick="state.reviewFilter='warnings'; renderImporterView();">⚠ Warnings</button>
+            <button class="arena-subtab-btn ${state.reviewFilter==='warnings'?'active':''}" onclick="state.reviewFilter='warnings'; renderImporterView();">⚠ Warnings (${state.reviewDrafts.filter(d => (d.warnings || []).length > 0).length})</button>
             <button class="arena-subtab-btn ${state.reviewFilter==='approved'?'active':''}" onclick="state.reviewFilter='approved'; renderImporterView();">✓ Approved (${approvedCount})</button>
           </div>
+          ${(() => {
+            const dupNums = Array.from(new Set(
+              state.reviewDrafts
+                .filter(d => (d.warnings || []).includes('duplicate_question_number') && d.questionNumber != null)
+                .map(d => d.questionNumber)
+            )).sort((a, b) => a - b);
+            if (!dupNums.length) return '';
+            return `<div class="game-pill pill-warn" style="display:inline-flex; margin-bottom:12px;">⚠ Duplicate question number(s) found in file: ${dupNums.map(n => `Q${n}`).join(', ')} — verify before approving.</div>`;
+          })()}
 
           <div style="display:flex; flex-direction:column; gap:12px;">
             ${filteredDrafts.map(d => {
@@ -1878,7 +1887,19 @@
                       <span class="game-pill ${d.difficulty==='hard'?'pill-live':d.difficulty==='easy'?'pill-practice':'pill-warn'}">${E.escapeHtml((d.difficulty || 'medium').toUpperCase())}</span>
                       <span class="game-pill pill-exam">Conf: ${Math.round((d.confidence || 0.8) * 100)}%</span>
                       ${d.autoAnswered ? `<span class="game-pill ${d.autoAnswerConfidence === 'low' ? 'pill-live' : 'pill-warn'}">${d.autoAnswerConfidence === 'low' ? '⚠ Low-Conf Guess (Check)' : `🤖 ${d.autoAnswerSource === 'gemini' ? 'Gemini AI' : d.autoAnswerSource === 'ai-70b' ? 'AI Solved (70B)' : d.autoAnswerSource === 'wikipedia' ? 'Wikipedia Solved' : 'Auto-Answered'} (Verify)`}</span>` : ''}
-                      ${(d.warnings || []).map(w => `<span class="game-pill pill-warn">⚠ ${E.escapeHtml(w)}</span>`).join('')}
+                      ${(d.warnings || []).map(w => {
+                        const labels = {
+                          duplicate_question_number: 'Duplicate Q# (verify)',
+                          duplicate_content: 'Duplicate Question',
+                          invalid_answer_key: 'Unmatched Answer Key',
+                          missing_answer_key: 'Missing Answer Key',
+                          low_confidence: 'Low Confidence',
+                          unparsed_math: 'Check Math',
+                          multi_column_uncertain: 'Check Columns',
+                          oversized_crop_stripped: 'Image Too Large'
+                        };
+                        return `<span class="game-pill pill-warn">⚠ ${E.escapeHtml(labels[w] || w)}</span>`;
+                      }).join('')}
                     </div>
                     <div style="display:flex; gap:6px; flex-wrap:wrap;">
                       <a class="btn-arcade btn-arcade-surface btn-sm-arcade" style="text-decoration:none;" href="https://www.google.com/search?q=${encodeURIComponent(d.stemMd + ' ' + (d.options || []).map(o => o.textMd).join(' '))}" target="_blank" rel="noopener noreferrer">🔍 Google</a>
@@ -2385,6 +2406,10 @@
     );
 
     const targetBankNames = [];
+    const failedTempIds = new Set();
+    let totalSavedCount = 0;
+    let totalFailedCount = 0;
+    let firstSaveError = '';
     try {
       if (state.orgMode === 'combined') {
         const selId = document.getElementById('impTargetBank')?.value || '__new__';
@@ -2392,13 +2417,35 @@
         if (!targetBank) {
           const title = document.getElementById('impNewBankTitle')?.value.trim() || `Imported Bank (${new Date().toLocaleDateString()})`;
           targetBank = await FB.saveBankAndQuestions({ bank: { title, subject: approved[0].subject || 'General', questionCount: approved.length }, questions: approved, uid, ownerName: state.profile.displayName });
+          const savedQs = Array.isArray(targetBank._savedQuestions) ? targetBank._savedQuestions : approved;
+          const failedQs = Array.isArray(targetBank._failedQuestions) ? targetBank._failedQuestions : [];
+          totalSavedCount += savedQs.length;
+          totalFailedCount += failedQs.length;
+          failedQs.forEach(f => {
+            if (f.tempId) failedTempIds.add(f.tempId);
+            if (!firstSaveError && f.error) firstSaveError = f.error;
+          });
+          if (savedQs.length === 0 && approved.length > 0 && failedQs.length > 0) {
+            throw new Error(firstSaveError || 'All questions failed cloud validation.');
+          }
           state.workspace.banks.unshift(targetBank);
-          state.workspace.questionsByBank[targetBank.id] = approved;
+          state.workspace.questionsByBank[targetBank.id] = savedQs;
         } else {
           const existing = state.workspace.questionsByBank[targetBank.id] || await FB.loadBankQuestions(targetBank.id, uid);
-          const merged = [...approved, ...existing];
-          targetBank.questionCount = merged.length;
-          await FB.saveBankAndQuestions({ bank: targetBank, questions: approved, uid, ownerName: state.profile.displayName });
+          const updatedBank = await FB.saveBankAndQuestions({ bank: targetBank, questions: approved, uid, ownerName: state.profile.displayName });
+          const savedQs = Array.isArray(updatedBank._savedQuestions) ? updatedBank._savedQuestions : approved;
+          const failedQs = Array.isArray(updatedBank._failedQuestions) ? updatedBank._failedQuestions : [];
+          totalSavedCount += savedQs.length;
+          totalFailedCount += failedQs.length;
+          failedQs.forEach(f => {
+            if (f.tempId) failedTempIds.add(f.tempId);
+            if (!firstSaveError && f.error) firstSaveError = f.error;
+          });
+          if (savedQs.length === 0 && approved.length > 0 && failedQs.length > 0) {
+            throw new Error(firstSaveError || 'All questions failed cloud validation.');
+          }
+          const merged = [...savedQs, ...existing];
+          targetBank.questionCount = updatedBank.questionCount ?? merged.length;
           state.workspace.questionsByBank[targetBank.id] = merged;
         }
         state.selectedBankId = targetBank.id;
@@ -2414,8 +2461,19 @@
         for (const [fname, qs] of byFile.entries()) {
           const cleanTitle = fname.replace(/\.[^.]+$/, '');
           const newB = await FB.saveBankAndQuestions({ bank: { title: cleanTitle, subject: qs[0]?.subject || 'General', questionCount: qs.length }, questions: qs, uid, ownerName: state.profile.displayName });
+          const savedQs = Array.isArray(newB._savedQuestions) ? newB._savedQuestions : qs;
+          const failedQs = Array.isArray(newB._failedQuestions) ? newB._failedQuestions : [];
+          totalSavedCount += savedQs.length;
+          totalFailedCount += failedQs.length;
+          failedQs.forEach(f => {
+            if (f.tempId) failedTempIds.add(f.tempId);
+            if (!firstSaveError && f.error) firstSaveError = f.error;
+          });
+          if (savedQs.length === 0 && qs.length > 0 && failedQs.length > 0) {
+            throw new Error(firstSaveError || `All questions in ${cleanTitle} failed cloud validation.`);
+          }
           state.workspace.banks.unshift(newB);
-          state.workspace.questionsByBank[newB.id] = qs;
+          state.workspace.questionsByBank[newB.id] = savedQs;
           state.selectedBankId = newB.id;
           targetBankNames.push(newB.title);
         }
@@ -2428,13 +2486,17 @@
         files: state.importFiles.map(f => ({ filename: f.name, status: f.status, extractedCount: f.extractedCount, approvedCount: approved.filter(d => d.sourceFileId === f.fileId).length }))
       }, uid);
 
-      state.reviewDrafts = state.reviewDrafts.filter(d => d.status !== 'approved');
+      state.reviewDrafts = state.reviewDrafts.filter(d => d.status !== 'approved' || (d.tempId && failedTempIds.has(d.tempId)));
       if (!state.reviewDrafts.length) state.importFiles = [];
       renderImporterView();
       hideSavingBufferPrompt();
       if (Sfx) Sfx.correct(2);
-      showSavedToCloudConfirmation({ savedCount: approved.length, targetBankNames });
-      showToast(`Saved ${approved.length} reviewed questions to Cloud Firestore!`);
+      showSavedToCloudConfirmation({ savedCount: totalSavedCount, targetBankNames });
+      if (totalFailedCount > 0) {
+        showToast(`Saved ${totalSavedCount} question(s); ${totalFailedCount} failed (${firstSaveError || 'check console'}) and stayed in review.`);
+      } else {
+        showToast(`Saved ${totalSavedCount} reviewed questions to Cloud Firestore!`);
+      }
     } catch (err) {
       hideSavingBufferPrompt();
       console.error('commitApprovedDraftsToBanks error:', err);

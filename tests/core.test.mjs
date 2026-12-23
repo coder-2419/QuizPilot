@@ -1185,3 +1185,106 @@ test('joinQuizByPin rejects duplicate live usernames and allows same-UID rejoin'
     intervals.forEach(id => clearInterval(id));
   }
 });
+
+test('parseExamDocument decodes HTML entities, strips BOM, flags duplicate Q#, matches option-text answers & trailing inline answers', () => {
+  const sample = [
+    '\uFEFF1. Energy obtained from the Earth&#39;s hot interior is called:',
+    'A.Geothermal energy',
+    'B. Biomass energy',
+    'C. Thermal &amp; wind energy',
+    'D. None',
+    'ANSWER: A.',
+    '',
+    '39. First question numbered 39:',
+    'A. Safety training',
+    'B. Skip checks',
+    'C. Ignore PPE',
+    'D. Cut maintenance',
+    'Answer: A. Safety training',
+    '',
+    '39. Second question also numbered 39:',
+    'A. Preventive maintenance',
+    'B. Wait for failure',
+    'C. Reduce safety',
+    'D. Remove alarms',
+    'ANSWER:A',
+    '',
+    '40. A nuclear power plant in Karnataka is located at:',
+    'A. Bhadravathi',
+    'B. Kaiga',
+    'C. Raichur',
+    'D. Sandur',
+    'Answer: Kaiga',
+    '',
+    '41. The long-term temperature goal of the Paris Agreement is to:',
+    'A. Do nothing',
+    'B. Allow 4&deg;C rise',
+    'C. Stop everything',
+    'D. Hold temperature well below 2°C and',
+    'pursue efforts to limit it to 1.5°C ANSWER: D'
+  ].join('\n');
+
+  const res = E.parseExamDocument({ sourceFileId: 'civ', sourceFilename: 'civ.txt', text: sample });
+  assert.equal(res.drafts.length, 5, 'Must keep all 5 distinct questions including duplicate Q39');
+  assert.equal(res.stats.duplicateQuestionNumbers.length, 1);
+  assert.equal(res.stats.duplicateQuestionNumbers[0].questionNumber, 39);
+  assert.match(res.drafts[0].stemMd, /Earth's hot interior/, 'Must decode &#39; and strip BOM');
+  assert.equal(res.drafts[0].options[0].textMd, 'Geothermal energy', 'Must parse no-space A.Option');
+  assert.match(res.drafts[0].options[2].textMd, /Thermal & wind energy/, 'Must decode &amp;');
+  assert.equal(res.drafts[0].answerKey?.correctOptionId, 'a', 'Must accept ANSWER: A.');
+  assert.ok(res.drafts[1].warnings.includes('duplicate_question_number'), 'First Q39 flagged');
+  assert.ok(res.drafts[2].warnings.includes('duplicate_question_number'), 'Second Q39 flagged');
+  assert.equal(res.drafts[1].answerKey?.correctOptionId, 'a', 'Must accept Answer: A. text');
+  assert.equal(res.drafts[2].answerKey?.correctOptionId, 'a', 'Must accept no-space ANSWER:A');
+  assert.equal(res.drafts[3].answerKey?.correctOptionId, 'b', 'Must match exact option text Answer: Kaiga');
+  assert.equal(res.drafts[4].options[1].textMd, 'Allow 4°C rise', 'Must decode &deg;');
+  assert.equal(res.drafts[4].options[3].textMd, 'Hold temperature well below 2°C and pursue efforts to limit it to 1.5°C', 'Must join soft-wrapped option line and strip trailing ANSWER:');
+  assert.equal(res.drafts[4].answerKey?.correctOptionId, 'd', 'Must extract trailing inline ANSWER: D');
+});
+
+test('sanitizeBankQuestionForFirestore strictly matches Firestore rules schema & quiz builder retries empty cached banks', async () => {
+  const fbSrc = fs.readFileSync(new URL('../firebase-sync.js', import.meta.url), 'utf8');
+  const runnerSrc = fs.readFileSync(new URL('../arena-runner.js', import.meta.url), 'utf8');
+  assert.match(fbSrc, /sanitizeBankQuestionForFirestore/);
+  assert.match(fbSrc, /const CHUNK_SIZE = 40/);
+  assert.match(fbSrc, /fallback to single writes/);
+  assert.match(runnerSrc, /cached\.length === 0 && expected > 0/);
+  assert.match(runnerSrc, /reloadQuizBuilderBank/);
+
+  // Test sanitizer output directly in minimal sandbox
+  const sandbox = { console, Date, Math, JSON, Array, Object, String, Number, Boolean, Set, Map, Promise, RegExp, Error, localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} } };
+  sandbox.globalThis = sandbox;
+  sandbox.window = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(fbSrc, sandbox, { filename: 'firebase-sync.js' });
+
+  const clean = sandbox.QuizPilotFirebase.sanitizeBankQuestionForFirestore({
+    id: 'q_test',
+    stemMd: '   What is 2 + 2?   ',
+    type: 'single_mcq',
+    options: [{ id: 'a', textMd: '4' }, { id: 'b', textMd: '5' }],
+    answerKey: { type: 'single_mcq', correctOptionId: 'a', extraRogueKey: 'SHOULD_DROP' },
+    shortAnswerRules: { acceptedAnswers: ['4'], bogusKey: true },
+    marks: 0,
+    negativeMarks: -1,
+    sourcePage: 0,
+    subject: '',
+    topic: '',
+    difficulty: 'impossible',
+    cropDataUrl: 'data:image/png;base64,' + 'A'.repeat(400001)
+  }, 'bank_1', 'uid_1', 'Math');
+
+  assert.equal(clean.bankId, 'bank_1');
+  assert.equal(clean.ownerUid, 'uid_1');
+  assert.equal(clean.stemMd, 'What is 2 + 2?');
+  assert.equal(clean.answerKey.extraRogueKey, undefined, 'Must strip disallowed answerKey fields');
+  assert.equal(clean.shortAnswerRules.bogusKey, undefined, 'Must strip disallowed shortAnswerRules fields');
+  assert.equal(clean.marks, 1, 'Marks must be > 0');
+  assert.equal(clean.negativeMarks, 0, 'Negative marks must be >= 0');
+  assert.equal(clean.sourcePage, 1, 'sourcePage must be >= 1');
+  assert.equal(clean.subject, 'Math', 'Empty subject falls back to bank defaultSubject');
+  assert.equal(clean.topic, 'General', 'Empty topic falls back to General');
+  assert.equal(clean.difficulty, 'medium', 'Invalid difficulty coerced to medium');
+  assert.equal(clean.cropDataUrl, null, 'Oversized cropDataUrl stripped');
+  assert.ok(clean.warnings.includes('oversized_crop_stripped'));
+});

@@ -230,16 +230,114 @@
     };
   }
 
+  const ALLOWED_ANSWER_KEY_FIELDS = [
+    'type', 'correctOptionId', 'correctOptionIds', 'partialCreditMode',
+    'correctBoolean', 'targetValue', 'tolerance', 'unit', 'acceptedAnswers'
+  ];
+  const ALLOWED_SHORT_ANSWER_RULE_FIELDS = [
+    'acceptedAnswers', 'caseSensitive', 'trimWhitespace',
+    'normalizeWhitespace', 'numericTolerance', 'unit'
+  ];
+
+  function pickAllowedFields(obj, allowed) {
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
+    const out = {};
+    allowed.forEach(k => {
+      if (obj[k] !== undefined) out[k] = obj[k];
+    });
+    return out;
+  }
+
+  function sanitizeBankQuestionForFirestore(q, bankId, uid, defaultSubject = 'General') {
+    const qId = String(q?.id || genId('q')).trim().slice(0, 100) || genId('q');
+    const cleanType = ['single_mcq', 'multi_mcq', 'true_false', 'numeric', 'short_answer'].includes(q?.type)
+      ? q.type
+      : (Array.isArray(q?.options) && q.options.length > 0 ? 'single_mcq' : 'short_answer');
+    const cleanStemRaw = String(q?.stemMd || '').trim();
+    const cleanStem = (cleanStemRaw || 'Untitled Question').slice(0, 20000);
+    const cleanOptions = Array.isArray(q?.options)
+      ? q.options.slice(0, 16).map((o, idx) => ({
+          id: String(o?.id || String.fromCharCode(97 + idx)).slice(0, 32),
+          textMd: String(o?.textMd ?? '').trim().slice(0, 4000)
+        }))
+      : [];
+    const cleanAnswerKey = pickAllowedFields(q?.answerKey, ALLOWED_ANSWER_KEY_FIELDS);
+    const cleanShortRules = pickAllowedFields(q?.shortAnswerRules, ALLOWED_SHORT_ANSWER_RULE_FIELDS);
+    const cleanExp = q?.explanationMd == null ? null : String(q.explanationMd).slice(0, 20000);
+    const cleanDiff = ['easy', 'medium', 'hard'].includes(q?.difficulty) ? q.difficulty : 'medium';
+    const cleanSubj = (String(q?.subject || defaultSubject || 'General').trim() || 'General').slice(0, 100);
+    const cleanTopic = (String(q?.topic || 'General').trim() || 'General').slice(0, 100);
+    const rawMarks = Number(q?.marks);
+    const cleanMarks = Number.isFinite(rawMarks) && rawMarks > 0 ? Math.min(10000, rawMarks) : 1;
+    const rawNeg = Number(q?.negativeMarks);
+    const cleanNeg = Number.isFinite(rawNeg) && rawNeg >= 0 ? Math.min(10000, rawNeg) : 0;
+    const cleanFile = (String(q?.sourceFilename || 'Manual').trim() || 'Manual').slice(0, 255);
+    const rawPage = Number(q?.sourcePage);
+    const cleanPage = Number.isFinite(rawPage) && rawPage >= 1 ? Math.min(10000, Math.floor(rawPage)) : 1;
+    const cleanMode = ['manual', 'exact', 'ai'].includes(q?.extractionMode) ? q.extractionMode : 'manual';
+    const rawConf = Number(q?.confidence);
+    const cleanConf = Number.isFinite(rawConf) ? Math.max(0, Math.min(1, rawConf)) : 1;
+    const rawWarnings = Array.isArray(q?.warnings) ? q.warnings.map(w => String(w).slice(0, 80)) : [];
+    let cleanCrop = null;
+    if (typeof q?.cropDataUrl === 'string' && q.cropDataUrl.trim()) {
+      const candidate = q.cropDataUrl.trim();
+      const validPrefix = /^(?:data:image\/(?:png|jpeg|jpg|webp|gif);base64,|https?:\/\/)/i.test(candidate);
+      if (validPrefix && candidate.length <= 395000) {
+        cleanCrop = candidate;
+      } else if (!rawWarnings.includes('oversized_crop_stripped')) {
+        rawWarnings.push('oversized_crop_stripped');
+      }
+    }
+    const cleanWarnings = Array.from(new Set(rawWarnings)).slice(0, 20);
+    const cleanHash = String(q?.contentHash || '').slice(0, 128);
+    const cleanHist = Array.isArray(q?.versionHistory) ? q.versionHistory.slice(-20) : [];
+    const rawVer = Number(q?.version);
+    const cleanVer = Number.isFinite(rawVer) && rawVer >= 1 ? Math.min(10000, Math.floor(rawVer)) : 1;
+
+    return {
+      id: qId,
+      bankId: String(bankId).slice(0, 100),
+      ownerUid: String(uid).slice(0, 128),
+      version: cleanVer,
+      type: cleanType,
+      stemMd: cleanStem,
+      options: cleanOptions,
+      answerKey: cleanAnswerKey,
+      shortAnswerRules: cleanShortRules,
+      explanationMd: cleanExp,
+      difficulty: cleanDiff,
+      subject: cleanSubj,
+      topic: cleanTopic,
+      marks: cleanMarks,
+      negativeMarks: cleanNeg,
+      sourceFilename: cleanFile,
+      sourcePage: cleanPage,
+      extractionMode: cleanMode,
+      confidence: cleanConf,
+      warnings: cleanWarnings,
+      cropDataUrl: cleanCrop,
+      contentHash: cleanHash,
+      versionHistory: cleanHist,
+      createdAt: q?.createdAt || serverTs(),
+      updatedAt: serverTs()
+    };
+  }
+
   async function loadBankQuestions(bankId, uid) {
     if (!db || String(bankId).startsWith('demo_') || !uid || uid.startsWith('local_')) {
-      return readLocalCache().questionsByBank[bankId] || [];
+      return (readLocalCache().questionsByBank[bankId] || []).map(q => ({ ...q, bankId: q.bankId || bankId }));
     }
     const snap = await db.collection('banks').doc(bankId).collection('questions').get();
-    return snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    return snap.docs.map(d => {
+      const data = d.data() || {};
+      return { ...data, id: d.id, bankId: data.bankId || bankId };
+    });
   }
 
   async function saveBankAndQuestions({ bank, questions, uid, ownerName }) {
     const bankId = bank.id || genId('bank');
+    const isExisting = Boolean(bank.id);
+    const existingCountHint = Math.max(0, Number(bank.questionCount) || 0);
     const cleanBank = {
       id: bankId,
       ownerUid: uid,
@@ -248,7 +346,7 @@
       subject: String(bank.subject || 'General').trim().slice(0, 80),
       description: String(bank.description || '').trim().slice(0, 500),
       visibility: bank.visibility === 'public' ? 'public' : 'private',
-      questionCount: Number(bank.questionCount ?? questions.length) || 0,
+      questionCount: isExisting ? existingCountHint : 0,
       updatedAt: serverTs(),
       createdAt: bank.createdAt || serverTs()
     };
@@ -258,14 +356,15 @@
       const idx = cache.banks.findIndex(b => b.id === bankId);
       if (idx >= 0) cache.banks[idx] = { ...cache.banks[idx], ...cleanBank };
       else cache.banks.unshift(cleanBank);
+      const savedLocal = [];
       if (Array.isArray(questions)) {
         const list = cache.questionsByBank[bankId] || [];
         questions.forEach(q => {
-          const qId = q.id || genId('q');
-          const entry = { ...q, id: qId, bankId, ownerUid: uid, version: q.version || 1 };
-          const qIdx = list.findIndex(x => x.id === qId);
+          const entry = sanitizeBankQuestionForFirestore(q, bankId, uid || 'local', cleanBank.subject);
+          const qIdx = list.findIndex(x => x.id === entry.id);
           if (qIdx >= 0) list[qIdx] = entry;
           else list.push(entry);
+          savedLocal.push(entry);
         });
         cache.questionsByBank[bankId] = list;
         cleanBank.questionCount = list.length;
@@ -273,52 +372,76 @@
         if (bIdx >= 0) cache.banks[bIdx].questionCount = list.length;
       }
       writeLocalCache(cache);
-      return cleanBank;
+      return {
+        ...cleanBank,
+        _savedQuestions: savedLocal,
+        _savedCount: savedLocal.length,
+        _failedCount: 0,
+        _failedQuestions: []
+      };
     }
 
-    await db.collection('banks').doc(bankId).set(cleanBank, { merge: true });
+    const bankRef = db.collection('banks').doc(bankId);
+    // Write bank header with 0 for new banks so a failed upload never leaves a false "121 Qs" orphan header
+    await bankRef.set(cleanBank, { merge: true });
 
+    const savedQuestions = [];
+    const failedQuestions = [];
     if (Array.isArray(questions) && questions.length) {
-      // Chunk batches at 350 to respect Firestore 500-op batch ceiling cleanly (handles 300+ questions!)
-      for (let i = 0; i < questions.length; i += 350) {
-        const batch = db.batch();
-        const slice = questions.slice(i, i + 350);
-        slice.forEach(q => {
-          const qId = q.id || genId('q');
-          const ref = db.collection('banks').doc(bankId).collection('questions').doc(qId);
-          const payload = {
-            id: qId,
-            bankId,
-            ownerUid: uid,
-            version: Number(q.version) || 1,
-            type: q.type || 'single_mcq',
-            stemMd: String(q.stemMd || ''),
-            options: Array.isArray(q.options) ? q.options : [],
-            answerKey: q.answerKey ?? null,
-            shortAnswerRules: q.shortAnswerRules ?? null,
-            explanationMd: q.explanationMd ?? null,
-            difficulty: q.difficulty || 'medium',
-            subject: q.subject || cleanBank.subject,
-            topic: q.topic || 'General',
-            marks: Number(q.marks) || 1,
-            negativeMarks: Number(q.negativeMarks) || 0,
-            sourceFilename: q.sourceFilename || 'Manual',
-            sourcePage: Number(q.sourcePage) || 1,
-            extractionMode: q.extractionMode || 'manual',
-            confidence: Number(q.confidence) || 1,
-            warnings: Array.isArray(q.warnings) ? q.warnings : [],
-            cropDataUrl: q.cropDataUrl || null,
-            contentHash: q.contentHash || '',
-            versionHistory: Array.isArray(q.versionHistory) ? q.versionHistory.slice(-8) : [],
-            createdAt: q.createdAt || serverTs(),
-            updatedAt: serverTs()
-          };
-          batch.set(ref, payload, { merge: true });
-        });
-        await batch.commit();
+      const prepared = questions.map((q, idx) => ({
+        raw: q,
+        idx,
+        payload: sanitizeBankQuestionForFirestore(q, bankId, uid, cleanBank.subject)
+      }));
+
+      // Smaller chunks (40) with per-question fallback so 1 invalid question never rolls back 120 valid ones
+      const CHUNK_SIZE = 40;
+      for (let i = 0; i < prepared.length; i += CHUNK_SIZE) {
+        const slice = prepared.slice(i, i + CHUNK_SIZE);
+        try {
+          const batch = db.batch();
+          slice.forEach(item => {
+            const ref = bankRef.collection('questions').doc(item.payload.id);
+            batch.set(ref, item.payload, { merge: true });
+          });
+          await batch.commit();
+          slice.forEach(item => savedQuestions.push(item.payload));
+        } catch (batchErr) {
+          console.warn(`saveBankAndQuestions chunk ${i}-${i + slice.length} fallback to single writes:`, batchErr);
+          for (const item of slice) {
+            try {
+              await bankRef.collection('questions').doc(item.payload.id).set(item.payload, { merge: true });
+              savedQuestions.push(item.payload);
+            } catch (singleErr) {
+              console.warn('saveBankAndQuestions question rejected:', item.payload.id, singleErr);
+              failedQuestions.push({
+                id: item.payload.id,
+                tempId: item.raw?.tempId || item.raw?.id || null,
+                stemPreview: item.payload.stemMd.slice(0, 70),
+                error: singleErr?.message || singleErr?.code || 'Write rejected'
+              });
+            }
+          }
+        }
       }
+
+      // Sync bank questionCount to the actual saved document count in Firestore
+      let actualCount = savedQuestions.length;
+      try {
+        const countSnap = await bankRef.collection('questions').get();
+        if (countSnap && typeof countSnap.size === 'number') actualCount = countSnap.size;
+      } catch {}
+      cleanBank.questionCount = actualCount;
+      await bankRef.set({ questionCount: actualCount, updatedAt: serverTs() }, { merge: true }).catch(() => {});
     }
-    return cleanBank;
+
+    return {
+      ...cleanBank,
+      _savedQuestions: savedQuestions,
+      _savedCount: savedQuestions.length,
+      _failedCount: failedQuestions.length,
+      _failedQuestions: failedQuestions
+    };
   }
 
   async function deleteQuestionFromBank(bankId, questionId, uid, nextCount) {
@@ -993,6 +1116,7 @@
     updateUserProfile,
     loadCreatorWorkspace,
     loadBankQuestions,
+    sanitizeBankQuestionForFirestore,
     saveBankAndQuestions,
     deleteQuestionFromBank,
     deleteBank,
