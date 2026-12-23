@@ -1385,8 +1385,9 @@ button, input, select, textarea { font-family: inherit; }
 }
 .retry-attempt-chip:hover { border-color: var(--coral); background: var(--surface-subtle); }
 .retry-att-num { font-weight: 700; color: var(--sky); }
+.retry-att-ct { color: var(--mint); font-weight: 700; }
 .retry-att-score { font-weight: 700; }
-.retry-att-acc { color: var(--mint); font-weight: 700; }
+.retry-att-acc { color: var(--text-secondary); font-weight: 600; }
 .retry-att-time { font-size: 0.68rem; color: var(--text-secondary); }
 @media (max-width: 680px) {
   .retry-player-row { padding: 11px 12px; }

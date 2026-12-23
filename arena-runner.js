@@ -2758,8 +2758,9 @@
     }
   }
 
-  async function startLiveParticipantRunner(quiz, initialLiveSession, code, playerName, resumeOpts = null) {
+  async function startLiveParticipantRunner(quiz, initialLiveSession, code, playerName, resumeOpts = null, runOpts = {}) {
     cleanupRunner({ keepFullscreen: true });
+    const isReattempt = Boolean(runOpts?.isReattempt);
     const user = await FB.ensureAnonymousGuest(playerName);
     const uid = user.uid;
     const myLevel = root.getPlayerLevelInfo ? root.getPlayerLevelInfo(S.profile?.xp || 0).level : 1;
@@ -2772,7 +2773,7 @@
       hostLevel: myLevel
     });
 
-    const { questions: shuffledQs, origIdxByViewIdx } = buildShuffledLiveQuestions(quiz.questions || [], quiz, resumeOpts);
+    const { questions: shuffledQs, origIdxByViewIdx } = buildShuffledLiveQuestions(quiz.questions || [], quiz, isReattempt ? null : resumeOpts);
 
     setHudRoomPill(quiz.joinCode || null);
     S.runner = {
@@ -2789,18 +2790,27 @@
       myGrade: { score: 0, streak: 0, bestStreak: 0, rank: 1, correctCount: 0 },
       questions: shuffledQs,
       liveOrigIdxByViewIdx: origIdxByViewIdx,
-      viewIndex: resumeOpts && Number.isInteger(resumeOpts.viewIndex)
-        ? Math.max(0, Math.min(Math.max(0, shuffledQs.length - 1), resumeOpts.viewIndex))
-        : (Number(liveSession?.currentQuestionIndex) || 0),
-      answersByIdx: resumeOpts?.answersByIdx ? { ...resumeOpts.answersByIdx } : {},
-      skippedByIdx: resumeOpts?.skippedByIdx ? { ...resumeOpts.skippedByIdx } : {},
-      liveFeedbackByIdx: resumeOpts?.liveFeedbackByIdx ? { ...resumeOpts.liveFeedbackByIdx } : {},
-      livePointsByIdx: resumeOpts?.livePointsByIdx ? { ...resumeOpts.livePointsByIdx } : {},
-      liveStreak: Number(resumeOpts?.liveStreak) || 0,
-      liveBestStreak: Number(resumeOpts?.liveBestStreak) || 0,
-      liveScoreLocal: Number(resumeOpts?.liveScoreLocal) || 0,
+      viewIndex: isReattempt
+        ? 0
+        : (resumeOpts && Number.isInteger(resumeOpts.viewIndex)
+          ? Math.max(0, Math.min(Math.max(0, shuffledQs.length - 1), resumeOpts.viewIndex))
+          : (Number(liveSession?.currentQuestionIndex) || 0)),
+      answersByIdx: (!isReattempt && resumeOpts?.answersByIdx) ? { ...resumeOpts.answersByIdx } : {},
+      skippedByIdx: (!isReattempt && resumeOpts?.skippedByIdx) ? { ...resumeOpts.skippedByIdx } : {},
+      liveFeedbackByIdx: (!isReattempt && resumeOpts?.liveFeedbackByIdx) ? { ...resumeOpts.liveFeedbackByIdx } : {},
+      livePointsByIdx: (!isReattempt && resumeOpts?.livePointsByIdx) ? { ...resumeOpts.livePointsByIdx } : {},
+      liveStreak: isReattempt ? 0 : (Number(resumeOpts?.liveStreak) || 0),
+      liveBestStreak: isReattempt ? 0 : (Number(resumeOpts?.liveBestStreak) || 0),
+      liveScoreLocal: isReattempt ? 0 : (Number(resumeOpts?.liveScoreLocal) || 0),
       reviewKeys: null,
-      _liveUserNavigated: Boolean(resumeOpts),
+      liveFinished: false,
+      liveReviewOpen: false,
+      showAttemptSummary: false,
+      showAnswerReview: false,
+      _xpRecorded: false,
+      _liveXpRecorded: false,
+      _matchTimeExpired: false,
+      _liveUserNavigated: Boolean(resumeOpts || isReattempt),
       localSubmittedIdx: -1,
       selectedChoice: null,
       prevXpBeforeMatch: S.profile?.xp || 0,
@@ -2814,7 +2824,7 @@
     }
     const keysPromise = ensureRunnerReviewKeys(S.runner);
     if (!isSimulated && FB.db) {
-      const existingDoc = (typeof FB.fetchLiveParticipantDoc === 'function')
+      const existingDoc = (!isReattempt && typeof FB.fetchLiveParticipantDoc === 'function')
         ? await FB.fetchLiveParticipantDoc(code, uid).catch(() => null)
         : null;
       await FB.joinLiveSessionAsParticipant(code, playerName, uid, {
@@ -2822,7 +2832,9 @@
         level: myLevel,
         isReady: false
       }).catch(() => {});
-      if (existingDoc?.answers && Object.keys(existingDoc.answers).length) {
+      if (isReattempt && typeof FB.resetLiveParticipantAnswers === 'function') {
+        await FB.resetLiveParticipantAnswers(code, uid).catch(() => {});
+      } else if (!isReattempt && existingDoc?.answers && Object.keys(existingDoc.answers).length) {
         await keysPromise.catch(() => null);
         if (S.runner?.code === code) hydrateLiveAnswersFromDoc(S.runner, existingDoc);
       }
@@ -3935,23 +3947,53 @@
       });
       return;
     }
+    if (!quiz) return cleanupRunner();
     const code = R.code || quiz?.joinCode;
     const isSimulated = Boolean(R.isSimulated);
     const liveSession = R.session;
+
     if (R.type === 'live' && isSimulated) {
+      const { questions: reshuffledQs, origIdxByViewIdx } = buildShuffledLiveQuestions(quiz.questions || [], quiz, null);
+      R.questions = reshuffledQs;
+      R.liveOrigIdxByViewIdx = origIdxByViewIdx;
       R.showAttemptSummary = false;
+      R.showAnswerReview = false;
+      R.liveReviewOpen = false;
       R.liveFinished = false;
+      R._xpRecorded = false;
+      R._liveXpRecorded = false;
+      R._matchTimeExpired = false;
       R.answersByIdx = {};
       R.skippedByIdx = {};
+      R.liveFeedbackByIdx = {};
+      R.livePointsByIdx = {};
+      R.liveStreak = 0;
+      R.liveBestStreak = 0;
+      R.liveScoreLocal = 0;
       R.viewIndex = 0;
+      R.localSubmittedIdx = -1;
+      R.selectedChoice = null;
+      R.myGrade = { score: 0, streak: 0, bestStreak: 0, rank: 1, correctCount: 0 };
       advanceSimulatedLiveDemo('lobby');
       return;
     }
+
     if (R.type === 'live') {
-      if (!quiz) return cleanupRunner();
-      return startLiveParticipantRunner(quiz, liveSession, code, playerName);
+      try { localStorage.removeItem(root.PAUSED_LIVE_KEY || 'quizpilot_paused_live_v1'); } catch {}
+      let freshSession = liveSession;
+      if (FB.lookupQuizByPin && code) {
+        const found = await FB.lookupQuizByPin(code).catch(() => null);
+        if (found?.liveSession) freshSession = found.liveSession;
+      }
+      // If the live room has ended (host ended it or timer expired), run a fresh self-paced retry
+      // so the player isn't bounced back to the podium; the host still receives the new attempt.
+      if (!freshSession || freshSession.status === 'ended') {
+        root.showToast('Starting a fresh reattempt...');
+        return openExamRunner(quiz, 'practice', playerName);
+      }
+      return startLiveParticipantRunner(quiz, freshSession, code, playerName, null, { isReattempt: true });
     }
-    if (!quiz) return cleanupRunner();
+
     clearExamRecoveryKeys();
     return openExamRunner(quiz, mode, playerName);
   }
@@ -5427,9 +5469,32 @@
     return list.sort((a, b) => b.totalAttempts - a.totalAttempts || (Number(b.bestAtt?.score) || 0) - (Number(a.bestAtt?.score) || 0));
   }
 
+  function getAttemptCorrectTotal(a, quizzes = []) {
+    const correct = Math.max(0, Number(a?.correctCount) || 0);
+    if (Array.isArray(a?.results) && a.results.length > 0) {
+      return { correct, total: a.results.length };
+    }
+    const hasFullBreakdown = a?.incorrectCount != null && a?.unansweredCount != null;
+    const sumCounts = (Number(a?.correctCount) || 0) + (Number(a?.incorrectCount) || 0) + (Number(a?.unansweredCount) || 0);
+    if (hasFullBreakdown && sumCounts > 0) {
+      return { correct, total: sumCounts };
+    }
+    const matchedQuiz = (Array.isArray(quizzes) ? quizzes : []).find(q => q.id === a?.quizId);
+    const qLen = Array.isArray(matchedQuiz?.questions) ? matchedQuiz.questions.length : 0;
+    if (qLen > 0) return { correct, total: Math.max(correct, qLen) };
+    return { correct, total: sumCounts };
+  }
+
   function renderAnalyticsView() {
     const wrap = document.getElementById('quizzesSubContainer');
     if (!wrap) return;
+    const isHost = typeof root.isCreatorMode === 'function'
+      ? root.isCreatorMode()
+      : Boolean(S.user && !S.user.isAnonymous && S.appRoleMode === 'creator');
+    if (!isHost) {
+      wrap.innerHTML = `<div class="game-card"><h2 style="font-size:1.25rem;">🔒 Host Analytics Only</h2><p style="color:var(--text-sub); margin-top:6px;">Attempt counts and per-attempt correct/total breakdowns are visible only to the quiz host.</p></div>`;
+      return;
+    }
     const attempts = S.workspace.attempts || [];
     const quizzes = S.workspace.quizzes || [];
     const selectedQuizId = S.selectedAnalyticsQuizId || quizzes[0]?.id || '';
@@ -5486,7 +5551,7 @@
         <div class="retry-analytics-head">
           <div>
             <h3 style="font-size:1.15rem;">🔁 Player Attempts &amp; Retries</h3>
-            <p style="font-size:0.82rem; color:var(--text-secondary);">See how many times each player retried and every attempt's score.</p>
+            <p style="font-size:0.82rem; color:var(--text-secondary);">Host-only view: total attempts per player, correct / total questions, and score for every attempt.</p>
           </div>
           <div class="retry-filter-pills" role="group" aria-label="Filter retried players">
             <button type="button" class="review-filter-chip ${!onlyRetried ? 'is-active' : ''}" onclick="S.analyticsRetryOnly=false; renderAnalyticsView();">All Players (${retryGroups.length})</button>
@@ -5495,7 +5560,9 @@
         </div>
         ${shownRetryGroups.length ? `
           <div class="retry-player-list">
-            ${shownRetryGroups.map(g => `
+            ${shownRetryGroups.map(g => {
+              const bestCt = getAttemptCorrectTotal(g.bestAtt, quizzes);
+              return `
               <div class="retry-player-row">
                 <div class="retry-player-top">
                   <div class="retry-player-identity">
@@ -5504,24 +5571,26 @@
                   </div>
                   <div class="retry-player-badges">
                     <span class="game-pill ${g.retries > 0 ? 'pill-warn' : 'pill-neutral'}">${g.totalAttempts} ${g.totalAttempts === 1 ? 'attempt' : 'attempts'} · ${g.retries} ${g.retries === 1 ? 'retry' : 'retries'}</span>
-                    <span class="game-pill pill-practice">Best: ${g.bestAtt?.score ?? 0} (${g.bestAtt?.accuracyPct ?? 0}%)</span>
+                    <span class="game-pill pill-practice">Best: ${bestCt.total > 0 ? `${bestCt.correct}/${bestCt.total} · ` : ''}${g.bestAtt?.score ?? 0} (${g.bestAtt?.accuracyPct ?? 0}%)</span>
                     ${g.retries > 0 ? `<span class="game-pill ${g.accDelta >= 0 ? 'pill-practice' : 'pill-live'}">${g.accDelta >= 0 ? `+${g.accDelta}%` : `${g.accDelta}%`} trend</span>` : ''}
                   </div>
                 </div>
                 <div class="retry-attempt-chips">
                   ${g.attempts.map((a, idx) => {
+                    const ct = getAttemptCorrectTotal(a, quizzes);
                     const ts = a.submittedAt ? new Date(a.submittedAt).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
                     return `
                       <button type="button" class="retry-attempt-chip" onclick="openRegradeModal('${E.escapeAttr(a.id)}')" title="Review attempt #${idx + 1}">
                         <span class="retry-att-num">#${idx + 1}</span>
+                        ${ct.total > 0 ? `<span class="retry-att-ct">${ct.correct}/${ct.total} correct</span>` : ''}
                         <span class="retry-att-score">${a.score}/${a.maxScore}</span>
                         <span class="retry-att-acc">${a.accuracyPct ?? 0}%</span>
                         ${ts ? `<span class="retry-att-time">${E.escapeHtml(ts)}</span>` : ''}
                       </button>`;
                   }).join('')}
                 </div>
-              </div>
-            `).join('')}
+              </div>`;
+            }).join('')}
           </div>
         ` : `<p style="color:var(--text-sub); font-size:0.88rem;">${onlyRetried ? 'No players have retried this quiz yet.' : 'No player attempts recorded yet.'}</p>`}
       </div>
@@ -5550,14 +5619,17 @@
         <div class="game-card">
           <h3 style="margin-bottom:12px;">Submissions &amp; Regrade Review</h3>
           <div style="display:flex; flex-direction:column; gap:8px; max-height:320px; overflow-y:auto;">
-            ${filteredAtts.map(a => `
+            ${filteredAtts.map(a => {
+              const ct = getAttemptCorrectTotal(a, quizzes);
+              return `
               <div style="padding:10px 12px; border-radius:12px; background:var(--bg-inset); display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
                 <div>
                   <strong>${E.escapeHtml(a.participantName)}</strong> · <small style="color:var(--text-sub);">${E.escapeHtml(a.quizTitle)}</small>
-                  <div style="font-size:0.78rem; color:var(--text-sub);">Score: ${a.score}/${a.maxScore} (${a.accuracyPct}%) · Tabs: ${a.tabSwitchCount || 0}</div>
+                  <div style="font-size:0.78rem; color:var(--text-sub);">${ct.total > 0 ? `Correct: <strong>${ct.correct}/${ct.total}</strong> · ` : ''}Score: ${a.score}/${a.maxScore} (${a.accuracyPct}%) · Tabs: ${a.tabSwitchCount || 0}</div>
                 </div>
                 <button class="btn-arcade btn-arcade-surface btn-sm-arcade" onclick="openRegradeModal('${E.escapeAttr(a.id)}')">✏️ Review / Override</button>
-              </div>`).join('') || '<p style="color:var(--text-sub); font-size:0.88rem;">No attempts recorded yet.</p>'}
+              </div>`;
+            }).join('') || '<p style="color:var(--text-sub); font-size:0.88rem;">No attempts recorded yet.</p>'}
           </div>
         </div>
       </div>`;
@@ -5629,6 +5701,7 @@
     });
     return (atts || []).map(a => {
       const meta = metaById.get(a.id) || { attemptNumber: 1, totalAttempts: 1, retries: 0 };
+      const ct = getAttemptCorrectTotal(a, S.workspace.quizzes || []);
       return {
         Participant: a.participantName,
         Quiz: a.quizTitle,
@@ -5636,6 +5709,8 @@
         TotalAttempts: meta.totalAttempts,
         Retries: meta.retries,
         Mode: a.mode,
+        Correct: ct.correct,
+        TotalQuestions: ct.total,
         Score: a.score,
         MaxScore: a.maxScore,
         AccuracyPct: a.accuracyPct,
@@ -5649,9 +5724,9 @@
   function exportAnalyticsCsv() {
     const atts = S.workspace.attempts || [];
     if (!atts.length) return root.showToast('No attempts to export.');
-    const headers = ['Participant', 'Quiz', 'Attempt #', 'Total Attempts', 'Retries', 'Mode', 'Score', 'Max Score', 'Accuracy %', 'Passed', 'Tab Switches', 'Submitted At'];
+    const headers = ['Participant', 'Quiz', 'Attempt #', 'Total Attempts', 'Retries', 'Mode', 'Correct', 'Total Questions', 'Score', 'Max Score', 'Accuracy %', 'Passed', 'Tab Switches', 'Submitted At'];
     const rows = buildAnalyticsExportRows(atts).map(r => [
-      r.Participant, r.Quiz, r.AttemptNumber, r.TotalAttempts, r.Retries, r.Mode, r.Score, r.MaxScore, r.AccuracyPct, r.Passed, r.TabSwitches, r.SubmittedAt
+      r.Participant, r.Quiz, r.AttemptNumber, r.TotalAttempts, r.Retries, r.Mode, r.Correct, r.TotalQuestions, r.Score, r.MaxScore, r.AccuracyPct, r.Passed, r.TabSwitches, r.SubmittedAt
     ].map(E.escapeCsvCell).join(','));
     root.downloadBlob('\uFEFF' + [headers.join(','), ...rows].join('\r\n'), 'quizpilot_analytics.csv', 'text/csv;charset=utf-8');
   }
@@ -5774,6 +5849,7 @@
     resumePausedLiveQuiz,
     buildShuffledLiveQuestions,
     buildPlayerRetryGroups,
+    getAttemptCorrectTotal,
     toPublicLeaderboardEntries,
     computeHostLivePlayerStats,
     pauseAndExitExam,

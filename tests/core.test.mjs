@@ -1288,3 +1288,179 @@ test('sanitizeBankQuestionForFirestore strictly matches Firestore rules schema &
   assert.equal(clean.cropDataUrl, null, 'Oversized cropDataUrl stripped');
   assert.ok(clean.warnings.includes('oversized_crop_stripped'));
 });
+
+test('reattemptCurrentQuiz resets live attempts cleanly & host analytics shows correct/total per attempt only to host', async () => {
+  const els = new Map();
+  const makeEl = (id = '') => ({
+    id,
+    innerHTML: '',
+    textContent: '',
+    value: '',
+    style: {},
+    dataset: {},
+    className: '',
+    classList: { add: () => {}, remove: () => {}, toggle: () => {}, contains: () => false },
+    setAttribute: () => {},
+    getAttribute: () => '',
+    addEventListener: () => {},
+    appendChild: () => {},
+    removeChild: () => {},
+    remove: () => {},
+    querySelector: () => null,
+    querySelectorAll: () => []
+  });
+  const getEl = id => {
+    if (!els.has(id)) els.set(id, makeEl(id));
+    return els.get(id);
+  };
+  const noop = () => {};
+  const timers = [];
+  const intervals = [];
+  const sandbox = {
+    console,
+    setTimeout: (fn, ms) => { const id = setTimeout(fn, ms); timers.push(id); return id; },
+    clearTimeout,
+    setInterval: (fn, ms) => { const id = setInterval(fn, ms); intervals.push(id); return id; },
+    clearInterval,
+    URLSearchParams, Date, Math, JSON, Array, Object, String, Number, Boolean, Set, Map, Promise, RegExp, Error,
+    window: null,
+    document: {
+      body: { classList: { toggle: noop, add: noop, remove: noop, contains: () => false }, appendChild: noop },
+      documentElement: { style: { setProperty: noop }, setAttribute: noop, getAttribute: () => '' },
+      getElementById: getEl,
+      querySelectorAll: () => [],
+      addEventListener: noop,
+      removeEventListener: noop,
+      createElement: () => makeEl()
+    },
+    navigator: {},
+    localStorage: { getItem: () => null, setItem: noop, removeItem: noop },
+    sessionStorage: { getItem: () => null, setItem: noop, removeItem: noop }
+  };
+  sandbox.window = sandbox;
+  sandbox.window.addEventListener = noop;
+  sandbox.window.removeEventListener = noop;
+  sandbox.window.location = { origin: 'http://localhost:8080', pathname: '/', search: '' };
+  sandbox.window.scrollTo = noop;
+  sandbox.globalThis = sandbox;
+  vm.createContext(sandbox);
+
+  try {
+    for (const f of ['soundEngine.js', 'avatarEngine.js', 'parser.js', 'ai-studio.js', 'firebase-sync.js', 'script.js', 'arena-runner.js']) {
+      const code = fs.readFileSync(new URL(`../${f}`, import.meta.url), 'utf8');
+      vm.runInContext(code, sandbox, { filename: f });
+    }
+
+    // 1. Simulated live reattempt resets all prior state
+    const qs = [
+      { id: 'q1', type: 'single_mcq', stemMd: 'Q1?', options: [{ id: 'a', textMd: 'A' }, { id: 'b', textMd: 'B' }] },
+      { id: 'q2', type: 'single_mcq', stemMd: 'Q2?', options: [{ id: 'a', textMd: 'A' }, { id: 'b', textMd: 'B' }] }
+    ];
+    sandbox.QPState.runner = {
+      type: 'live',
+      isSimulated: true,
+      code: 'QP-1010',
+      playerName: 'Prajwal',
+      quiz: { id: 'qz1', title: 'Bio', questions: qs },
+      questions: qs,
+      session: { code: 'QP-1010', status: 'ended', title: 'Bio', currentQuestionIndex: 1, totalQuestions: 2 },
+      bots: [],
+      myGrade: { score: 2400, streak: 2, bestStreak: 2, rank: 1, correctCount: 2 },
+      answersByIdx: { 0: { choice: 'a' }, 1: { choice: 'a' } },
+      skippedByIdx: { 1: true },
+      liveFeedbackByIdx: { 0: { isCorrect: true } },
+      livePointsByIdx: { 0: { points: 1200, isCorrect: true } },
+      liveStreak: 2,
+      liveBestStreak: 2,
+      liveScoreLocal: 2400,
+      liveFinished: true,
+      liveReviewOpen: true,
+      showAttemptSummary: true,
+      showAnswerReview: true,
+      _xpRecorded: true,
+      _liveXpRecorded: true,
+      _matchTimeExpired: true,
+      viewIndex: 1
+    };
+    await sandbox.reattemptCurrentQuiz();
+    const afterSim = sandbox.QPState.runner;
+    assert.equal(afterSim.session.status, 'lobby');
+    assert.equal(Object.keys(afterSim.answersByIdx).length, 0);
+    assert.equal(Object.keys(afterSim.liveFeedbackByIdx).length, 0);
+    assert.equal(Object.keys(afterSim.livePointsByIdx).length, 0);
+    assert.equal(afterSim.liveScoreLocal, 0);
+    assert.equal(afterSim.liveStreak, 0);
+    assert.equal(afterSim.liveFinished, false);
+    assert.equal(afterSim.showAttemptSummary, false);
+    assert.equal(afterSim.showAnswerReview, false);
+    assert.equal(afterSim._xpRecorded, false);
+    assert.equal(afterSim._liveXpRecorded, false);
+    assert.equal(afterSim._matchTimeExpired, false);
+
+    // 2. Real ended live quiz reattempt opens fresh self-paced run instead of bouncing back to podium
+    let openedExam = false;
+    const origLookup = sandbox.QuizPilotFirebase.lookupQuizByPin;
+    sandbox.QuizPilotFirebase.lookupQuizByPin = async () => ({
+      quiz: { id: 'qz1', title: 'Bio', questions: qs },
+      liveSession: { code: 'QP-2020', status: 'ended', title: 'Bio' }
+    });
+    sandbox.QuizPilotFirebase.ensureAnonymousGuest = async () => ({ uid: 'u_player', isAnonymous: true });
+    sandbox.QPState.runner = {
+      type: 'live',
+      isSimulated: false,
+      code: 'QP-2020',
+      playerName: 'Prajwal',
+      quiz: { id: 'qz1', title: 'Bio', questions: qs, durationMinutes: 0 },
+      session: { code: 'QP-2020', status: 'ended', title: 'Bio' }
+    };
+    await sandbox.reattemptCurrentQuiz();
+    openedExam = sandbox.QPState.runner?.type === 'exam' && sandbox.QPState.runner?.mode === 'practice';
+    assert.equal(openedExam, true, 'Ended live quiz reattempt must start fresh practice runner');
+    sandbox.QuizPilotFirebase.lookupQuizByPin = origLookup;
+
+    // 3. getAttemptCorrectTotal computes accurate correct/total
+    assert.deepEqual(
+      { ...sandbox.getAttemptCorrectTotal({ correctCount: 18, incorrectCount: 2, unansweredCount: 5 }) },
+      { correct: 18, total: 25 }
+    );
+    assert.deepEqual(
+      { ...sandbox.getAttemptCorrectTotal({ correctCount: 3, results: [{}, {}, {}, {}] }) },
+      { correct: 3, total: 4 }
+    );
+    assert.deepEqual(
+      { ...sandbox.getAttemptCorrectTotal({ correctCount: 7, quizId: 'qz_len' }, [{ id: 'qz_len', questions: new Array(10).fill({}) }]) },
+      { correct: 7, total: 10 }
+    );
+
+    // 4. Host analytics shows correct/total per attempt; non-host/student is blocked
+    sandbox.QPState.workspace = {
+      quizzes: [{ id: 'qz1', title: 'Bio Quiz', questions: qs }],
+      attempts: [
+        { id: 'a1', quizId: 'qz1', quizTitle: 'Bio Quiz', participantName: 'Prajwal', score: 1500, maxScore: 3000, accuracyPct: 50, correctCount: 1, incorrectCount: 1, unansweredCount: 0, submittedAt: '2026-12-23T10:00:00Z' },
+        { id: 'a2', quizId: 'qz1', quizTitle: 'Bio Quiz', participantName: 'Prajwal', score: 3000, maxScore: 3000, accuracyPct: 100, correctCount: 2, incorrectCount: 0, unansweredCount: 0, submittedAt: '2026-12-23T10:15:00Z' }
+      ]
+    };
+    sandbox.QPState.user = { uid: 'guest_1', isAnonymous: true };
+    sandbox.QPState.appRoleMode = 'player';
+    sandbox.renderAnalyticsView();
+    assert.match(getEl('quizzesSubContainer').innerHTML, /Host Analytics Only/i);
+    assert.doesNotMatch(getEl('quizzesSubContainer').innerHTML, /1\/2 correct/);
+
+    sandbox.QPState.user = { uid: 'host_1', isAnonymous: false };
+    sandbox.QPState.appRoleMode = 'creator';
+    sandbox.renderAnalyticsView();
+    const hostHtml = getEl('quizzesSubContainer').innerHTML;
+    assert.match(hostHtml, /2 attempts · 1 retry/);
+    assert.match(hostHtml, /1\/2 correct/);
+    assert.match(hostHtml, /2\/2 correct/);
+
+    // 5. Runner source guarantees active live reattempt skips answer hydration & resets answers
+    const runnerSrc = fs.readFileSync(new URL('../arena-runner.js', import.meta.url), 'utf8');
+    assert.match(runnerSrc, /isReattempt && typeof FB\.resetLiveParticipantAnswers === 'function'/);
+    assert.match(runnerSrc, /!isReattempt && existingDoc\?\.answers/);
+    assert.match(runnerSrc, /'Correct', 'Total Questions'/);
+  } finally {
+    timers.forEach(id => clearTimeout(id));
+    intervals.forEach(id => clearInterval(id));
+  }
+});

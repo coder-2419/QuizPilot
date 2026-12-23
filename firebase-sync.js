@@ -1005,6 +1005,16 @@
     });
   }
 
+  async function resetLiveParticipantAnswers(code, uid) {
+    if (!db || !code || !uid || uid.startsWith('local_')) return;
+    const ref = db.collection('liveSessions').doc(code).collection('participants').doc(uid);
+    await ref.update({
+      answers: {},
+      isReady: false,
+      lastSeenAt: serverTs()
+    });
+  }
+
   // ========================================================================
   // Attempts & Moderation Reports
   // ========================================================================
@@ -1137,6 +1147,7 @@
     reportLiveProctorEvent,
     kickLiveParticipant,
     submitLiveAnswerAsParticipant,
+    resetLiveParticipantAnswers,
     saveAttempt,
     updateAttemptManualRegrade,
     submitAbuseReport,
