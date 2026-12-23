@@ -1,4 +1,4 @@
-const CACHE_NAME = 'quizpilot-v43';
+const CACHE_NAME = 'quizpilot-v44';
 const APP_SHELL = [
   './',
   './index.html',
