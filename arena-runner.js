@@ -1115,7 +1115,16 @@
 
     const uid = S.user && !S.user.isAnonymous ? S.user.uid : null;
     if (uid && FB.loadActiveHostedSessions) {
-      const remoteSessions = await FB.loadActiveHostedSessions(uid);
+      let remoteSessions = [];
+      try {
+        remoteSessions = await FB.loadActiveHostedSessions(uid, { throwOnError: true });
+      } catch (err) {
+        console.warn('restoreHostedRoomsOnBoot cloud error:', err);
+        const msg = err?.code === 'permission-denied'
+          ? 'Live room sync was blocked by Firestore rules. Deploy updated rules and retry.'
+          : (err?.message || 'Unable to sync live hosted rooms.');
+        root.showToast(msg);
+      }
       for (const s of remoteSessions) {
         if (!s || !s.code) continue;
         if (S.liveHosts[s.code]) {
@@ -1134,6 +1143,7 @@
               session: s,
               participants: {},
               bots: [],
+              hostPlayerStats: [],
               gradedSet: new Set()
             };
           }
@@ -1150,9 +1160,12 @@
         syncActiveHostAlias(S.activeHostCode);
       }
       persistHostedRoomsLocal();
+      if (S.activeTab === 'quizzes' && S.quizzesSubTab === 'live') {
+        renderLiveHostConsole();
+      }
       try {
         const lastView = JSON.parse(localStorage.getItem('quizpilot_last_view_v1') || 'null');
-        if (lastView && lastView.tab === 'quizzes' && lastView.quizzesSubTab === 'live' && S.appRoleMode === 'creator') {
+        if (lastView && lastView.tab === 'quizzes' && lastView.quizzesSubTab === 'live' && S.appRoleMode === 'creator' && S.quizzesSubTab !== 'live') {
           navigateTo('quizzes', 'live');
         }
       } catch {}
@@ -1359,34 +1372,49 @@
       // Open the Host Squad Lobby as a dedicated page within the app
       S.liveHostFullscreen = false;
       navigateTo('quizzes', 'live');
-      root.showToast(`Squad Lobby ${session.code} launched! You can launch more quizzes anytime.`);
+      if (session._localOnly) {
+        root.showToast(`Lobby ${session.code} created locally only — cloud sync failed (${session._syncError || 'check network/rules'}).`);
+      } else {
+        root.showToast(`Squad Lobby ${session.code} launched! You can launch more quizzes anytime.`);
+      }
     } catch (err) {
       console.error('launchHostLiveRoom error:', err);
       root.showAppPrompt({ title: 'Could Not Launch Lobby', message: err?.message || 'Unable to launch the Squad Lobby right now.' });
     }
   }
 
-  async function hostRecomputeScoresAndLeaderboard(code = null) {
-    const H = code ? (S.liveHosts?.[code] || S.liveHost) : S.liveHost;
-    if (!H) return;
-    const qs = H.fullQuestions;
-    const allPlayers = [
-      ...Object.values(H.participants).map(p => ({ ...p, isBot: false })),
-      ...H.bots
-    ];
-    const rankings = [];
+  function toPublicLeaderboardEntries(list) {
+    return (Array.isArray(list) ? list : []).map(r => ({
+      uid: r?.uid || '',
+      name: r?.name || r?.displayName || 'Player',
+      score: Number(r?.score) || 0,
+      avatarConfig: r?.avatarConfig || null,
+      level: Number(r?.level) || 1
+    }));
+  }
 
-    for (const pl of allPlayers) {
+  function computeHostLivePlayerStats(room) {
+    if (!room) return [];
+    const qs = room.fullQuestions || [];
+    const totalQ = qs.length || Number(room.session?.totalQuestions) || 0;
+    const curIdx = Number(room.session?.currentQuestionIndex) || 0;
+    const allPlayers = [
+      ...Object.values(room.participants || {}).map(p => ({ ...p, isBot: false })),
+      ...(room.bots || [])
+    ];
+    const stats = allPlayers.map(pl => {
       let score = 0;
       let streak = 0;
       let bestStreak = 0;
       let correctCount = 0;
+      let attemptedCount = 0;
       let lastDelta = 0;
       let lastCorrect = null;
 
       qs.forEach((q, idx) => {
         const sub = pl.answers?.[idx];
         if (!sub) { streak = 0; return; }
+        attemptedCount++;
         const g = E.gradeQuestion(q, sub.answer);
         if (g.isCorrect) {
           correctCount++;
@@ -1395,39 +1423,50 @@
           const speedBonus = Math.max(0, 500 - Math.round((sub.elapsedMs || 4000) / 30));
           const pts = 1000 + speedBonus + Math.min(streak - 1, 5) * 150;
           score += pts;
-          if (idx === H.session.currentQuestionIndex) { lastDelta = pts; lastCorrect = true; }
+          if (idx === curIdx) { lastDelta = pts; lastCorrect = true; }
         } else {
           streak = 0;
-          if (idx === H.session.currentQuestionIndex) { lastDelta = 0; lastCorrect = false; }
+          if (idx === curIdx) { lastDelta = 0; lastCorrect = false; }
         }
       });
 
-      const totalQ = qs.length || 1;
-      rankings.push({
-        uid: pl.uid,
+      return {
+        uid: pl.uid || '',
         name: pl.displayName || 'Player',
         score,
         streak,
         bestStreak,
+        attemptedCount,
         correctCount,
-        accuracyPct: Math.round((correctCount / totalQ) * 100),
+        totalQuestions: totalQ,
+        accuracyPct: Math.round((correctCount / Math.max(1, totalQ)) * 100),
         avatarConfig: pl.avatarConfig || (Av ? Av.generateBotAvatarConfig(pl.uid || pl.displayName) : null),
-        level: pl.level || 1,
+        level: Number(pl.level) || 1,
         lastQuestionCorrect: lastCorrect,
         lastPointsDelta: lastDelta,
         isBot: Boolean(pl.isBot)
-      });
-    }
+      };
+    });
 
-    rankings.sort((a, b) => b.score - a.score || b.correctCount - a.correctCount);
-    H.session.leaderboard = rankings.slice(0, 12);
+    stats.sort((a, b) => b.score - a.score || b.correctCount - a.correctCount || b.attemptedCount - a.attemptedCount);
+    return stats;
+  }
+
+  async function hostRecomputeScoresAndLeaderboard(code = null) {
+    const H = code ? (S.liveHosts?.[code] || S.liveHost) : S.liveHost;
+    if (!H) return;
+    const rankings = computeHostLivePlayerStats(H);
+    H.hostPlayerStats = rankings;
+    // Public leaderboard strictly exposes ONLY identity + score — never attempted/correct/accuracy/streak!
+    H.session.leaderboard = toPublicLeaderboardEntries(rankings.slice(0, 12));
     H.session.participantCount = rankings.length;
 
     if (FB.db && H.session.hostUid !== 'local_host') {
       for (let i = 0; i < rankings.length; i++) {
         const r = rankings[i];
         if (!r.isBot) {
-          FB.writeLiveGradeForParticipant(H.code, r.uid, { ...r, rank: i + 1 }).catch(() => {});
+          const { totalQuestions: _tq, ...privateGrade } = r;
+          FB.writeLiveGradeForParticipant(H.code, r.uid, { ...privateGrade, rank: i + 1 }).catch(() => {});
         }
       }
       FB.updateLiveSessionHost(H.code, {
@@ -1616,7 +1655,8 @@
 
     const st = H.session;
     const q = H.fullQuestions[st.currentQuestionIndex];
-    const lb = st.leaderboard || [];
+    const hostStats = computeHostLivePlayerStats(H);
+    const totalRoomQ = H.fullQuestions.length || Number(st.totalQuestions) || 0;
     const roster = [
       ...Object.values(H.participants).map(p => ({ ...p, isBot: false })),
       ...H.bots
@@ -1635,6 +1675,7 @@
           }).join('')}
         </div>
         <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button type="button" class="btn-party btn-party-subtle btn-tier-sm" onclick="syncCreatorStudioNow()">↻ Sync</button>
           <button type="button" class="btn-party btn-party-sky btn-tier-sm" onclick="navigateTo('quizzes','builder')">+ Host Another Quiz</button>
           <button type="button" class="btn-party btn-party-crimson btn-tier-sm" onclick="closeHostedRoom('${E.escapeAttr(st.code)}')">✕ Close Room</button>
         </div>
@@ -1686,19 +1727,38 @@
         </div>
 
         <div class="game-card">
-          <h3 style="font-size:1.25rem; margin-bottom:10px;">🏆 LIVE STANDINGS</h3>
-          <div class="aaa-leaderboard-table">
-            ${lb.map((p, rank) => `
-              <div class="aaa-lb-row">
-                <strong style="color:var(--gold);">#${rank + 1}</strong>
-                <div class="aaa-lb-portrait">${Av ? Av.renderAvatarHtml(p.avatarConfig, { mode: 'portrait', animate: false }) : ''}</div>
-                <span style="font-weight:700;">${E.escapeHtml(p.name)}</span>
-                <span class="aaa-lb-col-hide-sm" style="color:var(--gold); font-size:0.82rem;">${p.streak >= 2 ? `🔥 ${p.streak}x` : ''}</span>
-                <span class="aaa-lb-col-hide-sm"></span>
-                <strong style="text-align:right;">${p.score} pts</strong>
-              </div>
-            `).join('') || '<p style="color:var(--text-sub); font-size:0.88rem;">Waiting for players or round submissions.</p>'}
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+            <h3 style="font-size:1.25rem;">🏆 LIVE STANDINGS</h3>
+            <span class="game-pill pill-neutral" style="font-size:0.7rem;">HOST ONLY · PRIVATE</span>
           </div>
+          ${hostStats.length ? `
+            <div class="aaa-host-lb-table">
+              <div class="aaa-host-lb-head" aria-hidden="true">
+                <span>#</span>
+                <span></span>
+                <span>Player</span>
+                <span style="text-align:center;">Attempted</span>
+                <span style="text-align:center;">Correct</span>
+                <span style="text-align:right;">Score</span>
+              </div>
+              ${hostStats.map((p, rank) => `
+                <div class="aaa-host-lb-row">
+                  <strong style="color:var(--gold); font-family:var(--font-mono);">#${rank + 1}</strong>
+                  <div class="aaa-lb-portrait">${Av ? Av.renderAvatarHtml(p.avatarConfig, { mode: 'portrait', animate: false }) : ''}</div>
+                  <div class="aaa-host-lb-player">
+                    <strong>${E.escapeHtml(p.name)}</strong>
+                    ${p.isBot ? `<span class="game-pill pill-neutral" style="font-size:0.62rem; padding:1px 6px;">BOT</span>` : ''}
+                  </div>
+                  <div class="aaa-host-lb-stats">
+                    <span class="aaa-host-lb-stat" data-label="Attempted">${p.attemptedCount}/${totalRoomQ}</span>
+                    <span class="aaa-host-lb-stat is-correct" data-label="Correct">${p.correctCount}</span>
+                  </div>
+                  <strong class="aaa-host-lb-score">${p.score} pts</strong>
+                </div>
+              `).join('')}
+            </div>
+            <p style="font-size:0.76rem; color:var(--text-sub); margin-top:10px;">Players only see scores on the leaderboard — attempted and correct counts stay visible only to you.</p>
+          ` : '<p style="color:var(--text-sub); font-size:0.88rem;">Waiting for players or round submissions.</p>'}
         </div>
       </div>
 
@@ -1867,15 +1927,32 @@
       ov.appendChild(shield);
     }
     const isShot = reason === 'screenshot';
+    // Best-effort clear text selection whenever the privacy shield triggers
+    try { window.getSelection?.()?.removeAllRanges?.(); } catch {}
     shield.innerHTML = `
       <div class="runner-privacy-card">
         <div class="runner-privacy-icon" aria-hidden="true">${isShot ? '📸' : '🛡️'}</div>
-        <h3>${isShot ? 'Screenshot Attempt Logged' : 'Quiz Hidden in Background'}</h3>
+        <h3>${isShot ? 'Screenshot Blocked &amp; Logged' : 'Quiz Hidden in Background'}</h3>
         <p>${isShot
-          ? 'A screenshot or screen-capture shortcut was detected and logged for host review.'
-          : 'You left the quiz window or sent the browser to the background. This activity has been logged.'}</p>
+          ? 'Screenshots and screen-capture shortcuts are not allowed during the quiz. This attempt has been logged for host review.'
+          : 'You left the quiz window or sent the browser to the background. The question is hidden until you return, and this event was logged.'}</p>
         <button type="button" class="btn-party btn-party-coral" onclick="hidePrivacyShield()">Tap to Return to Quiz</button>
       </div>`;
+  }
+
+  function tryClearClipboardOnCapture() {
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        navigator.clipboard.writeText('').catch(() => {});
+      }
+    } catch {}
+    try { window.getSelection?.()?.removeAllRanges?.(); } catch {}
+  }
+
+  function isEditableTarget(el) {
+    if (!el || !el.tagName) return false;
+    const tag = String(el.tagName).toUpperCase();
+    return tag === 'INPUT' || tag === 'TEXTAREA' || Boolean(el.isContentEditable);
   }
 
   function hidePrivacyShield() {
@@ -1897,18 +1974,27 @@
     if (!R) return;
     const isActiveTest = (R.type === 'exam' && R.phase === 'active') || (R.type === 'live' && R.session?.status === 'active');
     if (isActiveTest) {
+      const upperKey = String(e.key || '').toUpperCase();
       if (isScreenshotShortcutEvent(e)) {
         if (typeof e.preventDefault === 'function') e.preventDefault();
+        if (typeof e.stopPropagation === 'function') e.stopPropagation();
+        tryClearClipboardOnCapture();
         recordIntegrityViolation('screenshot_attempt');
         showPrivacyShield('screenshot');
         return;
       }
-      if ((e.ctrlKey || e.metaKey) && String(e.key || '').toUpperCase() === 'P') {
+      if ((e.ctrlKey || e.metaKey) && ['P', 'S', 'U'].includes(upperKey)) {
         if (typeof e.preventDefault === 'function') e.preventDefault();
-        recordIntegrityViolation('print_or_pdf_attempt');
+        recordIntegrityViolation(upperKey === 'P' ? 'print_or_pdf_attempt' : 'copy_attempt');
         return;
       }
-      if (e.key === 'F12' || ((e.ctrlKey || e.metaKey) && e.shiftKey && ['I', 'J', 'C'].includes(String(e.key || '').toUpperCase()))) {
+      if (!isEditableTarget(e.target) && (e.ctrlKey || e.metaKey) && ['C', 'X', 'A'].includes(upperKey)) {
+        if (typeof e.preventDefault === 'function') e.preventDefault();
+        try { window.getSelection?.()?.removeAllRanges?.(); } catch {}
+        if (upperKey !== 'A') recordIntegrityViolation('copy_attempt');
+        return;
+      }
+      if (e.key === 'F12' || ((e.ctrlKey || e.metaKey) && e.shiftKey && ['I', 'J', 'C'].includes(upperKey))) {
         if (typeof e.preventDefault === 'function') e.preventDefault();
         recordIntegrityViolation('devtools_shortcut');
         return;
@@ -2167,13 +2253,24 @@
     if (!R) return;
     const isActiveTest = (R.type === 'exam' && R.phase === 'active') || (R.type === 'live' && R.session?.status === 'active');
     if (isActiveTest && isScreenshotShortcutEvent(e)) {
+      if (typeof e.preventDefault === 'function') e.preventDefault();
+      tryClearClipboardOnCapture();
       recordIntegrityViolation('screenshot_attempt');
       showPrivacyShield('screenshot');
     }
   }
 
+  function onRunnerSelectOrDrag(e) {
+    const R = S.runner;
+    if (!R) return;
+    const isActiveTest = (R.type === 'exam' && R.phase === 'active') || (R.type === 'live' && R.session?.status === 'active');
+    if (!isActiveTest || isEditableTarget(e?.target)) return;
+    if (typeof e?.preventDefault === 'function') e.preventDefault();
+  }
+
   function onRunnerBeforePrint() {
     recordIntegrityViolation('print_or_pdf_attempt');
+    showPrivacyShield('screenshot');
   }
 
   function onRunnerContextMenu(e) {
@@ -2181,20 +2278,25 @@
     if (!R) return;
     const isActiveTest = (R.type === 'exam' && R.phase === 'active') || (R.type === 'live' && R.session?.status === 'active');
     if (!isActiveTest) return;
-    if (e?.target && ['INPUT', 'TEXTAREA'].includes(e.target.tagName)) return;
+    if (isEditableTarget(e?.target)) return;
     if (typeof e?.preventDefault === 'function') e.preventDefault();
     recordIntegrityViolation('context_menu_attempt');
   }
 
   function attachRunnerIntegrityListeners() {
     detachRunnerIntegrityListeners();
+    const ov = document.getElementById('runnerOverlay');
+    if (ov) ov.classList.add('is-anti-copy');
     document.addEventListener('visibilitychange', onRunnerVisibilityChange);
     document.addEventListener('fullscreenchange', onRunnerFullscreenChange);
     document.addEventListener('webkitfullscreenchange', onRunnerFullscreenChange);
     document.addEventListener('keydown', onArenaKeyDown, true);
     document.addEventListener('keyup', onRunnerKeyUp, true);
     document.addEventListener('copy', onRunnerCopyPaste, true);
+    document.addEventListener('cut', onRunnerCopyPaste, true);
     document.addEventListener('paste', onRunnerCopyPaste, true);
+    document.addEventListener('selectstart', onRunnerSelectOrDrag, true);
+    document.addEventListener('dragstart', onRunnerSelectOrDrag, true);
     document.addEventListener('contextmenu', onRunnerContextMenu, true);
     window.addEventListener('blur', onRunnerWindowBlur);
     window.addEventListener('focus', onRunnerWindowFocus);
@@ -2203,13 +2305,18 @@
   }
 
   function detachRunnerIntegrityListeners() {
+    const ov = document.getElementById('runnerOverlay');
+    if (ov) ov.classList.remove('is-anti-copy');
     document.removeEventListener('visibilitychange', onRunnerVisibilityChange);
     document.removeEventListener('fullscreenchange', onRunnerFullscreenChange);
     document.removeEventListener('webkitfullscreenchange', onRunnerFullscreenChange);
     document.removeEventListener('keydown', onArenaKeyDown, true);
     document.removeEventListener('keyup', onRunnerKeyUp, true);
     document.removeEventListener('copy', onRunnerCopyPaste, true);
+    document.removeEventListener('cut', onRunnerCopyPaste, true);
     document.removeEventListener('paste', onRunnerCopyPaste, true);
+    document.removeEventListener('selectstart', onRunnerSelectOrDrag, true);
+    document.removeEventListener('dragstart', onRunnerSelectOrDrag, true);
     document.removeEventListener('contextmenu', onRunnerContextMenu, true);
     window.removeEventListener('blur', onRunnerWindowBlur);
     window.removeEventListener('focus', onRunnerWindowFocus);
@@ -2337,9 +2444,21 @@
     if (!R) return;
     const activeExam = R.type === 'exam' && R.phase === 'active';
     const activeLive = R.type === 'live' && R.session?.status === 'active';
-    if (activeExam || activeLive) {
-      recordIntegrityViolation(e.type === 'paste' ? 'paste_attempt' : 'copy_attempt');
+    if (!activeExam && !activeLive) return;
+    const evtType = String(e?.type || '');
+    const isPaste = evtType === 'paste';
+    const allowInputPaste = isPaste && isEditableTarget(e?.target);
+    if (!allowInputPaste) {
+      if (typeof e?.preventDefault === 'function') e.preventDefault();
+      if (typeof e?.stopPropagation === 'function') e.stopPropagation();
+      if ((evtType === 'copy' || evtType === 'cut') && e?.clipboardData && typeof e.clipboardData.setData === 'function') {
+        try { e.clipboardData.setData('text/plain', ''); } catch {}
+      }
+      if (!isPaste) {
+        try { window.getSelection?.()?.removeAllRanges?.(); } catch {}
+      }
     }
+    recordIntegrityViolation(isPaste ? 'paste_attempt' : 'copy_attempt');
   }
 
   function setHudRoomPill(code) {
@@ -2651,7 +2770,7 @@
         renderLiveParticipantOverlay();
       });
 
-      liveUnsubRunnerPlayers = FB.db.collection('liveSessions').doc(code).collection('participants').onSnapshot(snap => {
+      liveUnsubRunnerPlayers = FB.db.collection('liveSessions').doc(code).collection('roster').onSnapshot(snap => {
         if (!S.runner) return;
         const map = {};
         snap.docs.forEach(d => { map[d.id] = d.data(); });
@@ -2848,16 +2967,13 @@
         R.session.leaderboard = buildSimLeaderboard(R);
       } else if (!Array.isArray(R.session.leaderboard) || !R.session.leaderboard.length) {
         const myAv = S.profile?.avatarConfig || (Av ? Av.loadLocalAvatarConfig() : null);
-        R.session.leaderboard = [{
+        R.session.leaderboard = toPublicLeaderboardEntries([{
           uid: R.uid,
           name: R.playerName,
           score: R.myGrade?.score || 0,
-          streak: R.myGrade?.streak || 0,
-          bestStreak: R.myGrade?.bestStreak || 0,
-          correctCount: R.myGrade?.correctCount || 0,
-          accuracyPct: Math.round(((R.myGrade?.correctCount || 0) / Math.max(1, R.session.totalQuestions || 1)) * 100),
-          avatarConfig: myAv
-        }];
+          avatarConfig: myAv,
+          level: R.myLevel || 1
+        }]);
       }
       recordXpAndAttemptAfterLiveMatch(R);
       if (Sfx) Sfx.podium();
@@ -2908,31 +3024,26 @@
   }
 
   function buildSimLeaderboard(R) {
-    const totalQ = (R.quiz.questions || []).length || 1;
     const myAv = S.profile?.avatarConfig || (Av ? Av.loadLocalAvatarConfig() : null);
     const list = [
       {
         uid: R.uid,
         name: R.playerName,
         score: R.myGrade.score || 0,
-        streak: R.myGrade.streak || 0,
-        bestStreak: R.myGrade.bestStreak || R.myGrade.streak || 0,
         correctCount: R.myGrade.correctCount || 0,
-        accuracyPct: Math.round(((R.myGrade.correctCount || 0) / totalQ) * 100),
-        avatarConfig: myAv
+        avatarConfig: myAv,
+        level: R.myLevel || 1
       },
       ...R.bots.map(b => ({
         uid: b.uid,
         name: b.name,
         score: b.score || 0,
-        streak: b.streak || 0,
-        bestStreak: b.bestStreak || 0,
         correctCount: b.correctCount || 0,
-        accuracyPct: Math.round(((b.correctCount || 0) / totalQ) * 100),
-        avatarConfig: b.avatarConfig
+        avatarConfig: b.avatarConfig,
+        level: b.level || 1
       }))
     ].sort((a, b) => b.score - a.score || b.correctCount - a.correctCount);
-    return list;
+    return toPublicLeaderboardEntries(list);
   }
 
   async function recordXpAndAttemptAfterLiveMatch(R) {
@@ -3335,8 +3446,8 @@
                   ${Av ? Av.renderAvatarHtml(avCfg, { mode: 'full', animate: true, interactive: true }) : ''}
                   <div class="podium-pedestal">
                     <div style="font-family:var(--font-display); font-size:1.35rem; font-weight:700; color:${rank === 1 ? 'var(--marigold-lip)' : 'var(--text-primary)'};">${medal}</div>
-                    <div style="font-weight:700; font-size:0.95rem; margin:2px 0;">${E.escapeHtml(entry.name)}</div>
-                    <div style="font-size:0.84rem; font-family:var(--font-mono); color:var(--text-secondary);">${entry.score} PTS</div>
+                    <div class="podium-name">${E.escapeHtml(entry.name)}</div>
+                    <div class="podium-score">${entry.score} PTS</div>
                   </div>
                 </div>`;
             }).join('')}
@@ -3360,13 +3471,11 @@
           <h3 style="font-size:1.35rem; margin-bottom:12px;">🏆 FULL MATCH LEADERBOARD</h3>
           <div class="aaa-leaderboard-table">
             ${leaderboard.map((p, i) => `
-              <div class="aaa-lb-row ${p.uid === selfUid ? 'is-self' : ''}">
+              <div class="aaa-lb-row is-score-only ${p.uid === selfUid ? 'is-self' : ''}">
                 <strong style="font-family:var(--font-mono); font-size:1.05rem; color:${i === 0 ? 'var(--marigold-lip)' : 'var(--text-primary)'};">#${i + 1}</strong>
                 <div class="aaa-lb-portrait">${Av ? Av.renderAvatarHtml(p.avatarConfig || (Av ? Av.generateBotAvatarConfig(p.name) : null), { mode: 'portrait', animate: false }) : ''}</div>
-                <strong style="font-size:0.95rem;">${E.escapeHtml(p.name)}</strong>
-                <span class="aaa-lb-col-hide-sm" style="font-family:var(--font-mono); color:var(--text-secondary); font-size:0.82rem;">${p.accuracyPct ?? 0}% ACC</span>
-                <span class="aaa-lb-col-hide-sm" style="font-family:var(--font-mono); color:var(--marigold-lip); font-size:0.82rem; font-weight:700;">🔥 ${p.bestStreak ?? p.streak ?? 0}</span>
-                <strong style="font-family:var(--font-mono); font-size:1.05rem; text-align:right;">${p.score} PTS</strong>
+                <strong style="font-size:0.95rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${E.escapeHtml(p.name)}</strong>
+                <strong style="font-family:var(--font-mono); font-size:1.05rem; text-align:right; white-space:nowrap;">${Number(p.score) || 0} PTS</strong>
               </div>
             `).join('')}
           </div>
@@ -3761,6 +3870,12 @@
     return openExamRunner(quiz, mode, playerName);
   }
 
+  function renderAntiCaptureWatermarkHtml(R) {
+    const label = `${E.escapeHtml(R?.playerName || 'Guest')}${R?.code || R?.quiz?.joinCode ? ` · ${E.escapeHtml(R.code || R.quiz.joinCode)}` : ''}`;
+    const cells = Array.from({ length: 12 }, () => `<span>${label}</span>`).join('');
+    return `<div class="runner-watermark-layer" aria-hidden="true">${cells}</div>`;
+  }
+
   function renderLiveParticipantOverlay() {
     const ov = document.getElementById('runnerOverlay');
     const R = S.runner;
@@ -3846,23 +3961,21 @@
         return;
       }
       const lb = (st.leaderboard && st.leaderboard.length)
-        ? st.leaderboard
-        : Object.values(R.remotePlayers || {}).map(p => ({
+        ? toPublicLeaderboardEntries(st.leaderboard)
+        : toPublicLeaderboardEntries(Object.values(R.remotePlayers || {}).map(p => ({
             uid: p.uid || '',
             name: p.displayName || 'Player',
             avatarConfig: p.avatarConfig || null,
             score: Number(p.score) || 0,
-            accuracyPct: Number(p.accuracyPct) || 0,
-            bestStreak: Number(p.bestStreak) || 0
-          })).sort((a, b) => b.score - a.score);
-      const fallbackLb = lb.length ? lb : [{
+            level: Number(p.level) || 1
+          }))).sort((a, b) => b.score - a.score);
+      const fallbackLb = lb.length ? lb : toPublicLeaderboardEntries([{
         uid: R.uid,
         name: R.playerName,
         avatarConfig: S.profile?.avatarConfig || (Av ? Av.loadLocalAvatarConfig() : null),
         score: R.myGrade.score || 0,
-        accuracyPct: Math.round(((Object.keys(R.answersByIdx || {}).length) / Math.max(1, R.questions?.length || st.totalQuestions || 1)) * 100),
-        bestStreak: R.myGrade.bestStreak || 0
-      }];
+        level: R.myLevel || 1
+      }]);
       ov.innerHTML = renderVictoryPodiumAndLeaderboardHtml({
         title: st.title,
         leaderboard: fallbackLb,
@@ -3964,6 +4077,7 @@
       </div>
 
       <div class="runner-body">
+        ${renderAntiCaptureWatermarkHtml(R)}
         <div class="runner-arena-grid ${R.questions?.length > 1 ? 'has-sidebar' : ''}">
           <div class="runner-main-col">
             ${totalLiveQ > 40 ? `
@@ -4606,6 +4720,8 @@
     const R = S.runner;
     if (!R || R.type !== 'live') return;
     hidePrivacyShield();
+    const ov = document.getElementById('runnerOverlay');
+    if (ov) ov.classList.remove('is-anti-copy');
     R.liveReviewOpen = false;
     if (R.isSimulated) {
       R.session.status = 'ended';
@@ -4632,6 +4748,8 @@
 
     clearInterval(runnerTimerHandle);
     hidePrivacyShield();
+    const ovSubmit = document.getElementById('runnerOverlay');
+    if (ovSubmit) ovSubmit.classList.remove('is-anti-copy');
     clearExamRecoveryKeys();
     if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(() => {});
 
@@ -4873,19 +4991,17 @@
         uid: b.uid,
         name: b.name,
         avatarConfig: b.avatarConfig,
-        accuracyPct: Math.min(98, Math.max(48, Math.round((a.accuracyPct || 65) + (bi === 0 ? 8 : -7 * bi)))),
-        bestStreak: Math.max(1, 4 - bi),
+        level: b.level || 1,
         score: Math.max(200, Math.round((a.score || 1) * 100 + (bi === 0 ? 120 : -80 * bi)))
       }));
       const myRow = {
         uid: R.uid,
         name: R.playerName,
         avatarConfig: myAv,
-        accuracyPct: a.accuracyPct || 0,
-        bestStreak: a.correctCount || 0,
+        level: R.myLevel || 1,
         score: isPending ? 0 : Math.round((a.score || 0) * 100)
       };
-      const lb = isPending ? [myRow] : [myRow, ...rivalBots].sort((x, y) => y.score - x.score);
+      const lb = toPublicLeaderboardEntries(isPending ? [myRow] : [myRow, ...rivalBots].sort((x, y) => y.score - x.score));
 
       ov.innerHTML = renderVictoryPodiumAndLeaderboardHtml({
         title: R.quiz.title,
@@ -4938,6 +5054,7 @@
       </div>
 
       <div class="runner-body">
+        ${renderAntiCaptureWatermarkHtml(R)}
         <div class="runner-arena-grid ${R.questions.length > 1 ? 'has-sidebar' : ''}">
           <div class="runner-main-col">
             ${R.questions.length > 40 ? `
@@ -5538,6 +5655,9 @@
     onRunnerKeyUp,
     onRunnerWindowBlur,
     onRunnerWindowFocus,
+    onRunnerCopyPaste,
+    onRunnerSelectOrDrag,
+    onRunnerContextMenu,
     onRunnerBeforePrint,
     onRunnerVisibilityChange,
     onRunnerPageHide,
@@ -5567,6 +5687,8 @@
     resumePausedLiveQuiz,
     buildShuffledLiveQuestions,
     buildPlayerRetryGroups,
+    toPublicLeaderboardEntries,
+    computeHostLivePlayerStats,
     pauseAndExitExam,
     resumeSavedExam,
     beginActiveExamPhase,

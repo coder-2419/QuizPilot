@@ -146,7 +146,7 @@ rules_version = '2';
 //   - status: string (required, in ['draft', 'published', 'closed'])
 //   - createdAt: timestamp (required, immutable or recent serverTs re-save)
 //
-// Collection: liveSessions
+// Collection: liveSessions (get: authenticated; list: host-filtered via hostUid == auth.uid)
 // Document ID: {code}
 // Fields:
 //   - code: string (required, immutable, == doc code, ^[A-Z0-9-]{3,20}$)
@@ -160,6 +160,8 @@ rules_version = '2';
 //   - currentQuestionIndex: int (required, >= 0, <= 500)
 //   - totalQuestions: int (required, >= 0, <= 500)
 //   - questionStartedAtMs: number (required, >= 0)
+//   - matchStartedAtMs: number | null (optional, >= 0)
+//   - durationMinutes: number (optional, >= 0, <= 1440)
 //   - questionDurationSec: number (required, >= 5, <= 3600)
 //   - pacingMode: string (required, in ['timed', 'host', 'self'])
 //   - showLeaderboard: bool (required)
@@ -171,7 +173,7 @@ rules_version = '2';
 //   - participantCount: int (required, >= 0, <= 100000)
 //   - updatedAt: timestamp (required, recent)
 //
-// Subcollection: liveSessions/{code}/participants
+// Subcollection: liveSessions/{code}/participants (read: owner or live session host only)
 // Document ID: {uid}
 // Fields:
 //   - uid: string (required, immutable, == doc uid, <= 128 chars)
@@ -185,7 +187,18 @@ rules_version = '2';
 //   - cheatFlags: list (optional, <= 50 items)
 //   - lastSeenAt: timestamp (required, recent)
 //
-// Subcollection: liveSessions/{code}/grades
+// Subcollection: liveSessions/{code}/roster (minimal lobby presence; read: signed-in incl. anonymous guests)
+// Document ID: {uid}
+// Fields:
+//   - uid: string (required, immutable, == doc uid, <= 128 chars)
+//   - displayName: string (required, 1..60 chars)
+//   - avatarConfig: map | null (optional, <= 15 keys)
+//   - level: number (optional, >= 1, <= 10000)
+//   - isReady: bool (optional)
+//   - joinedAt: timestamp (required, immutable, recent on create)
+//   - lastSeenAt: timestamp (required, recent)
+//
+// Subcollection: liveSessions/{code}/grades (read: owner or live session host only; host-only write)
 // Document ID: {uid}
 // Fields:
 //   - uid: string (required, immutable, == doc uid, <= 128 chars)
@@ -194,6 +207,7 @@ rules_version = '2';
 //   - streak: int (required, >= 0, <= 1000)
 //   - bestStreak: int (required, >= 0, <= 1000)
 //   - correctCount: int (required, >= 0, <= 1000)
+//   - attemptedCount: int (optional, >= 0, <= 1000)
 //   - accuracyPct: number (optional, >= 0, <= 100)
 //   - avatarConfig: map | null (optional, <= 15 keys)
 //   - level: number (optional, >= 1, <= 10000)
@@ -690,6 +704,20 @@ service cloud.firestore {
         isRecent(data.lastSeenAt);
     }
 
+    function isValidLiveRoster(data, uid) {
+      return hasRequiredFields(['uid', 'displayName', 'joinedAt', 'lastSeenAt']) &&
+        hasOnlyAllowedFields([
+          'uid', 'displayName', 'avatarConfig', 'level', 'isReady', 'joinedAt', 'lastSeenAt'
+        ]) &&
+        data.uid is string && data.uid == uid && data.uid.size() <= 128 &&
+        isValidString(data.displayName, 1, 60) &&
+        (!('avatarConfig' in data) || isValidAvatarConfig(data.avatarConfig)) &&
+        (!('level' in data) || (data.level is number && data.level >= 1 && data.level <= 10000)) &&
+        (!('isReady' in data) || data.isReady is bool) &&
+        data.joinedAt is timestamp &&
+        isRecent(data.lastSeenAt);
+    }
+
     function isValidLiveGrade(data, uid) {
       return hasRequiredFields([
           'uid', 'name', 'score', 'streak', 'bestStreak', 'correctCount',
@@ -697,7 +725,7 @@ service cloud.firestore {
         ]) &&
         hasOnlyAllowedFields([
           'uid', 'name', 'score', 'streak', 'bestStreak', 'correctCount',
-          'accuracyPct', 'avatarConfig', 'level',
+          'attemptedCount', 'accuracyPct', 'avatarConfig', 'level',
           'lastQuestionCorrect', 'lastPointsDelta', 'isBot', 'rank', 'updatedAt'
         ]) &&
         data.uid is string && data.uid == uid && data.uid.size() <= 128 &&
@@ -706,6 +734,7 @@ service cloud.firestore {
         data.streak is int && data.streak >= 0 && data.streak <= 1000 &&
         data.bestStreak is int && data.bestStreak >= 0 && data.bestStreak <= 1000 &&
         data.correctCount is int && data.correctCount >= 0 && data.correctCount <= 1000 &&
+        (!('attemptedCount' in data) || (data.attemptedCount is int && data.attemptedCount >= 0 && data.attemptedCount <= 1000)) &&
         (!('accuracyPct' in data) || (data.accuracyPct is number && data.accuracyPct >= 0 && data.accuracyPct <= 100)) &&
         (!('avatarConfig' in data) || isValidAvatarConfig(data.avatarConfig)) &&
         (!('level' in data) || (data.level is number && data.level >= 1 && data.level <= 10000)) &&
@@ -921,10 +950,11 @@ service cloud.firestore {
         resource.data.ownerUid == request.auth.uid;
     }
 
-    // 6. Live Sessions, Participants & Host-Authoritative Grades
+    // 6. Live Sessions, Private Participants, Public Lobby Roster & Host-Authoritative Grades
     match /liveSessions/{code} {
       allow get: if isAuthenticated();
-      allow list: if false;
+      allow list: if isAuthenticated() &&
+        resource.data.hostUid == request.auth.uid;
       allow create: if isAuthenticated() &&
         request.resource.data.hostUid == request.auth.uid &&
         request.resource.data.status == 'lobby' &&
@@ -938,7 +968,8 @@ service cloud.firestore {
         resource.data.hostUid == request.auth.uid;
 
       match /participants/{uid} {
-        allow read: if isSignedIn();
+        allow read: if isAuthenticated() &&
+          (request.auth.uid == uid || isLiveSessionHost(code));
         allow create: if isOwner(uid) &&
           uidUnchanged() &&
           exists(/databases/$(database)/documents/liveSessions/$(code)) &&
@@ -954,6 +985,24 @@ service cloud.firestore {
           ]) &&
           request.resource.data.tabSwitches >= resource.data.tabSwitches &&
           isValidLiveParticipant(request.resource.data, code, uid);
+        allow delete: if isLiveSessionHost(code);
+      }
+
+      match /roster/{uid} {
+        allow read: if isSignedIn();
+        allow create: if isOwner(uid) &&
+          uidUnchanged() &&
+          exists(/databases/$(database)/documents/liveSessions/$(code)) &&
+          isRecent(request.resource.data.joinedAt) &&
+          isValidLiveRoster(request.resource.data, uid);
+        allow update: if isOwner(uid) &&
+          uidNotModified() &&
+          exists(/databases/$(database)/documents/liveSessions/$(code)) &&
+          areImmutableFieldsUnchanged(['uid', 'joinedAt']) &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'displayName', 'avatarConfig', 'level', 'isReady', 'lastSeenAt'
+          ]) &&
+          isValidLiveRoster(request.resource.data, uid);
         allow delete: if isLiveSessionHost(code);
       }
 

@@ -866,6 +866,34 @@ test('anti-cheat logs screenshot shortcuts, print attempts, and backgrounding wi
     assert.equal(sandbox.QPState.runner.tabSwitchCount, 4);
     assert.equal(sandbox.QPState.runner.suspiciousLog[3].type, 'print_or_pdf_attempt');
 
+    // 4b. Copy / Cut / Select / Ctrl+C / Ctrl+S blocked during active quiz
+    let copyPrevented = false;
+    let clearedClipboard = null;
+    sandbox.onRunnerCopyPaste({
+      type: 'copy',
+      preventDefault() { copyPrevented = true; },
+      stopPropagation() {},
+      clipboardData: { setData(_t, v) { clearedClipboard = v; } }
+    });
+    assert.equal(copyPrevented, true, 'copy event must be prevented during active quiz');
+    assert.equal(clearedClipboard, '', 'clipboardData must be cleared on copy attempt');
+
+    let selectPrevented = false;
+    sandbox.onRunnerSelectOrDrag({ target: { tagName: 'DIV' }, preventDefault() { selectPrevented = true; } });
+    assert.equal(selectPrevented, true, 'text selection on question text must be blocked');
+
+    let inputSelectPrevented = false;
+    sandbox.onRunnerSelectOrDrag({ target: { tagName: 'INPUT' }, preventDefault() { inputSelectPrevented = true; } });
+    assert.equal(inputSelectPrevented, false, 'inputs must remain selectable for typing');
+
+    let ctrlCPrevented = false;
+    sandbox.onArenaKeyDown({ key: 'c', ctrlKey: true, target: { tagName: 'DIV' }, preventDefault() { ctrlCPrevented = true; } });
+    assert.equal(ctrlCPrevented, true, 'Ctrl+C must be blocked on quiz text');
+
+    let ctrlSPrevented = false;
+    sandbox.onArenaKeyDown({ key: 's', ctrlKey: true, target: { tagName: 'DIV' }, preventDefault() { ctrlSPrevented = true; } });
+    assert.equal(ctrlSPrevented, true, 'Ctrl+S save page must be blocked during active quiz');
+
     // 5. Returning to visible does NOT auto-dismiss screenshot warning shield
     sandbox.document.visibilityState = 'visible';
     sandbox.onRunnerVisibilityChange();
@@ -1076,6 +1104,75 @@ test('joinQuizByPin rejects duplicate live usernames and allows same-UID rejoin'
     assert.equal(groups[0].bestAtt.score, 2700);
     assert.equal(groups[0].accDelta, 50);
     assert.equal(groups[1].retries, 0);
+
+    // Public leaderboard entries strictly expose only identity + score (no attempted/correct/accuracy/streak)
+    const stripped = sandbox.toPublicLeaderboardEntries([
+      {
+        uid: 'u1',
+        name: 'Alice',
+        score: 2650,
+        attemptedCount: 3,
+        correctCount: 2,
+        accuracyPct: 67,
+        streak: 2,
+        bestStreak: 2,
+        lastQuestionCorrect: true,
+        lastPointsDelta: 1200,
+        avatarConfig: { skinTone: 'tone_1' },
+        level: 4
+      }
+    ]);
+    assert.deepEqual(Object.keys(stripped[0]).sort(), ['avatarConfig', 'level', 'name', 'score', 'uid']);
+    assert.equal(stripped[0].score, 2650);
+    assert.equal(stripped[0].correctCount, undefined);
+    assert.equal(stripped[0].attemptedCount, undefined);
+    assert.equal(stripped[0].accuracyPct, undefined);
+
+    // Host live player stats compute exact attempted & correct counts per player
+    const hostStats = sandbox.computeHostLivePlayerStats({
+      session: { currentQuestionIndex: 1, totalQuestions: 3 },
+      fullQuestions: [
+        { id: 'q1', type: 'single_mcq', marks: 1, answerKey: { type: 'single_mcq', correctOptionId: 'a' } },
+        { id: 'q2', type: 'single_mcq', marks: 1, answerKey: { type: 'single_mcq', correctOptionId: 'b' } },
+        { id: 'q3', type: 'single_mcq', marks: 1, answerKey: { type: 'single_mcq', correctOptionId: 'c' } }
+      ],
+      participants: {
+        u1: {
+          uid: 'u1',
+          displayName: 'Alice',
+          answers: {
+            0: { answer: { type: 'single_mcq', optionId: 'a' }, elapsedMs: 3000 },
+            1: { answer: { type: 'single_mcq', optionId: 'd' }, elapsedMs: 4000 }
+          }
+        },
+        u2: {
+          uid: 'u2',
+          displayName: 'Bob',
+          answers: {
+            0: { answer: { type: 'single_mcq', optionId: 'a' }, elapsedMs: 6000 },
+            1: { answer: { type: 'single_mcq', optionId: 'b' }, elapsedMs: 6000 },
+            2: { answer: { type: 'single_mcq', optionId: 'c' }, elapsedMs: 6000 }
+          }
+        }
+      },
+      bots: []
+    });
+    assert.equal(hostStats.length, 2);
+    assert.equal(hostStats[0].name, 'Bob');
+    assert.equal(hostStats[0].attemptedCount, 3);
+    assert.equal(hostStats[0].correctCount, 3);
+    assert.equal(hostStats[0].totalQuestions, 3);
+    assert.equal(hostStats[1].name, 'Alice');
+    assert.equal(hostStats[1].attemptedCount, 2);
+    assert.equal(hostStats[1].correctCount, 1);
+    assert.equal(hostStats[1].totalQuestions, 3);
+
+    // Source-level sanity: player leaderboard markup must not show accuracy % or streak for other players
+    const runnerSrc = fs.readFileSync(new URL('../arena-runner.js', import.meta.url), 'utf8');
+    const fbSrc = fs.readFileSync(new URL('../firebase-sync.js', import.meta.url), 'utf8');
+    assert.doesNotMatch(runnerSrc, /% ACC/);
+    assert.match(runnerSrc, /\.collection\('roster'\)\.onSnapshot/);
+    assert.match(fbSrc, /collection\('roster'\)/);
   } finally {
     timers.forEach(id => clearTimeout(id));
     intervals.forEach(id => clearInterval(id));

@@ -668,8 +668,8 @@
       try {
         const roomRef = db.collection('liveSessions').doc(code);
         await roomRef.set(payload);
-        // Best-effort clear of stale participants & grades from previous rounds so names aren't permanently locked
-        for (const sub of ['participants', 'grades']) {
+        // Best-effort clear of stale participants, roster & grades from previous rounds so names aren't permanently locked
+        for (const sub of ['participants', 'roster', 'grades']) {
           const oldSnap = await roomRef.collection(sub).get().catch(() => null);
           if (oldSnap && !oldSnap.empty) {
             for (let i = 0; i < oldSnap.docs.length; i += 400) {
@@ -682,6 +682,7 @@
       } catch (err) {
         console.warn('createOrResetLiveSession Firestore warning:', err);
         payload._localOnly = true;
+        payload._syncError = err?.message || err?.code || 'Firestore write failed';
       }
     }
     return payload;
@@ -696,7 +697,7 @@
     }
   }
 
-  async function loadActiveHostedSessions(hostUid) {
+  async function loadActiveHostedSessions(hostUid, opts = {}) {
     if (!db || !hostUid || hostUid.startsWith('local_') || hostUid === 'demo') return [];
     try {
       const snap = await db.collection('liveSessions').where('hostUid', '==', hostUid).get();
@@ -705,6 +706,7 @@
         .filter(s => ['lobby', 'active', 'paused', 'revealed'].includes(s.status));
     } catch (err) {
       console.warn('loadActiveHostedSessions warning:', err);
+      if (opts && opts.throwOnError) throw err;
       return [];
     }
   }
@@ -736,7 +738,11 @@
     const targetKey = normalizeUsernameKey(displayName);
     if (!db || !cleanCode || !targetKey) return { taken: false };
     try {
-      const snap = await db.collection('liveSessions').doc(cleanCode).collection('participants').get();
+      const roomRef = db.collection('liveSessions').doc(cleanCode);
+      let snap = await roomRef.collection('roster').get().catch(() => null);
+      if (!snap || snap.empty) {
+        snap = await roomRef.collection('participants').get().catch(() => null);
+      }
       if (!snap || snap.empty) return { taken: false };
       const nowMs = Date.now();
       const staleMs = 30 * 60 * 1000; // 30 minutes inactivity releases the username
@@ -764,6 +770,31 @@
     }
   }
 
+  async function syncLiveRosterEntry(code, uid, fields = {}, isInitialJoin = false) {
+    if (!db || !code || !uid || uid.startsWith('local_')) return;
+    const rosterRef = db.collection('liveSessions').doc(code).collection('roster').doc(uid);
+    const existing = await rosterRef.get().catch(() => null);
+    const allowed = { lastSeenAt: serverTs() };
+    ['displayName', 'avatarConfig', 'level', 'isReady'].forEach(k => {
+      if (k in fields && fields[k] !== undefined) allowed[k] = fields[k];
+    });
+    if (existing?.exists) {
+      await rosterRef.update(allowed).catch(() => {});
+      return;
+    }
+    if (isInitialJoin || allowed.displayName) {
+      await rosterRef.set({
+        uid,
+        displayName: String(allowed.displayName || 'Player').trim().slice(0, 50),
+        avatarConfig: allowed.avatarConfig || null,
+        level: Number(allowed.level) || 1,
+        isReady: Boolean(allowed.isReady),
+        joinedAt: serverTs(),
+        lastSeenAt: serverTs()
+      }).catch(() => {});
+    }
+  }
+
   async function fetchLiveParticipantDoc(code, uid) {
     if (!db || !code || !uid || uid.startsWith('local_')) return null;
     try {
@@ -787,6 +818,12 @@
       if (extra.avatarConfig) patch.avatarConfig = extra.avatarConfig;
       if (extra.level) patch.level = Number(extra.level) || 1;
       await ref.update(patch);
+      await syncLiveRosterEntry(code, uid, {
+        displayName: patch.displayName,
+        avatarConfig: patch.avatarConfig || prev.avatarConfig || null,
+        level: patch.level || prev.level || 1,
+        isReady: Boolean(prev.isReady)
+      }, true);
       return { ...prev, ...patch };
     }
     const docData = {
@@ -802,6 +839,7 @@
       lastSeenAt: serverTs()
     };
     await ref.set(docData);
+    await syncLiveRosterEntry(code, uid, docData, true);
     return docData;
   }
 
@@ -821,6 +859,7 @@
   async function kickLiveParticipant(code, uid) {
     if (!db || !code || !uid) return;
     await db.collection('liveSessions').doc(code).collection('participants').doc(uid).delete();
+    await db.collection('liveSessions').doc(code).collection('roster').doc(uid).delete().catch(() => {});
   }
 
   async function updateLiveParticipantState(code, uid, patch = {}) {
@@ -831,6 +870,7 @@
     });
     allowed.lastSeenAt = serverTs();
     await db.collection('liveSessions').doc(code).collection('participants').doc(uid).set(allowed, { merge: true });
+    await syncLiveRosterEntry(code, uid, allowed, false);
   }
 
   async function submitLiveAnswerAsParticipant(code, uid, qIndex, answerObj, elapsedMs) {
