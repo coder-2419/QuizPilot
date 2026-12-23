@@ -727,7 +727,7 @@
       <label class="field-label">Room PIN</label>
       <input id="quickJoinPin" class="pin-input-arcade" value="${E.escapeAttr(prefill)}" placeholder="QP-4821" style="margin-bottom:12px;">
       <label class="field-label" for="quickJoinName">Nickname <span style="color:var(--wrong);">*</span></label>
-      <input id="quickJoinName" class="arcade-input" maxlength="50" value="${E.escapeAttr(getSavedNicknameValue())}" placeholder="Enter your nickname before joining" style="margin-bottom:16px;" onkeydown="if(event.key==='Enter') joinQuizByPin(document.getElementById('quickJoinPin').value, document.getElementById('quickJoinName').value)">
+      <input id="quickJoinName" class="arcade-input" minlength="5" maxlength="50" value="${E.escapeAttr(getSavedNicknameValue())}" placeholder="Enter your nickname (min 5 chars)" style="margin-bottom:16px;" onkeydown="if(event.key==='Enter') joinQuizByPin(document.getElementById('quickJoinPin').value, document.getElementById('quickJoinName').value)">
       <button class="btn-aaa btn-aaa-gold" style="width:100%;" onclick="joinQuizByPin(document.getElementById('quickJoinPin').value, document.getElementById('quickJoinName').value)">🚀 Enter Match Lobby</button>
     `);
   }
@@ -1042,7 +1042,7 @@
                 </div>
                 <div>
                   <label class="field-label" for="heroNameInput">YOUR NICKNAME <span style="color:var(--wrong);">*</span></label>
-                  <input id="heroNameInput" class="arcade-input" maxlength="50" value="${E.escapeAttr(getSavedNicknameValue())}" placeholder="Enter your nickname (required)">
+                  <input id="heroNameInput" class="arcade-input" minlength="5" maxlength="50" value="${E.escapeAttr(getSavedNicknameValue())}" placeholder="Enter your nickname (min 5 chars)">
                 </div>
                 ${recovery ? `
                   <div class="qp-resume-card">
@@ -1152,7 +1152,7 @@
                     <input id="heroPinInput" class="pin-input-arcade" style="font-size:1.1rem; padding:10px;" placeholder="QP-XXXX" onkeydown="if(event.key==='Enter') joinQuizByPin(this.value, document.getElementById('heroNameInput').value)">
                     <button type="button" class="btn-party btn-party-sky" onclick="joinQuizByPin(document.getElementById('heroPinInput').value, document.getElementById('heroNameInput').value)">JOIN</button>
                   </div>
-                  <input id="heroNameInput" class="arcade-input" maxlength="50" style="margin-top:8px;" value="${E.escapeAttr(getSavedNicknameValue())}" placeholder="Enter your nickname (required)">
+                  <input id="heroNameInput" class="arcade-input" minlength="5" maxlength="50" style="margin-top:8px;" value="${E.escapeAttr(getSavedNicknameValue())}" placeholder="Enter your nickname (min 5 chars)">
                 </div>
               ` : `
                 <div style="border-top:2px solid var(--border-soft); padding-top:12px; font-size:0.84rem; color:var(--text-secondary); line-height:1.5;">
@@ -3008,7 +3008,7 @@
     openCustomModal(`
       <h2 style="font-size:1.3rem; margin-bottom:12px;">✏️ Edit Player ID Card</h2>
       <label class="field-label">Display Name / Nickname</label>
-      <input id="profNick" class="arcade-input" style="margin-bottom:12px;" value="${E.escapeAttr(state.profile.nickname || state.profile.displayName || '')}">
+      <input id="profNick" class="arcade-input" minlength="5" maxlength="50" placeholder="Min 5 characters" style="margin-bottom:12px;" value="${E.escapeAttr(state.profile.nickname || state.profile.displayName || '')}">
       <label class="field-label">School / Institution / Team</label>
       <input id="profInst" class="arcade-input" style="margin-bottom:16px;" value="${E.escapeAttr(state.profile.institution || '')}" placeholder="e.g. NMIT Physics Dept">
       <button class="btn-arcade btn-arcade-indigo" style="width:100%;" onclick="saveProfileCardEdits()">Save Card</button>
@@ -3016,8 +3016,16 @@
   }
 
   async function saveProfileCardEdits() {
-    const nickname = E.sanitizeInput(document.getElementById('profNick').value, 50);
+    const nickname = E.sanitizeInput(document.getElementById('profNick').value, 50).trim();
     const institution = E.sanitizeInput(document.getElementById('profInst').value, 80);
+    if (!nickname || nickname.toLowerCase() === 'player' || nickname.length < 5) {
+      showToast(nickname.toLowerCase() === 'player'
+        ? 'Please choose a personal nickname instead of "Player".'
+        : 'Player name must be at least 5 characters long.');
+      const inp = document.getElementById('profNick');
+      if (inp && typeof inp.focus === 'function') inp.focus();
+      return;
+    }
     state.profile.nickname = nickname;
     state.profile.institution = institution;
     if (state.user && !state.user.isAnonymous) await FB.updateUserProfile(state.user.uid, { nickname, institution }).catch(() => {});

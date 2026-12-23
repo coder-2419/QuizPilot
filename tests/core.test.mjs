@@ -738,6 +738,13 @@ test('joinQuizByPin and startLocalOrRemoteQuiz require a non-default nickname be
       lookedUp = true;
       return { quiz: { id: 'qz1', title: 'Sample', mode: 'practice', joinCode: 'QP-1234', questions: [] } };
     };
+    // Reject player names shorter than 5 characters
+    const resShort = await sandbox.joinQuizByPin('QP-1234', 'Alex');
+    assert.equal(resShort.ok, false);
+    assert.equal(resShort.error, 'nickname_too_short');
+    assert.equal(sandbox.resolveConfiguredNickname('Sam'), '');
+    assert.equal(sandbox.resolveConfiguredNickname('  ab  '), '');
+
     sandbox.openExamRunner = async () => {};
     await sandbox.joinQuizByPin('QP-1234', 'Priya');
     assert.equal(lookedUp, true, 'Valid nickname should proceed to quiz lookup');

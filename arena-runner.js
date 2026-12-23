@@ -1034,7 +1034,7 @@
         <p style="font-size:0.88rem; color:var(--text-sub); margin-bottom:14px;">Enter the Room PIN shared by your host (e.g. <strong>QP-4821</strong>) to join the pre-quiz Squad Ready Room.</p>
         <div style="display:flex; gap:10px; flex-wrap:wrap;">
           <input id="joinTabPin" class="pin-input-arcade" style="flex:1 1 200px;" placeholder="ENTER PIN">
-          <input id="joinTabName" class="arcade-input" style="flex:1 1 200px;" value="${E.escapeAttr(resolveConfiguredNickname())}" placeholder="Enter your nickname (required)">
+          <input id="joinTabName" class="arcade-input" style="flex:1 1 200px;" minlength="5" maxlength="50" value="${E.escapeAttr(resolveConfiguredNickname())}" placeholder="Enter your nickname (min 5 chars)">
           <button class="btn-arcade btn-arcade-gold" onclick="joinQuizByPin(document.getElementById('joinTabPin').value, document.getElementById('joinTabName').value)">🚀 Enter Room</button>
         </div>
       </div>
@@ -2030,6 +2030,8 @@
     }
   }
 
+  const MIN_PLAYER_NAME_LEN = 5;
+
   function isPlaceholderNickname(raw) {
     const clean = E.sanitizeInput(raw, 50).trim();
     return !clean || clean.toLowerCase() === 'player';
@@ -2039,14 +2041,14 @@
     const candidates = [rawOverride, S.profile?.nickname, S.profile?.displayName];
     for (const c of candidates) {
       const clean = E.sanitizeInput(c, 50).trim();
-      if (clean && clean.toLowerCase() !== 'player') return clean;
+      if (clean && clean.toLowerCase() !== 'player' && clean.length >= MIN_PLAYER_NAME_LEN) return clean;
     }
     return '';
   }
 
   function saveChosenNickname(name) {
     const clean = E.sanitizeInput(name, 50).trim();
-    if (!clean || clean.toLowerCase() === 'player') return '';
+    if (!clean || clean.toLowerCase() === 'player' || clean.length < MIN_PLAYER_NAME_LEN) return '';
     if (!S.profile) S.profile = { uid: 'guest', role: 'participant', xp: 0, streak: 0, badges: [] };
     S.profile.nickname = clean;
     if (S.user && !S.user.isAnonymous && FB.updateUserProfile) {
@@ -2060,7 +2062,7 @@
     root._pendingNicknameAction = onConfirmed;
     const badgeText = opts.badge || 'NICKNAME REQUIRED';
     const titleText = opts.title || 'Choose a Nickname';
-    const msgText = opts.message || 'Please enter a nickname before entering the quiz. Default name "Player" is not allowed.';
+    const msgText = opts.message || `Please enter a nickname of at least ${MIN_PLAYER_NAME_LEN} characters before entering the quiz. Default name "Player" is not allowed.`;
     const errText = opts.error || '';
     root.openCustomModal(`
       <div style="text-align:center; margin-bottom:16px;">
@@ -2069,7 +2071,7 @@
         <p style="color:var(--text-secondary); font-size:0.9rem; margin-top:6px;">${E.escapeHtml(msgText)}</p>
       </div>
       <label class="field-label" for="nicknameRequiredInput">YOUR NICKNAME <span style="color:var(--wrong);">*</span></label>
-      <input id="nicknameRequiredInput" class="arcade-input" maxlength="50" placeholder="e.g. Alex, Priya, Sam" style="margin-bottom:8px;" onkeydown="if(event.key==='Enter') submitRequiredNickname()">
+      <input id="nicknameRequiredInput" class="arcade-input" minlength="${MIN_PLAYER_NAME_LEN}" maxlength="50" placeholder="e.g. Priya, Arjun, Rohan (min ${MIN_PLAYER_NAME_LEN} chars)" style="margin-bottom:8px;" onkeydown="if(event.key==='Enter') submitRequiredNickname()">
       <div id="nicknameRequiredError" style="display:${errText ? 'block' : 'none'}; color:var(--wrong); font-size:0.82rem; font-weight:600; margin-bottom:10px;">${E.escapeHtml(errText)}</div>
       <button type="button" class="btn-party btn-party-coral" style="width:100%; margin-top:4px;" onclick="submitRequiredNickname()">Continue to Quiz →</button>
     `);
@@ -2083,12 +2085,14 @@
     const inp = document.getElementById('nicknameRequiredInput');
     const errEl = document.getElementById('nicknameRequiredError');
     const clean = E.sanitizeInput(inp?.value || '', 50).trim();
-    if (!clean || clean.toLowerCase() === 'player') {
+    if (!clean || clean.toLowerCase() === 'player' || clean.length < MIN_PLAYER_NAME_LEN) {
       if (errEl) {
         errEl.style.display = 'block';
         errEl.textContent = clean.toLowerCase() === 'player'
           ? 'Please choose a personal nickname instead of "Player".'
-          : 'Please enter a nickname before entering the quiz.';
+          : !clean
+            ? 'Please enter a nickname before entering the quiz.'
+            : `Player name must be at least ${MIN_PLAYER_NAME_LEN} characters long.`;
       }
       if (inp) inp.focus();
       return;
@@ -2108,6 +2112,16 @@
       root.showToast('Please enter a nickname before entering the quiz.');
       openNicknameRequiredModal(name => joinQuizByPin(code, name));
       return { ok: false, error: 'nickname_required' };
+    }
+    if (playerName.length < MIN_PLAYER_NAME_LEN) {
+      root.showToast(`Player name must be at least ${MIN_PLAYER_NAME_LEN} characters long.`);
+      openNicknameRequiredModal(name => joinQuizByPin(code, name), {
+        badge: 'NAME TOO SHORT',
+        title: 'Name Too Short',
+        message: `Please enter a player name with at least ${MIN_PLAYER_NAME_LEN} characters before entering the quiz.`,
+        error: `Player name must be at least ${MIN_PLAYER_NAME_LEN} characters long.`
+      });
+      return { ok: false, error: 'nickname_too_short' };
     }
 
     // Enter fullscreen synchronously inside the click gesture for remote live players
