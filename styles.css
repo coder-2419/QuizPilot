@@ -2069,7 +2069,7 @@ body.role-player-only .bottom-nav { grid-template-columns: repeat(3, 1fr); }
   .podium-2 .podium-pedestal { min-height: 88px; }
   .podium-3 .podium-pedestal { min-height: 74px; }
   .aaa-career-banner h1 { font-size: 1.55rem !important; }
-  .aaa-xp-popup { bottom: calc(122px + env(safe-area-inset-bottom, 0px)); font-size: 0.86rem; padding: 7px 16px; }
+  .aaa-xp-popup { bottom: calc(174px + env(safe-area-inset-bottom, 0px)); font-size: 0.86rem; padding: 7px 16px; }
 
   /* Settings Hub */
   .settings-hub { grid-template-columns: 1fr; gap: 10px; }
@@ -2126,7 +2126,7 @@ body.role-player-only .bottom-nav { grid-template-columns: repeat(3, 1fr); }
   .runner-q-pill { font-size: 0.72rem; padding: 3px 8px; }
   .runner-timer-text { font-size: 0.82rem; }
   .runner-timer-pill { font-size: 0.72rem; padding: 3px 8px; }
-  .runner-body { padding: 12px 12px calc(122px + env(safe-area-inset-bottom, 0px)); gap: 10px; }
+  .runner-body { padding: 12px 12px calc(176px + env(safe-area-inset-bottom, 0px)); gap: 10px; }
   .arena-centered-wrap { gap: 10px; }
   .runner-q-card { padding: 14px 15px; }
   .runner-q-kicker { margin-bottom: 8px; font-size: 0.66rem; }
@@ -2138,6 +2138,21 @@ body.role-player-only .bottom-nav { grid-template-columns: repeat(3, 1fr); }
   .runner-nav-bar { flex-direction: column; align-items: stretch; }
   .runner-nav-actions { justify-content: space-between; gap: 6px; }
   .runner-nav-actions > button { flex: 1 1 0; min-width: 0; min-height: 40px; padding-left: 8px; padding-right: 8px; font-size: 0.82rem; }
+  .runner-arena-grid.has-sidebar .runner-action-bar {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: calc(98px + env(safe-area-inset-bottom, 0px));
+    z-index: 31;
+    border-radius: 0;
+    border: none;
+    border-top: 1px solid var(--border-soft);
+    background: var(--surface-elevated);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.24);
+    padding: 8px calc(12px + env(safe-area-inset-right, 0px)) 8px calc(12px + env(safe-area-inset-left, 0px));
+  }
   .runner-sidebar-col {
     position: fixed;
     left: 0;
@@ -2149,7 +2164,7 @@ body.role-player-only .bottom-nav { grid-template-columns: repeat(3, 1fr); }
     -webkit-backdrop-filter: blur(18px);
     border-top: 1px solid var(--border-soft);
     padding: 8px calc(12px + env(safe-area-inset-right, 0px)) calc(10px + env(safe-area-inset-bottom, 0px)) calc(12px + env(safe-area-inset-left, 0px));
-    box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.24);
+    box-shadow: none;
   }
   .runner-sidebar-col .runner-palette-card {
     background: transparent;
