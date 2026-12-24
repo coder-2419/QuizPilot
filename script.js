@@ -794,7 +794,7 @@
         },
         onRandomize: () => {
           if (Sfx) Sfx.emote ? Sfx.emote() : Sfx.click();
-          state.lockerDraft = Av.randomAvatarConfig();
+          state.lockerDraft = Av.randomAvatarConfig(state.lockerDraft?.gender);
           renderLocker(true);
         },
         onSave: async finalCfg => {
@@ -834,9 +834,9 @@
           redraw();
           if (onCloseRefresh) onCloseRefresh();
         },
-        onRandomize: async engine => {
+        onRandomize: async () => {
           if (Sfx) Sfx.click();
-          state.lockerDraft = Av.randomAvatarConfig(engine);
+          state.lockerDraft = Av.randomAvatarConfig(state.lockerDraft?.gender);
           await persistAvatarConfig(state.lockerDraft);
           redraw();
           if (onCloseRefresh) onCloseRefresh();

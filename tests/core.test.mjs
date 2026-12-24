@@ -156,6 +156,99 @@ test('generateBotAvatarConfig produces distinct deterministic bot loadouts', () 
   const c = Av.generateBotAvatarConfig('Cipher-9');
   assert.deepEqual(a, b);
   assert.notEqual(JSON.stringify(a), JSON.stringify(c));
+  assert.ok(a.gender === 'male' || a.gender === 'female');
+  assert.ok(c.gender === 'male' || c.gender === 'female');
+});
+
+test('AvatarEngine v48 gender toggle, modern casual wardrobe, and auto-swap rules work cleanly', () => {
+  assert.equal(Av.DEFAULT_AVATAR_CONFIG.gender, 'male');
+  assert.equal(Object.keys(Av.DEFAULT_AVATAR_CONFIG).length, 11);
+  assert.equal(Av.OUTFIT_STYLES.length, 21);
+  assert.equal(Av.HEAD_STYLES.length, 26);
+  assert.equal(Av.BACK_GEAR.length, 13);
+
+  const maleTrad = Av.OUTFIT_STYLES.filter(o => o.category === 'traditional' && o.gender === 'male');
+  const femaleTrad = Av.OUTFIT_STYLES.filter(o => o.category === 'traditional' && o.gender === 'female');
+  assert.equal(maleTrad.length, 2);
+  assert.equal(femaleTrad.length, 2);
+
+  // Legacy config without gender defaults to male and keeps saved fields
+  const legacy = Av.sanitizeAvatarConfig({ outfitStyle: 'cozy_hoodie', outfitPrimary: '#10B981' });
+  assert.equal(legacy.gender, 'male');
+  assert.equal(legacy.outfitPrimary, '#10B981');
+
+  // Invalid gender falls back cleanly
+  assert.equal(Av.sanitizeAvatarConfig({ gender: 'other' }).gender, 'male');
+  assert.equal(Av.sanitizeAvatarConfig({ gender: 'female' }).gender, 'female');
+
+  // Switching Male -> Female auto-swaps incompatible items while preserving colors/face/aura
+  const switchedToFemale = Av.applyGenderSwitch({
+    gender: 'male',
+    skinTone: 'olive',
+    eyeColor: '#2563EB',
+    headStyle: 'textured_crop',
+    hairColor: '#5A3222',
+    faceStyle: 'playful_smirk',
+    outfitStyle: 'nehru_jacket',
+    outfitPrimary: '#FF6B4A',
+    outfitAccent: '#FBBF24',
+    backGear: 'neat_beard',
+    backdropAura: 'mint_pop'
+  }, 'female');
+  assert.equal(switchedToFemale.gender, 'female');
+  assert.equal(switchedToFemale.headStyle, 'soft_waves');
+  assert.equal(switchedToFemale.outfitStyle, 'cozy_hoodie');
+  assert.equal(switchedToFemale.backGear, 'none');
+  assert.equal(switchedToFemale.skinTone, 'olive');
+  assert.equal(switchedToFemale.outfitPrimary, '#FF6B4A');
+  assert.equal(switchedToFemale.faceStyle, 'playful_smirk');
+  assert.equal(switchedToFemale.backdropAura, 'mint_pop');
+
+  // Every outfit, hairstyle, and accessory renders valid local SVG in both full & portrait modes
+  for (const outfit of Av.OUTFIT_STYLES) {
+    const full = Av.renderAvatarSvg({ ...legacy, outfitStyle: outfit.id }, { mode: 'full' });
+    const port = Av.renderAvatarSvg({ ...legacy, outfitStyle: outfit.id }, { mode: 'portrait' });
+    assert.match(full, /<svg[^>]*viewBox="0 0 240 280"/);
+    assert.match(port, /<svg[^>]*viewBox="48 16 144 138"/);
+    assert.doesNotMatch(full, /<image|dicebear|https?:\/\/(?!www\.w3\.org)/i);
+  }
+  for (const hair of Av.HEAD_STYLES) {
+    const svg = Av.renderAvatarSvg({ ...legacy, headStyle: hair.id }, { mode: 'portrait' });
+    assert.match(svg, /<svg[^>]*viewBox="48 16 144 138"/);
+  }
+  for (const gear of Av.BACK_GEAR) {
+    const svg = Av.renderAvatarSvg({ ...legacy, backGear: gear.id }, { mode: 'full' });
+    assert.match(svg, /<svg[^>]*viewBox="0 0 240 280"/);
+  }
+
+  // Every outfit carries its own curated default colorway and Locker tiles use it instead of cloning draft color
+  for (const outfit of Av.OUTFIT_STYLES) {
+    assert.match(outfit.defaultPrimary, /^#[0-9a-fA-F]{6}$/);
+    assert.match(outfit.defaultAccent, /^#[0-9a-fA-F]{6}$/);
+  }
+  const fakeMount = { innerHTML: '', querySelectorAll: () => [], querySelector: () => null };
+  Av.renderAvatarLockerUi(fakeMount, {
+    activeTab: 'outfit',
+    draftConfig: { ...Av.DEFAULT_AVATAR_CONFIG, gender: 'male', outfitPrimary: '#3B82F6', outfitAccent: '#FFFFFF' }
+  });
+  assert.match(fakeMount.innerHTML, /#991B1B/i, 'flannel_over_tee tile should show curated red plaid');
+  assert.match(fakeMount.innerHTML, /#7C2D12/i, 'festive_kurta tile should show curated maroon kurta');
+  assert.match(fakeMount.innerHTML, /#0F766E/i, 'casual_polo tile should show curated teal polo');
+
+  // Randomize respects gender filter and uses each outfit's curated palette
+  for (let i = 0; i < 25; i++) {
+    const m = Av.randomAvatarConfig('male');
+    assert.equal(m.gender, 'male');
+    assert.ok(Av.filterItemsForGender(Av.OUTFIT_STYLES, 'male').some(x => x.id === m.outfitStyle));
+    assert.ok(Av.filterItemsForGender(Av.HEAD_STYLES, 'male').some(x => x.id === m.headStyle));
+    assert.ok(Av.filterItemsForGender(Av.BACK_GEAR, 'male').some(x => x.id === m.backGear));
+
+    const f = Av.randomAvatarConfig('female');
+    assert.equal(f.gender, 'female');
+    assert.ok(Av.filterItemsForGender(Av.OUTFIT_STYLES, 'female').some(x => x.id === f.outfitStyle));
+    assert.ok(Av.filterItemsForGender(Av.HEAD_STYLES, 'female').some(x => x.id === f.headStyle));
+    assert.ok(Av.filterItemsForGender(Av.BACK_GEAR, 'female').some(x => x.id === f.backGear));
+  }
 });
 
 test('SoundEngine exports full party cue set and stays SSR/Node safe', () => {
