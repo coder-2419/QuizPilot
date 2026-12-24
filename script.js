@@ -1777,12 +1777,22 @@
           <button type="button" class="btn-party btn-party-coral btn-tier-sm" style="margin-top:6px;" onclick="event.stopPropagation(); document.getElementById('multiFileUploadInput').click();">SELECT FILES TO UPLOAD</button>
         </div>
 
-        <div style="display:flex; gap:12px; flex-wrap:wrap; align-items:center; margin-top:12px;">
-          <label style="display:inline-flex; align-items:center; gap:6px; font-size:0.86rem; font-weight:700;">
-            <input type="checkbox" id="impOcrToggle" checked> Enable Tesseract OCR for Scanned Papers/Images
+        <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin-top:12px;">
+          <label style="display:inline-flex; align-items:center; gap:8px; font-size:0.84rem; font-weight:700;">
+            <span>Reader:</span>
+            <select id="impOcrMode" class="arcade-select" style="width:auto; min-width:215px; padding:7px 10px;" onchange="setImporterOcrMode(this.value)">
+              ${(() => {
+                const curMode = getImporterOcrMode();
+                return `
+                  <option value="auto" ${curMode==='auto'?'selected':''}>Auto (AI Vision → Local OCR)</option>
+                  <option value="vision" ${curMode==='vision'?'selected':''}>AI Vision First (Best Accuracy)</option>
+                  <option value="local" ${curMode==='local'?'selected':''}>Offline / Local OCR Only</option>
+                  <option value="off" ${curMode==='off'?'selected':''}>Digital Text Only (No OCR)</option>`;
+              })()}
+            </select>
           </label>
-          <input id="impDefSubj" class="arcade-input" style="width:225px; padding:7px 10px;" placeholder="Default Subject (optional)">
-          <input id="impDefTopic" class="arcade-input" style="width:225px; padding:7px 10px;" placeholder="Default Topic (optional)">
+          <input id="impDefSubj" class="arcade-input" style="flex:1 1 180px; min-width:160px; padding:7px 10px;" placeholder="Default Subject (optional)">
+          <input id="impDefTopic" class="arcade-input" style="flex:1 1 180px; min-width:160px; padding:7px 10px;" placeholder="Default Topic (optional)">
         </div>
 
         ${(() => {
@@ -1810,11 +1820,15 @@
 
         ${state.importFiles.length ? `
           <div style="margin-top:16px; display:flex; flex-direction:column; gap:10px;">
-            ${state.importFiles.map(f => `
+            ${state.importFiles.map((f, fIdx) => `
               <div class="game-card" style="background:var(--bg-inset); padding:12px 14px;">
-                <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px;">
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:6px;">
                   <strong>${E.escapeHtml(f.name)} <small style="color:var(--text-sub);">(${E.escapeHtml(f.stage || f.status)})</small></strong>
-                  <span class="game-pill ${f.status==='error'?'pill-live':f.status==='done'?'pill-practice':'pill-exam'}">${f.status === 'done' ? `${f.extractedCount} Qs` : f.status}</span>
+                  <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+                    ${f.sourceSummary ? `<span class="game-pill pill-neutral" style="font-size:0.7rem;">${E.escapeHtml(f.sourceSummary)}</span>` : ''}
+                    ${(f.status === 'done' && f._file && /\.(pdf|png|jpe?g|webp)$/i.test(f.name || '')) ? `<button type="button" class="btn-tier-3" style="min-height:28px; padding:2px 10px; font-size:0.72rem;" onclick="rereadFileWithVision(${fIdx})">✨ Re-read w/ AI Vision</button>` : ''}
+                    <span class="game-pill ${f.status==='error'?'pill-live':f.status==='done'?'pill-practice':'pill-exam'}">${f.status === 'done' ? `${f.extractedCount} Qs` : f.status}</span>
+                  </div>
                 </div>
                 <div class="progress-track"><div class="progress-fill" style="width:${f.progress || 0}%; ${f.status==='error'?'background:var(--crimson);':''}"></div></div>
                 ${f.error ? `<p style="color:var(--crimson); font-size:0.82rem; font-weight:700; margin-top:6px;">${E.escapeHtml(f.error)}</p>` : ''}
@@ -1896,6 +1910,7 @@
                           low_confidence: 'Low Confidence',
                           unparsed_math: 'Check Math',
                           multi_column_uncertain: 'Check Columns',
+                          vision_ocr_fallback: 'Vision Fallback → Local',
                           oversized_crop_stripped: 'Image Too Large'
                         };
                         return `<span class="game-pill pill-warn">⚠ ${E.escapeHtml(labels[w] || w)}</span>`;
@@ -1922,24 +1937,134 @@
     `;
   }
 
+  function getImporterOcrMode() {
+    try {
+      const saved = localStorage.getItem('quizpilot_ocr_mode_v1');
+      if (['auto', 'vision', 'local', 'off'].includes(saved)) return saved;
+    } catch {}
+    return 'auto';
+  }
+
+  function setImporterOcrMode(mode) {
+    const clean = ['auto', 'vision', 'local', 'off'].includes(mode) ? mode : 'auto';
+    try { localStorage.setItem('quizpilot_ocr_mode_v1', clean); } catch {}
+    showToast(
+      clean === 'vision' ? 'Reader set to AI Vision First (best accuracy).'
+        : clean === 'local' ? 'Reader set to Offline / Local OCR only.'
+        : clean === 'off' ? 'OCR disabled — digital text only.'
+        : 'Reader set to Auto (AI Vision → Local OCR fallback).'
+    );
+  }
+
+  function summarizePageSources(pageSources) {
+    if (!Array.isArray(pageSources) || !pageSources.length) return '';
+    const counts = { native: 0, vision: 0, tesseract: 0 };
+    pageSources.forEach(p => {
+      if (p?.source === 'vision') counts.vision++;
+      else if (p?.source === 'tesseract') counts.tesseract++;
+      else if (p?.source === 'native') counts.native++;
+    });
+    const parts = [];
+    if (counts.vision) parts.push(`AI Vision ${counts.vision}p`);
+    if (counts.tesseract) parts.push(`Local OCR ${counts.tesseract}p`);
+    if (counts.native) parts.push(`Native ${counts.native}p`);
+    return parts.join(' · ');
+  }
+
+  async function resolveVisionOcrRunner(ocrEngine) {
+    if (ocrEngine === 'local' || ocrEngine === 'off') return null;
+    if (typeof AI.hasVisionOcrAvailable !== 'function' || !AI.hasVisionOcrAvailable()) return null;
+    const cfg = AI.loadAiConfig();
+    if (cfg.provider === 'platform') {
+      if (!state.user || state.user.isAnonymous) return null;
+    } else if (!['ollama', 'platform'].includes(cfg.provider)) {
+      const ok = await ensureExternalAiConsentIfNeeded();
+      if (!ok) return null;
+    }
+    return payload => AI.transcribeImageWithVision(payload, cfg);
+  }
+
+  async function rereadFileWithVision(fileIdx) {
+    const rec = state.importFiles[fileIdx];
+    if (!rec || !rec._file) return showToast('Original file is no longer in memory — re-upload to re-read.');
+    const visionOcrFn = await resolveVisionOcrRunner('vision');
+    if (!visionOcrFn) {
+      return showAppPrompt({
+        title: 'AI Vision Unavailable',
+        message: 'Sign in with a Creator account (Platform AI) or connect a Gemini / Groq / OpenAI key in AI Studio to use AI Vision OCR.'
+      });
+    }
+    const defaultSubject = document.getElementById('impDefSubj')?.value.trim() || null;
+    const defaultTopic = document.getElementById('impDefTopic')?.value.trim() || null;
+    rec.status = 'processing';
+    rec.progress = 10;
+    rec.stage = 'Re-reading every page with AI Vision...';
+    rec.error = null;
+    renderImporterView();
+    try {
+      const res = await E.extractFileInBrowser(rec._file, {
+        fileId: rec.fileId,
+        ocrEngine: 'vision',
+        forceOcrAllPages: true,
+        visionOcrFn,
+        defaultSubject,
+        defaultTopic
+      }, p => {
+        rec.progress = Math.min(95, Math.round(p.progress || 0));
+        rec.stage = p.stage;
+        renderImporterView();
+      });
+      state.reviewDrafts = state.reviewDrafts.filter(d => d.sourceFileId !== rec.fileId);
+      state.reviewDrafts.push(...res.drafts);
+      rec.status = 'done';
+      rec.progress = 100;
+      rec.stage = `${res.pageCount} page(s) re-read`;
+      rec.extractedCount = res.drafts.length;
+      rec.rawText = res.rawText || '';
+      rec.pagePreviews = res.pagePreviews || rec.pagePreviews || [];
+      rec.sourceSummary = summarizePageSources(res.pageSources);
+      renderImporterView();
+      if ((res.warnings || []).includes('vision_ocr_fallback')) {
+        showToast(`AI Vision hit a limit on ${rec.name} — used Local OCR fallback on those pages.`);
+      } else {
+        showToast(`AI Vision re-read complete: ${res.drafts.length} MCQ(s) extracted!`);
+      }
+    } catch (err) {
+      rec.status = 'error';
+      rec.progress = 100;
+      rec.stage = 'Re-read failed';
+      rec.error = err?.message || 'AI Vision re-read failed.';
+      renderImporterView();
+    }
+  }
+
   async function handleImportFiles(fileList) {
     const files = Array.from(fileList || []);
     if (!files.length) return;
-    const ocrEnabled = document.getElementById('impOcrToggle')?.checked !== false;
+    const ocrEngine = document.getElementById('impOcrMode')?.value || getImporterOcrMode();
+    const visionOcrFn = await resolveVisionOcrRunner(ocrEngine);
+    const ocrEnabled = ocrEngine !== 'off';
     const defaultSubject = document.getElementById('impDefSubj')?.value.trim() || null;
     const defaultTopic = document.getElementById('impDefTopic')?.value.trim() || null;
 
     let totalAutoAnswered = 0;
     for (const file of files) {
       const fileId = FB.genId('file');
-      const rec = { fileId, name: file.name, status: 'processing', progress: 10, stage: 'Reading bytes...', extractedCount: 0, error: null, pagePreviews: [] };
+      const rec = { fileId, name: file.name, status: 'processing', progress: 10, stage: 'Reading bytes...', extractedCount: 0, error: null, pagePreviews: [], sourceSummary: '', _file: file };
       state.importFiles.push(rec);
       renderImporterView();
 
       try {
         let lastRenderProgress = -10;
         let lastRenderAt = 0;
-        const res = await E.extractFileInBrowser(file, { fileId, ocrEnabled, defaultSubject, defaultTopic }, p => {
+        const res = await E.extractFileInBrowser(file, {
+          fileId,
+          ocrEnabled,
+          ocrEngine: (ocrEngine === 'vision' && !visionOcrFn) ? 'auto' : ocrEngine,
+          visionOcrFn,
+          defaultSubject,
+          defaultTopic
+        }, p => {
           rec.progress = Math.min(75, Math.round((p.progress || 0) * 0.75));
           rec.stage = p.stage === 'Complete' ? 'Parsed document · Checking answers...' : p.stage;
           const now = Date.now();
@@ -1987,7 +2112,11 @@
         rec.extractedCount = res.drafts.length;
         rec.rawText = res.rawText || '';
         rec.pagePreviews = res.pagePreviews || [];
+        rec.sourceSummary = summarizePageSources(res.pageSources);
         state.reviewDrafts.push(...res.drafts);
+        if ((res.warnings || []).includes('vision_ocr_fallback')) {
+          showToast(`AI Vision hit a limit on ${file.name} — switched seamlessly to hardened Local OCR for those pages.`);
+        }
       } catch (err) {
         rec.status = 'error';
         rec.progress = 100;
@@ -3415,6 +3544,8 @@
     downloadBlob,
     renderImporterView,
     handleImportFiles,
+    setImporterOcrMode,
+    rereadFileWithVision,
     setDraftStatus,
     approveAllCleanDrafts,
     editDraftModal,

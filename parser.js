@@ -1570,8 +1570,246 @@
   }
 
   // ========================================================================
-  // 8. Browser Extraction Helpers (PDF.js + DOCX OMML + Mammoth + Tesseract OCR)
+  // 8. Browser Extraction Helpers (PDF.js + DOCX OMML + Hybrid OCR + Vision)
   // ========================================================================
+  const PDF_IMAGE_OPS = new Set([82, 83, 84, 85, 86, 87, 88]); // PDF.js paint*Image* opcodes
+
+  function isGarbledPdfText(rawText) {
+    const s = String(rawText || '').trim();
+    if (!s) return false;
+    const replacementCount = (s.match(/\uFFFD/g) || []).length;
+    const cidCount = (s.match(/\(cid:\d+\)/gi) || []).length;
+    const ctrlCount = (s.match(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g) || []).length;
+    if (cidCount >= 3) return true;
+    const ratio = (replacementCount + ctrlCount) / Math.max(1, s.length);
+    return ratio > 0.02;
+  }
+
+  function isHybridOrScannedPdfPage(nativeText, operatorOps = null, pdfOpsRef = null) {
+    const cleaned = String(nativeText || '').replace(/\s+/g, '');
+    if (cleaned.length < 40) return { needsOcr: true, reason: 'scanned_low_text' };
+    if (isGarbledPdfText(nativeText)) return { needsOcr: true, reason: 'garbled_font' };
+
+    let imageOpCount = 0;
+    const fnArray = operatorOps?.fnArray;
+    if (Array.isArray(fnArray) && fnArray.length) {
+      const targetOps = pdfOpsRef
+        ? new Set([
+            pdfOpsRef.paintImageXObject,
+            pdfOpsRef.paintInlineImageXObject,
+            pdfOpsRef.paintImageMaskXObject,
+            pdfOpsRef.paintImageXObjectRepeat,
+            pdfOpsRef.paintImageMaskXObjectRepeat,
+            pdfOpsRef.paintFormXObjectBegin
+          ].filter(n => typeof n === 'number'))
+        : PDF_IMAGE_OPS;
+      for (let i = 0; i < fnArray.length; i++) {
+        if (targetOps.has(fnArray[i])) imageOpCount++;
+      }
+    }
+    if (imageOpCount >= 1 && cleaned.length < 280) {
+      return { needsOcr: true, reason: 'hybrid_image_page' };
+    }
+    return { needsOcr: false, reason: 'native_text' };
+  }
+
+  function computeOtsuThreshold(histogram, totalPixels) {
+    if (!totalPixels || totalPixels <= 0) return 128;
+    let sum = 0;
+    for (let i = 0; i < 256; i++) sum += i * (histogram[i] || 0);
+    let sumB = 0;
+    let wB = 0;
+    let maxVar = -1;
+    let threshold = 128;
+    for (let t = 0; t < 256; t++) {
+      wB += histogram[t] || 0;
+      if (wB === 0) continue;
+      const wF = totalPixels - wB;
+      if (wF === 0) break;
+      sumB += t * (histogram[t] || 0);
+      const mB = sumB / wB;
+      const mF = (sum - sumB) / wF;
+      const between = wB * wF * (mB - mF) * (mB - mF);
+      if (between > maxVar) {
+        maxVar = between;
+        threshold = t;
+      }
+    }
+    return threshold;
+  }
+
+  function exportCanvasAsVisionDataUrl(sourceCanvas, maxEdge = 2000) {
+    const w = sourceCanvas.width || 1;
+    const h = sourceCanvas.height || 1;
+    const scale = Math.min(1, maxEdge / Math.max(w, h));
+    let target = sourceCanvas;
+    if (scale < 1) {
+      target = document.createElement('canvas');
+      target.width = Math.max(1, Math.round(w * scale));
+      target.height = Math.max(1, Math.round(h * scale));
+      const ctx = target.getContext('2d');
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(0, 0, target.width, target.height);
+      ctx.drawImage(sourceCanvas, 0, 0, target.width, target.height);
+    }
+    try {
+      const webp = target.toDataURL('image/webp', 0.86);
+      if (webp && webp.startsWith('data:image/webp')) return webp;
+    } catch {}
+    return target.toDataURL('image/jpeg', 0.88);
+  }
+
+  function preprocessCanvasForTesseract(sourceCanvas, maxEdge = 2200, borderPx = 16) {
+    const w = sourceCanvas.width || 1;
+    const h = sourceCanvas.height || 1;
+    const scale = Math.min(1, maxEdge / Math.max(w, h));
+    const iw = Math.max(1, Math.round(w * scale));
+    const ih = Math.max(1, Math.round(h * scale));
+
+    const out = document.createElement('canvas');
+    out.width = iw + borderPx * 2;
+    out.height = ih + borderPx * 2;
+    const ctx = out.getContext('2d');
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, out.width, out.height);
+    ctx.drawImage(sourceCanvas, borderPx, borderPx, iw, ih);
+
+    try {
+      const img = ctx.getImageData(borderPx, borderPx, iw, ih);
+      const data = img.data;
+      const count = iw * ih;
+      const gray = new Uint8Array(count);
+      const hist = new Uint32Array(256);
+
+      for (let i = 0, p = 0; i < data.length; i += 4, p++) {
+        const lum = Math.round(0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]);
+        gray[p] = lum;
+        hist[lum]++;
+      }
+
+      // Percentile stretch bounds (p2..p98) remove dim grey backgrounds without crushing text
+      let acc = 0;
+      let p2 = 0;
+      let p98 = 255;
+      const loTarget = count * 0.02;
+      const hiTarget = count * 0.98;
+      for (let v = 0; v < 256; v++) {
+        acc += hist[v];
+        if (acc >= loTarget) { p2 = v; break; }
+      }
+      acc = 0;
+      for (let v = 0; v < 256; v++) {
+        acc += hist[v];
+        if (acc >= hiTarget) { p98 = v; break; }
+      }
+      const range = Math.max(16, p98 - p2);
+      const stretchedHist = new Uint32Array(256);
+      for (let p = 0; p < count; p++) {
+        const s = Math.max(0, Math.min(255, Math.round(((gray[p] - p2) * 255) / range)));
+        gray[p] = s;
+        stretchedHist[s]++;
+      }
+
+      const otsu = computeOtsuThreshold(stretchedHist, count);
+      const useBinary = range >= 45 && otsu > 60 && otsu < 220;
+      for (let i = 0, p = 0; i < data.length; i += 4, p++) {
+        const g = gray[p];
+        const v = useBinary ? (g < otsu ? 0 : 255) : g;
+        data[i] = v;
+        data[i + 1] = v;
+        data[i + 2] = v;
+        data[i + 3] = 255;
+      }
+      ctx.putImageData(img, borderPx, borderPx);
+    } catch {
+      // Fallback: leave plain white-bordered drawImage result
+    }
+    return out.toDataURL('image/png');
+  }
+
+  async function loadImageFileToCanvas(file, maxEdge = 2200) {
+    const dataUrl = await new Promise((resolve, reject) => {
+      const r = new FileReader();
+      r.onload = () => resolve(r.result);
+      r.onerror = () => reject(new Error('Failed to read image file.'));
+      r.readAsDataURL(file);
+    });
+    if (typeof document === 'undefined' || typeof Image === 'undefined') {
+      return { dataUrl, canvas: null };
+    }
+    const imgEl = await new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error('Could not decode image.'));
+      img.src = dataUrl;
+    });
+    const natW = imgEl.naturalWidth || imgEl.width || 1;
+    const natH = imgEl.naturalHeight || imgEl.height || 1;
+    const scale = Math.min(1, maxEdge / Math.max(natW, natH));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(natW * scale));
+    canvas.height = Math.max(1, Math.round(natH * scale));
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(imgEl, 0, 0, canvas.width, canvas.height);
+    return { dataUrl, canvas };
+  }
+
+  async function createSharedTesseractWorker(lang = 'eng') {
+    if (typeof Tesseract === 'undefined') return null;
+    if (typeof Tesseract.createWorker === 'function') {
+      try {
+        const w = await Tesseract.createWorker(lang);
+        return { worker: w, isManaged: true };
+      } catch {}
+    }
+    return { worker: null, isManaged: false };
+  }
+
+  async function recognizeWithHardenedTesseract(shared, imageSource, lang = 'eng', onProgress = null) {
+    const scoreResult = res => {
+      const txt = String(res?.data?.text || '').trim();
+      const conf = Number(res?.data?.confidence) || 0;
+      const len = txt.replace(/\s+/g, '').length;
+      return { text: txt, confidence: conf, score: conf * Math.log(1 + len) };
+    };
+
+    if (shared?.isManaged && shared.worker) {
+      const w = shared.worker;
+      if (typeof w.setParameters === 'function') {
+        await w.setParameters({ tessedit_pageseg_mode: '3', preserve_interword_spaces: '1' }).catch(() => {});
+      }
+      const pass1 = scoreResult(await w.recognize(imageSource));
+      if (pass1.confidence >= 75 && pass1.text.replace(/\s+/g, '').length >= 25) {
+        return pass1;
+      }
+      // Second pass with PSM 6 (uniform text block) often recovers missed lines on tight exam lists
+      if (typeof w.setParameters === 'function') {
+        await w.setParameters({ tessedit_pageseg_mode: '6', preserve_interword_spaces: '1' }).catch(() => {});
+      }
+      const pass2 = scoreResult(await w.recognize(imageSource));
+      return pass2.score > pass1.score ? pass2 : pass1;
+    }
+
+    if (typeof Tesseract !== 'undefined' && typeof Tesseract.recognize === 'function') {
+      const res = await Tesseract.recognize(imageSource, lang, {
+        logger: m => {
+          if (onProgress && m.status === 'recognizing text' && typeof m.progress === 'number') {
+            onProgress(m.progress);
+          }
+        }
+      });
+      return scoreResult(res);
+    }
+    throw new Error('Local OCR (Tesseract) is not available or offline.');
+  }
+
+  async function terminateSharedTesseractWorker(shared) {
+    if (shared?.isManaged && shared.worker && typeof shared.worker.terminate === 'function') {
+      await shared.worker.terminate().catch(() => {});
+    }
+  }
   async function readZipEntryText(buffer, entryName) {
     const bytes = new Uint8Array(buffer);
     const view = new DataView(buffer);
@@ -1687,33 +1925,62 @@
       throw new Error('Could not extract questions from DOCX.');
     }
 
-    // Images (PNG / JPEG / WEBP) -> OCR via Tesseract.js + preview data URL for cropping
+    // Images (PNG / JPEG / WEBP) -> AI Vision OCR (if enabled) with Hardened Tesseract fallback
     if (mime.startsWith('image/')) {
-      const previewUrl = await new Promise(resolve => {
-        const r = new FileReader();
-        r.onload = () => resolve(r.result);
-        r.readAsDataURL(file);
-      });
-      onProgress({ stage: 'Running OCR on image...', progress: 35 });
+      const ocrEngine = options.ocrEngine || (options.ocrEnabled === false ? 'off' : 'auto');
+      const { dataUrl: previewUrl, canvas } = await loadImageFileToCanvas(file, 2200);
+      const canVision = ocrEngine !== 'local' && ocrEngine !== 'off' && typeof options.visionOcrFn === 'function';
+      const visionImgUrl = canvas ? exportCanvasAsVisionDataUrl(canvas, 2000) : previewUrl;
+      const tessImgUrl = canvas ? preprocessCanvasForTesseract(canvas, 2200, 16) : previewUrl;
+
       let text = '';
-      let ocrConfidence = 0.7;
-      if (typeof Tesseract !== 'undefined' && Tesseract.recognize) {
-        const workerRes = await Tesseract.recognize(file, options.ocrLanguage || 'eng', {
-          logger: m => {
-            if (m.status === 'recognizing text' && typeof m.progress === 'number') {
-              onProgress({ stage: `OCR ${Math.round(m.progress * 100)}%`, progress: 35 + Math.round(m.progress * 55) });
-            }
+      let ocrConfidence = 70;
+      let ocrSource = 'none';
+      let ocrProvider = '';
+      const pageWarnings = [];
+      let ocrErrorNote = '';
+
+      if (canVision) {
+        onProgress({ stage: 'AI Vision reading image...', progress: 42 });
+        try {
+          const vRes = await options.visionOcrFn({ imageDataUrl: visionImgUrl, page: 1, mode: 'verbatim' });
+          if (vRes && String(vRes.text || '').trim().length > 0) {
+            text = String(vRes.text || '');
+            ocrConfidence = Number(vRes.confidence) || 95;
+            ocrSource = 'vision';
+            ocrProvider = vRes.provider || 'vision';
+          } else {
+            ocrErrorNote = 'AI Vision returned empty text';
           }
-        });
-        text = workerRes?.data?.text || '';
-        ocrConfidence = workerRes?.data?.confidence ?? 70;
-      } else {
-        throw new Error('Tesseract OCR library is still loading or offline. Try again when online.');
+        } catch (err) {
+          ocrErrorNote = err?.message || 'AI Vision unavailable';
+          pageWarnings.push('vision_ocr_fallback');
+        }
       }
+
+      if (!text && ocrEngine !== 'off' && typeof Tesseract !== 'undefined') {
+        onProgress({ stage: ocrErrorNote ? `AI Vision fallback → Local OCR...` : 'Running enhanced local OCR on image...', progress: 55 });
+        let shared = null;
+        try {
+          shared = await createSharedTesseractWorker(options.ocrLanguage || 'eng');
+          const tRes = await recognizeWithHardenedTesseract(shared, tessImgUrl, options.ocrLanguage || 'eng', frac => {
+            onProgress({ stage: `Local OCR ${Math.round(frac * 100)}%`, progress: 55 + Math.round(frac * 35) });
+          });
+          text = tRes.text || '';
+          ocrConfidence = tRes.confidence || 70;
+          ocrSource = 'tesseract';
+          ocrProvider = 'tesseract';
+        } finally {
+          await terminateSharedTesseractWorker(shared);
+        }
+      } else if (!text && ocrEngine !== 'off' && !canVision) {
+        throw new Error('No OCR engine is available right now. Sign in for AI Vision or retry when online.');
+      }
+
       const res = parseExamDocument({
         sourceFileId: fileId,
         sourceFilename: file.name,
-        pages: [{ page: 1, text, ocrConfidence }],
+        pages: [{ page: 1, text, ocrConfidence, warnings: pageWarnings }],
         ...mergedOpts
       });
       onProgress({ stage: 'Complete', progress: 100 });
@@ -1723,11 +1990,13 @@
         rawText: text,
         pagePreviews: [{ page: 1, dataUrl: previewUrl }],
         pageCount: 1,
-        warnings: res.warnings
+        warnings: Array.from(new Set([...res.warnings, ...pageWarnings])),
+        stats: res.stats,
+        pageSources: [{ page: 1, source: ocrSource, provider: ocrProvider, confidence: ocrConfidence, note: ocrErrorNote }]
       };
     }
 
-    // PDF (PDF.js reading order + auto-OCR on scanned pages + canvas preview pages)
+    // PDF (PDF.js reading order + hybrid/garbled detection + AI Vision OCR -> Hardened Tesseract fallback)
     if (mime === 'application/pdf') {
       if (typeof pdfjsLib === 'undefined') {
         throw new Error('PDF.js library failed to load or you are offline.');
@@ -1735,11 +2004,19 @@
       if (!pdfjsLib.GlobalWorkerOptions.workerSrc) {
         pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
       }
-      onProgress({ stage: 'Loading PDF...', progress: 20 });
+      const ocrEngine = options.ocrEngine || (options.ocrEnabled === false ? 'off' : 'auto');
+      const forceOcrAll = Boolean(options.forceOcrAllPages);
+      const canVision = ocrEngine !== 'local' && ocrEngine !== 'off' && typeof options.visionOcrFn === 'function';
+      const allowTesseract = ocrEngine !== 'off' && typeof Tesseract !== 'undefined';
+
+      onProgress({ stage: 'Loading PDF...', progress: 15 });
       const pdfDoc = await pdfjsLib.getDocument({ data: buffer }).promise;
       const totalPages = pdfDoc.numPages;
       const pagesOut = [];
       const pagePreviews = [];
+      const ocrQueue = [];
+      const pageSources = [];
+      const docWarnings = new Set();
 
       const BATCH_SIZE = 5;
       for (let batchStart = 1; batchStart <= totalPages; batchStart += BATCH_SIZE) {
@@ -1753,59 +2030,138 @@
             const textContent = await pageObj.getTextContent();
             const layoutItems = pdfJsItemsToLayoutItems(textContent.items || []);
             const layout = reconstructPdfReadingOrder(layoutItems, { coordinateOrigin: 'pdf_bottom_up' });
-            const hasNativeText = layout.text.replace(/\s+/g, '').length >= 30;
+            let ops = null;
+            if (!forceOcrAll && ocrEngine !== 'off' && typeof pageObj.getOperatorList === 'function') {
+              ops = await pageObj.getOperatorList().catch(() => null);
+            }
+            const detect = forceOcrAll
+              ? { needsOcr: true, reason: 'forced_reread' }
+              : isHybridOrScannedPdfPage(layout.text, ops, pdfjsLib?.OPS || null);
 
-            let finalPageText = layout.text;
-            let ocrConf = null;
-            const pWarn = layout.multiColumnUncertain ? ['multi_column_uncertain'] : [];
             let preview = null;
-
-            const needCanvasForOcr = !hasNativeText && options.ocrEnabled !== false && typeof Tesseract !== 'undefined';
             const needCanvasForPreview = options.renderPreviews === true && p <= 15;
-            if (typeof document !== 'undefined' && (needCanvasForOcr || needCanvasForPreview)) {
-              const vp = pageObj.getViewport({ scale: 1.5 });
-              const canvas = document.createElement('canvas');
-              canvas.width = vp.width;
-              canvas.height = vp.height;
-              await pageObj.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
-              const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
-              if (needCanvasForPreview) preview = { page: p, dataUrl };
-              if (needCanvasForOcr) {
-                onProgress({ stage: `OCR scanning page ${p} / ${totalPages}...`, progress: 20 + Math.round((p / totalPages) * 65) });
-                const ocrRes = await Tesseract.recognize(dataUrl, options.ocrLanguage || 'eng');
-                finalPageText = ocrRes?.data?.text || finalPageText;
-                ocrConf = ocrRes?.data?.confidence ?? null;
-              }
+            if (typeof document !== 'undefined' && needCanvasForPreview) {
+              const vpPrev = pageObj.getViewport({ scale: 1.4 });
+              const cPrev = document.createElement('canvas');
+              cPrev.width = vpPrev.width;
+              cPrev.height = vpPrev.height;
+              await pageObj.render({ canvasContext: cPrev.getContext('2d'), viewport: vpPrev }).promise;
+              preview = { page: p, dataUrl: cPrev.toDataURL('image/jpeg', 0.82) };
             }
 
             if (typeof pageObj.cleanup === 'function') pageObj.cleanup();
             return {
+              p,
               preview,
-              pageOut: {
-                page: p,
-                text: finalPageText,
-                multiColumnUncertain: layout.multiColumnUncertain,
-                ocrConfidence: ocrConf,
-                warnings: pWarn
-              }
+              nativeText: layout.text,
+              multiColumnUncertain: layout.multiColumnUncertain,
+              needsOcr: Boolean(detect.needsOcr && ocrEngine !== 'off' && (canVision || allowTesseract)),
+              ocrReason: detect.reason
             };
           })
         );
 
         for (const item of batchResults) {
           if (item.preview) pagePreviews.push(item.preview);
-          pagesOut.push(item.pageOut);
+          const idx = pagesOut.length;
+          pagesOut.push({
+            page: item.p,
+            text: item.nativeText,
+            multiColumnUncertain: item.multiColumnUncertain,
+            ocrConfidence: null,
+            warnings: item.multiColumnUncertain ? ['multi_column_uncertain'] : []
+          });
+          pageSources.push({ page: item.p, source: 'native', provider: 'pdfjs', confidence: 100, reason: item.ocrReason });
+          if (item.needsOcr) ocrQueue.push({ pageNum: item.p, outIdx: idx, nativeText: item.nativeText, reason: item.ocrReason });
         }
-        onProgress({ stage: `Extracting pages ${batchStart}-${batchEnd} / ${totalPages}`, progress: 20 + Math.round((batchEnd / totalPages) * 65) });
-        if (batchEnd < totalPages) {
-          await new Promise(resolve => setTimeout(resolve, 0));
+        onProgress({ stage: `Scanned PDF text ${batchEnd} / ${totalPages} pages`, progress: 15 + Math.round((batchEnd / totalPages) * 30) });
+        if (batchEnd < totalPages) await new Promise(resolve => setTimeout(resolve, 0));
+      }
+
+      // Sequential high-accuracy OCR pass (keeps RPM calm and avoids mobile RAM crashes)
+      if (ocrQueue.length > 0 && typeof document !== 'undefined') {
+        let sharedTess = null;
+        try {
+          for (let qi = 0; qi < ocrQueue.length; qi++) {
+            const job = ocrQueue[qi];
+            const pctBase = 45 + Math.round((qi / ocrQueue.length) * 48);
+            const pageObj = await pdfDoc.getPage(job.pageNum);
+            const baseVp = pageObj.getViewport({ scale: 1 });
+            const targetScale = Math.min(2.6, 2200 / Math.max(1, baseVp.width, baseVp.height));
+            const vp = pageObj.getViewport({ scale: Math.max(1.8, targetScale) });
+            const canvas = document.createElement('canvas');
+            canvas.width = Math.max(1, Math.round(vp.width));
+            canvas.height = Math.max(1, Math.round(vp.height));
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#FFFFFF';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            await pageObj.render({ canvasContext: ctx, viewport: vp }).promise;
+
+            let gotText = '';
+            let gotConf = null;
+            let usedSource = 'native';
+            let usedProvider = 'pdfjs';
+            let errNote = '';
+
+            if (canVision) {
+              onProgress({ stage: `AI Vision reading page ${job.pageNum} (${qi + 1}/${ocrQueue.length})...`, progress: pctBase });
+              try {
+                const visionUrl = exportCanvasAsVisionDataUrl(canvas, 2000);
+                const vRes = await options.visionOcrFn({ imageDataUrl: visionUrl, page: job.pageNum, mode: 'verbatim' });
+                if (vRes && String(vRes.text || '').trim().length > 0) {
+                  gotText = String(vRes.text || '');
+                  gotConf = Number(vRes.confidence) || 95;
+                  usedSource = 'vision';
+                  usedProvider = vRes.provider || 'vision';
+                } else {
+                  errNote = 'AI Vision returned empty text';
+                }
+              } catch (err) {
+                errNote = err?.message || 'AI Vision unavailable';
+                docWarnings.add('vision_ocr_fallback');
+              }
+            }
+
+            if (!gotText && allowTesseract) {
+              onProgress({ stage: `${errNote ? 'Fallback ' : ''}Local OCR page ${job.pageNum} (${qi + 1}/${ocrQueue.length})...`, progress: pctBase + 2 });
+              if (!sharedTess) sharedTess = await createSharedTesseractWorker(options.ocrLanguage || 'eng');
+              const tessUrl = preprocessCanvasForTesseract(canvas, 2200, 16);
+              const tRes = await recognizeWithHardenedTesseract(sharedTess, tessUrl, options.ocrLanguage || 'eng');
+              if (tRes.text && tRes.text.replace(/\s+/g, '').length >= 10) {
+                gotText = tRes.text;
+                gotConf = tRes.confidence || 70;
+                usedSource = 'tesseract';
+                usedProvider = 'tesseract';
+              }
+            }
+
+            if (gotText) {
+              pagesOut[job.outIdx].text = gotText;
+              pagesOut[job.outIdx].ocrConfidence = gotConf;
+              pageSources[job.outIdx] = { page: job.pageNum, source: usedSource, provider: usedProvider, confidence: gotConf, reason: job.reason, note: errNote };
+            } else if (errNote) {
+              pageSources[job.outIdx].note = errNote;
+            }
+            if (typeof pageObj.cleanup === 'function') pageObj.cleanup();
+          }
+        } finally {
+          await terminateSharedTesseractWorker(sharedTess);
         }
       }
 
       const res = parseExamDocument({ sourceFileId: fileId, sourceFilename: file.name, pages: pagesOut, ...mergedOpts });
       const rawText = pagesOut.map(p => `[Page ${p.page}]\n${p.text || ''}`).join('\n\n');
       onProgress({ stage: 'Complete', progress: 100 });
-      return { detectedMime: mime, drafts: res.drafts, rawText, pagePreviews, pageCount: totalPages, warnings: res.warnings };
+      return {
+        detectedMime: mime,
+        drafts: res.drafts,
+        rawText,
+        pagePreviews,
+        pageCount: totalPages,
+        warnings: Array.from(new Set([...res.warnings, ...docWarnings])),
+        stats: res.stats,
+        pageSources
+      };
     }
 
     throw new Error(`Unsupported MIME: ${mime}`);
@@ -2188,6 +2544,9 @@
     scanDuplicates,
     reconstructPdfReadingOrder,
     pdfJsItemsToLayoutItems,
+    isGarbledPdfText,
+    isHybridOrScannedPdfPage,
+    computeOtsuThreshold,
     extractOmmlLatex: xml => {
       const root = parseXmlFragment(xml);
       const tags = new Set();

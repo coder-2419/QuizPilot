@@ -1010,6 +1010,136 @@
     return { answeredCount: solved, source: cfg.provider, error: lastError };
   }
 
+  const VISION_OCR_PROMPT = [
+    'You are a high-precision OCR transcription engine for academic exam papers and study documents.',
+    'Transcribe ALL visible text in exact reading order (for 2-column pages, finish the left column top-to-bottom before the right column).',
+    'Preserve exact question numbers, option labels (A., B., C., D.), answer keys, units (°C, mg/L, SO2, dB(A)), chemical formulas, and math equations (use $...$ LaTeX only for genuine math expressions).',
+    'DO NOT solve questions, DO NOT invent missing options or answer keys, DO NOT paraphrase, and DO NOT skip any line.',
+    'Return ONLY strict valid JSON: {"text":"verbatim transcribed text","confidence":95,"hasMarkedAnswers":false}'
+  ].join(' ');
+
+  function hasVisionOcrAvailable(cfg = loadAiConfig()) {
+    if (!cfg || cfg.provider === 'none' || cfg.provider === 'ollama') return false;
+    if (cfg.provider === 'platform') return Boolean(cfg.platformUrl);
+    if (['gemini', 'groq', 'openai'].includes(cfg.provider)) return Boolean(cfg.apiKey);
+    return false;
+  }
+
+  function extractLooseOcrText(raw) {
+    const s = String(raw || '').trim();
+    if (!s) return '';
+    const m = s.match(/"text"\s*:\s*"([\s\S]*?)(?:"\s*,\s*"(?:confidence|hasMarkedAnswers|questions|notes)"|"\s*})/);
+    if (m) {
+      return m[1].replace(/\\n/g, '\n').replace(/\\r/g, '').replace(/\\t/g, '\t').replace(/\\"/g, '"').replace(/\\\\/g, '\\').trim();
+    }
+    return s.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/i, '').trim();
+  }
+
+  async function transcribeImageWithVision({ imageDataUrl, page = 1, mode = 'verbatim' }, cfg = loadAiConfig()) {
+    if (!hasVisionOcrAvailable(cfg)) {
+      throw new Error('No Vision OCR provider available.');
+    }
+    const cleanUrl = String(imageDataUrl || '').trim();
+    const dm = cleanUrl.match(/^data:(image\/(?:jpeg|jpg|png|webp));base64,([A-Za-z0-9+/=]+)$/);
+    if (!dm) throw new Error('Invalid OCR image data URL.');
+    const mimeType = dm[1] === 'image/jpg' ? 'image/jpeg' : dm[1];
+    const base64Data = dm[2];
+
+    const attemptOnce = async () => {
+      if (cfg.provider === 'platform') {
+        const base = String(cfg.platformUrl || '').trim().replace(/\/+$/, '');
+        const token = await getFirebaseIdTokenSafe();
+        if (!token) throw new Error('Sign in with a Creator account to use AI Vision OCR.');
+        const res = await fetch(`${base}/ai/ocr`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ imageDataUrl: cleanUrl, page, mode }),
+          signal: AbortSignal.timeout(45000)
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          const err = new Error(data.error || `AI Vision OCR HTTP ${res.status}`);
+          err.status = res.status;
+          throw err;
+        }
+        return data;
+      }
+
+      if (cfg.provider === 'gemini') {
+        const model = cfg.model || 'gemini-2.5-flash';
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(cfg.apiKey)}`;
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{
+              role: 'user',
+              parts: [
+                { text: `${VISION_OCR_PROMPT}\nPage ${page}:` },
+                { inline_data: { mime_type: mimeType, data: base64Data } }
+              ]
+            }],
+            generationConfig: { responseMimeType: 'application/json', temperature: 0.0, maxOutputTokens: 4096 }
+          }),
+          signal: AbortSignal.timeout(45000)
+        });
+        if (!res.ok) {
+          const txt = await res.text().catch(() => '');
+          const err = new Error(`Gemini Vision HTTP ${res.status}: ${txt.slice(0, 140)}`);
+          err.status = res.status;
+          throw err;
+        }
+        const data = await res.json();
+        const rawOut = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+        let parsed = null;
+        try { parsed = extractJsonPayload(rawOut); } catch { parsed = { text: extractLooseOcrText(rawOut) }; }
+        return { text: String(parsed?.text || extractLooseOcrText(rawOut) || '').trim(), confidence: Number(parsed?.confidence) || 95, provider: 'gemini', model };
+      }
+
+      const isGroq = cfg.provider === 'groq';
+      const endpoint = isGroq ? 'https://api.groq.com/openai/v1/chat/completions' : 'https://api.openai.com/v1/chat/completions';
+      const model = cfg.model || (isGroq ? 'meta-llama/llama-4-scout-17b-16e-instruct' : 'gpt-4o-mini');
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${cfg.apiKey}` },
+        body: JSON.stringify({
+          model,
+          temperature: 0.0,
+          max_tokens: 4096,
+          messages: [{
+            role: 'user',
+            content: [
+              { type: 'text', text: `${VISION_OCR_PROMPT}\nPage ${page}:` },
+              { type: 'image_url', image_url: { url: cleanUrl } }
+            ]
+          }]
+        }),
+        signal: AbortSignal.timeout(45000)
+      });
+      if (!res.ok) {
+        const txt = await res.text().catch(() => '');
+        const err = new Error(`${cfg.provider} Vision HTTP ${res.status}: ${txt.slice(0, 140)}`);
+        err.status = res.status;
+        throw err;
+      }
+      const data = await res.json();
+      const rawOut = data?.choices?.[0]?.message?.content || '';
+      let parsed = null;
+      try { parsed = extractJsonPayload(rawOut); } catch { parsed = { text: extractLooseOcrText(rawOut) }; }
+      return { text: String(parsed?.text || extractLooseOcrText(rawOut) || '').trim(), confidence: Number(parsed?.confidence) || 92, provider: cfg.provider, model };
+    };
+
+    try {
+      return await attemptOnce();
+    } catch (err) {
+      if (err?.status === 429 || /429|rate limit/i.test(err?.message || '')) {
+        await new Promise(r => setTimeout(r, 1500));
+        return await attemptOnce();
+      }
+      throw err;
+    }
+  }
+
   return {
     isSoundEnabled,
     setSoundEnabled,
@@ -1025,6 +1155,8 @@
     testOllamaConnection,
     testPlatformProxy,
     testGeminiConnection,
+    hasVisionOcrAvailable,
+    transcribeImageWithVision,
     extractQuestionsWithGemini,
     generateQuestionsLocal,
     autoAnswerMissingMcqKeysLocal,

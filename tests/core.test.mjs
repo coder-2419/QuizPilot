@@ -1464,3 +1464,219 @@ test('reattemptCurrentQuiz resets live attempts cleanly & host analytics shows c
     intervals.forEach(id => clearInterval(id));
   }
 });
+
+test('Hybrid PDF detection, garbled font detection, and Otsu thresholding work accurately', () => {
+  // Low text -> scanned
+  assert.deepEqual(E.isHybridOrScannedPdfPage('Page 1'), { needsOcr: true, reason: 'scanned_low_text' });
+
+  // Pure native text without embedded images -> skip OCR
+  const nativeBody = '1. Which gas is primarily responsible for acid rain formation? A. SO2 and NOx B. O2 and N2 C. CO2 only D. Argon';
+  assert.deepEqual(E.isHybridOrScannedPdfPage(nativeBody, { fnArray: [10, 12, 14] }), { needsOcr: false, reason: 'native_text' });
+
+  // Hybrid page: native header (>40 chars, <280 chars) + embedded image op (85 = paintImageXObject) -> MUST trigger OCR
+  const headerOnly = 'NMIT Department of Civil Engineering — Semester Exam Model Question Paper 2026';
+  assert.deepEqual(
+    E.isHybridOrScannedPdfPage(headerOnly, { fnArray: [10, 85, 14] }),
+    { needsOcr: true, reason: 'hybrid_image_page' }
+  );
+
+  // Garbled CID font encoding -> trigger OCR
+  assert.equal(E.isGarbledPdfText('(cid:12)(cid:34)(cid:56)(cid:78) normal text'), true);
+  assert.equal(E.isGarbledPdfText('Normal engineering exam question text?'), false);
+  assert.deepEqual(
+    E.isHybridOrScannedPdfPage('(cid:12)(cid:34)(cid:56) some more readable characters to clear threshold safely'),
+    { needsOcr: true, reason: 'garbled_font' }
+  );
+
+  // Otsu threshold cleanly separates bimodal dark text (30) and white paper (230)
+  const hist = new Uint32Array(256);
+  hist[30] = 2000;
+  hist[230] = 8000;
+  const thresh = E.computeOtsuThreshold(hist, 10000);
+  assert.ok(thresh >= 30 && thresh < 230, `Expected threshold between 30 and 230, got ${thresh}`);
+});
+
+test('Vision OCR client validates images, retries HTTP 429 once, and extracts loose JSON text', async () => {
+  assert.equal(AI.hasVisionOcrAvailable({ provider: 'none' }), false);
+  assert.equal(AI.hasVisionOcrAvailable({ provider: 'ollama' }), false);
+  assert.equal(AI.hasVisionOcrAvailable({ provider: 'platform', platformUrl: 'https://example.workers.dev' }), true);
+  assert.equal(AI.hasVisionOcrAvailable({ provider: 'gemini', apiKey: 'test-key' }), true);
+
+  await assert.rejects(
+    () => AI.transcribeImageWithVision({ imageDataUrl: 'https://evil.example/a.png' }, { provider: 'gemini', apiKey: 'k' }),
+    /Invalid OCR image data URL/
+  );
+
+  const origFetch = globalThis.fetch;
+  let calls = 0;
+  try {
+    globalThis.fetch = async () => {
+      calls++;
+      if (calls === 1) {
+        return { ok: false, status: 429, text: async () => 'Rate limit exceeded' };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          candidates: [{ content: { parts: [{ text: '{"text":"1. SI unit of force?\nA. Newton\\nB. Joule","confidence":97}' }] } }]
+        })
+      };
+    };
+    const res = await AI.transcribeImageWithVision(
+      { imageDataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==', page: 1 },
+      { provider: 'gemini', apiKey: 'fake_key_for_test', model: 'gemini-2.5-flash' }
+    );
+    assert.equal(calls, 2, 'Must retry exactly once after HTTP 429');
+    assert.equal(res.provider, 'gemini');
+    assert.match(res.text, /SI unit of force\?/);
+    assert.match(res.text, /A\. Newton/);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test('Cloudflare Worker /ai/ocr validates payloads, caches results, and fails over Gemini -> Groq -> Workers AI', async () => {
+  const workerPath = new URL('../workers/ai-proxy/src/index.js', import.meta.url);
+  const workerSrc = fs.readFileSync(workerPath, 'utf8');
+  assert.match(workerSrc, /MAX_OCR_BODY_BYTES = 4_500_000/);
+  assert.match(workerSrc, /if \(isOcrRoute\) return jsonResponse\(await handleOcr/);
+  assert.match(workerSrc, /gemini-2\.5-flash/);
+  assert.match(workerSrc, /llama-4-scout-17b-16e-instruct/);
+  assert.match(workerSrc, /llama-3\.2-11b-vision-instruct/);
+  assert.match(workerSrc, /extractLooseOcrText/);
+
+  // Load real Worker module with mock caches + fetch
+  const edgeCache = new Map();
+  const origCaches = globalThis.caches;
+  const origFetch = globalThis.fetch;
+  globalThis.caches = {
+    default: {
+      match: async req => edgeCache.get(req.url) || null,
+      put: async (req, res) => { edgeCache.set(req.url, res.clone()); }
+    }
+  };
+  try {
+    const workerMod = await import(`data:text/javascript;base64,${Buffer.from(workerSrc).toString('base64')}`);
+    const worker = workerMod.default;
+
+    // 1. /health reports ocr: true and providers
+    const healthRes = await worker.fetch(new Request('https://proxy.test/health', { method: 'GET' }), { GEMINI_API_KEY: 'g', AI: {} });
+    const healthJson = await healthRes.json();
+    assert.equal(healthJson.ok, true);
+    assert.equal(healthJson.ocr, true);
+    assert.equal(healthJson.providers.gemini, true);
+    assert.equal(healthJson.providers.workersAi, true);
+
+    // 2. Unauthenticated POST /ai/ocr rejected with 401
+    const unauthRes = await worker.fetch(new Request('https://proxy.test/ai/ocr', {
+      method: 'POST',
+      body: JSON.stringify({ imageDataUrl: 'data:image/png;base64,AAAA' })
+    }), { FIREBASE_PROJECT_ID: 'quizpilot-2419' });
+    assert.equal(unauthRes.status, 401);
+
+    // 3. Test real JWT verification path -> Gemini 429 -> Groq failover -> Edge Cache hit
+    const keyPair = await crypto.subtle.generateKey(
+      { name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' },
+      true,
+      ['sign', 'verify']
+    );
+    const pubJwk = await crypto.subtle.exportKey('jwk', keyPair.publicKey);
+    pubJwk.kid = 'test-kid-1';
+    const b64u = obj => Buffer.from(JSON.stringify(obj)).toString('base64url');
+    const hdr = b64u({ alg: 'RS256', kid: 'test-kid-1', typ: 'JWT' });
+    const pay = b64u({
+      aud: 'quizpilot-2419',
+      iss: 'https://securetoken.google.com/quizpilot-2419',
+      sub: 'creator_1',
+      exp: Math.floor(Date.now() / 1000) + 3600,
+      firebase: { sign_in_provider: 'google.com' }
+    });
+    const sigBuf = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', keyPair.privateKey, new TextEncoder().encode(`${hdr}.${pay}`));
+    const jwt = `${hdr}.${pay}.${Buffer.from(sigBuf).toString('base64url')}`;
+
+    let geminiCalls = 0;
+    let groqCalls = 0;
+    globalThis.fetch = async url => {
+      const u = String(url);
+      if (u.includes('securetoken@system.gserviceaccount.com')) {
+        return { ok: true, json: async () => ({ keys: [pubJwk] }) };
+      }
+      if (u.includes('generativelanguage.googleapis.com')) {
+        geminiCalls++;
+        return { ok: false, status: 429, text: async () => 'quota' };
+      }
+      if (u.includes('api.groq.com')) {
+        groqCalls++;
+        return {
+          ok: true,
+          json: async () => ({
+            choices: [{ message: { content: JSON.stringify({ text: '1. From Groq Vision?\nA. Yes\nB. No\nANSWER: A', confidence: 93 }) } }]
+          })
+        };
+      }
+      throw new Error(`Unexpected fetch: ${u}`);
+    };
+
+    const env = { FIREBASE_PROJECT_ID: 'quizpilot-2419', GEMINI_API_KEY: 'g', GROQ_API_KEY: 'q' };
+    const ocrReq1 = new Request('https://proxy.test/ai/ocr', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${jwt}` },
+      body: JSON.stringify({ imageDataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==', page: 1 })
+    });
+    const ocrRes1 = await worker.fetch(ocrReq1, env);
+    assert.equal(ocrRes1.status, 200);
+    const json1 = await ocrRes1.json();
+    assert.equal(geminiCalls, 1);
+    assert.equal(groqCalls, 1);
+    assert.equal(json1.provider, 'groq');
+    assert.match(json1.text, /From Groq Vision\?/);
+
+    // Repeat same image -> MUST hit Edge Cache without re-calling Gemini or Groq
+    const ocrReq2 = new Request('https://proxy.test/ai/ocr', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${jwt}` },
+      body: JSON.stringify({ imageDataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==', page: 1 })
+    });
+    const ocrRes2 = await worker.fetch(ocrReq2, env);
+    const json2 = await ocrRes2.json();
+    assert.equal(json2.cached, true);
+    assert.equal(geminiCalls, 1, 'Cached OCR must not re-call Gemini');
+    assert.equal(groqCalls, 1, 'Cached OCR must not re-call Groq');
+
+    // Feed Vision OCR output straight into parseExamDocument()
+    const parsed = E.parseExamDocument({ sourceFileId: 'scan1', sourceFilename: 'scan.pdf', text: json1.text });
+    assert.equal(parsed.drafts.length, 1);
+    assert.equal(parsed.drafts[0].answerKey?.correctOptionId, 'a');
+
+    // 4. Workers AI fallback when Gemini & Groq fail
+    globalThis.fetch = async url => {
+      if (String(url).includes('securetoken@system.gserviceaccount.com')) return { ok: true, json: async () => ({ keys: [pubJwk] }) };
+      return { ok: false, status: 500, text: async () => 'boom' };
+    };
+    let workersAiCalled = false;
+    const envWorkers = {
+      FIREBASE_PROJECT_ID: 'quizpilot-2419',
+      GEMINI_API_KEY: 'g',
+      AI: {
+        run: async () => {
+          workersAiCalled = true;
+          return { response: JSON.stringify({ text: '2. From Workers AI?\nA. True\nB. False\nANSWER: B', confidence: 88 }) };
+        }
+      }
+    };
+    const ocrReq3 = new Request('https://proxy.test/ai/ocr', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${jwt}` },
+      body: JSON.stringify({ imageDataUrl: 'data:image/jpeg;base64,/9j/4AAQSkZJRg==', page: 2 })
+    });
+    const ocrRes3 = await worker.fetch(ocrReq3, envWorkers);
+    assert.equal(ocrRes3.status, 200);
+    const json3 = await ocrRes3.json();
+    assert.equal(workersAiCalled, true);
+    assert.equal(json3.provider, 'workers-ai');
+  } finally {
+    globalThis.caches = origCaches;
+    globalThis.fetch = origFetch;
+  }
+});
